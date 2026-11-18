@@ -57,17 +57,24 @@ final class Screenshot: Feature {
         let lossless = Pref.bool(Pref.screenshotLossless)
         let quality = Float(Pref.double(Pref.screenshotQuality))
         DispatchQueue.global(qos: .userInitiated).async {
-            guard let data = WebP.encode(image, lossless: lossless, quality: quality) else { return }
+            guard let data = WebP.encode(image, lossless: lossless, quality: quality) else {
+                return DispatchQueue.main.async { NSSound.beep() }
+            }
             let url = Self.destination()
-            try? data.write(to: url, options: .atomic)
+            let saved = (try? data.write(to: url, options: .atomic)) != nil
             DispatchQueue.main.async {
                 // The file, for apps that take files, and the WebP itself.
                 let item = NSPasteboardItem()
-                item.setString(url.absoluteString, forType: .fileURL)
+                if saved { item.setString(url.absoluteString, forType: .fileURL) }
                 item.setData(data, forType: NSPasteboard.PasteboardType("org.webmproject.webp"))
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.writeObjects([item])
-                NSSound(contentsOfFile: Self.shutterSound, byReference: true)?.play()
+                // A file that could not be written is not passed off as taken.
+                if saved {
+                    NSSound(contentsOfFile: Self.shutterSound, byReference: true)?.play()
+                } else {
+                    NSSound.beep()
+                }
             }
         }
     }
@@ -91,6 +98,8 @@ final class Screenshot: Feature {
 
     /// The folder macOS saves its own screenshots to.
     static var folder: URL {
+        // Read afresh: the folder may have been changed since MacUtils started.
+        CFPreferencesAppSynchronize("com.apple.screencapture" as CFString)
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
         guard let location = CFPreferencesCopyAppValue("location" as CFString, "com.apple.screencapture" as CFString)
                 as? String, !location.isEmpty

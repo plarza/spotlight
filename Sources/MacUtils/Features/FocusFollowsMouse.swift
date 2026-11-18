@@ -59,7 +59,7 @@ final class FocusFollowsMouse: Feature {
         last = target.id
         if Pref.bool(Pref.focusFollowsMouseRaise) {
             WindowActions.focus(AppWindow(
-                id: target.id, pid: target.pid, title: "", isMinimized: false, hiddenSpace: nil, element: nil))
+                id: target.id, pid: target.pid, title: "", hiddenSpace: nil, element: nil))
         } else {
             WindowActions.focusWithoutRaising(target.id, pid: target.pid)
         }

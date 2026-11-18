@@ -5,8 +5,6 @@ import SwiftUI
 /// A settings row that shows a shortcut and records a new one when clicked.
 struct ShortcutField: View {
     let title: String
-    /// The setting the shortcut is stored in.
-    let key: String
     /// The switcher is driven by holding a modifier, so it must have one.
     var needsModifier = false
 
@@ -15,7 +13,6 @@ struct ShortcutField: View {
 
     init(_ title: String, key: String, needsModifier: Bool = false) {
         self.title = title
-        self.key = key
         self.needsModifier = needsModifier
         _stored = AppStorage(wrappedValue: "", key)
     }

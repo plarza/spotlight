@@ -119,7 +119,6 @@ struct AppWindow: Identifiable {
     let id: CGWindowID
     let pid: pid_t
     let title: String
-    let isMinimized: Bool
     /// The Space to travel to before the window can be focused, if it is not
     /// on a visible one.
     let hiddenSpace: UInt64?
@@ -132,7 +131,6 @@ enum AppWindows {
     private struct Listed {
         let element: AXUIElement
         let isReal: Bool
-        let isMinimized: Bool
         let title: String
     }
 
@@ -150,10 +148,8 @@ enum AppWindows {
         var listed: [CGWindowID: Listed] = [:]
         for element in app.windows {
             guard let id = element.windowID else { continue }
-            let minimized = element.isMinimized
             listed[id] = Listed(
-                element: element, isReal: element.isRealWindow || minimized, isMinimized: minimized,
-                title: element.title ?? "")
+                element: element, isReal: element.isRealWindow || element.isMinimized, title: element.title ?? "")
         }
         let main = app.element(kAXMainWindowAttribute)?.windowID
         var windows: [AppWindow] = []
@@ -161,13 +157,13 @@ enum AppWindows {
             if let match = listed[window.id] {
                 guard match.isReal else { continue }
                 windows.append(AppWindow(
-                    id: window.id, pid: pid, title: match.title, isMinimized: match.isMinimized,
+                    id: window.id, pid: pid, title: match.title,
                     hiddenSpace: nil, element: match.element))
             } else {
                 let spaces = WindowServer.spaces(of: window.id)
                 guard let space = spaces.first, visible.isDisjoint(with: spaces) else { continue }
                 windows.append(AppWindow(
-                    id: window.id, pid: pid, title: window.title ?? "", isMinimized: false,
+                    id: window.id, pid: pid, title: window.title ?? "",
                     hiddenSpace: space, element: nil))
             }
         }

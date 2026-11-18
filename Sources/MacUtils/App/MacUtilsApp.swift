@@ -29,17 +29,12 @@ struct MacUtilsApp: App {
 
 private struct MenuItems: View {
     @Environment(\.openWindow) private var openWindow
-    @AppStorage(Pref.screenshot) private var screenshot = true
     @ObservedObject private var permissions = Permissions.shared
 
     var body: some View {
         if !permissions.accessibility {
             // Without it, almost nothing runs: say so where it is seen.
             Button("Grant Accessibility…") { permissions.requestAccessibility() }
-            Divider()
-        }
-        if screenshot {
-            Button("Take Screenshot") { Screenshot.shared.begin() }
             Divider()
         }
         Button("Settings…") {
