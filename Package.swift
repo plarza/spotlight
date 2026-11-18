@@ -1,0 +1,29 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "MacUtils",
+    platforms: [.macOS("27.0")],
+    dependencies: [
+        // libwebp, compiled into the app: ImageIO on macOS cannot encode WebP.
+        .package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", from: "1.5.0")
+    ],
+    targets: [
+        // Declarations for the window-server, accessibility and HID calls that
+        // the public SDK leaves out.
+        .systemLibrary(name: "Private", path: "Sources/Private"),
+        .executableTarget(
+            name: "MacUtils",
+            dependencies: ["Private", .product(name: "libwebp", package: "libwebp-Xcode")],
+            path: "Sources/MacUtils",
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: [
+                .unsafeFlags(["-F", "/System/Library/PrivateFrameworks"]),
+                .linkedFramework("SkyLight"),
+                .linkedFramework("Carbon"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("ServiceManagement"),
+            ]
+        ),
+    ]
+)

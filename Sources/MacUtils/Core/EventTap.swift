@@ -1,0 +1,94 @@
+import CoreGraphics
+import Foundation
+
+/// A session event tap. The handler returns the event to let it through
+/// (possibly changed), or nil to swallow it.
+final class EventTap {
+    typealias Handler = (CGEventType, CGEvent) -> CGEvent?
+
+    private var port: CFMachPort?
+    private var source: CFRunLoopSource?
+    private let loop: CFRunLoop
+    private let handler: Handler
+
+    /// A thread for taps that change input as it flows: on the main thread
+    /// every event would wait for whatever the app is drawing.
+    private static let inputLoop: CFRunLoop = {
+        var loop: CFRunLoop?
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            loop = CFRunLoopGetCurrent()
+            // A run loop with nothing in it returns at once.
+            RunLoop.current.add(Port(), forMode: .default)
+            ready.signal()
+            while true { RunLoop.current.run() }
+        }
+        thread.name = "input"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+        return loop!
+    }()
+
+    /// - Parameters:
+    ///   - listenOnly: a tap that only watches cannot hold up input.
+    ///   - hardware: tap where events enter the system, ahead of macOS's own
+    ///     shortcuts, rather than where they enter the login session.
+    ///   - offMain: run the handler on a thread of its own, not the main one.
+    init?(
+        _ types: [CGEventType], rawTypes: [UInt32] = [], listenOnly: Bool = false,
+        tail: Bool = false, hardware: Bool = false, offMain: Bool = false, handler: @escaping Handler
+    ) {
+        self.handler = handler
+        loop = offMain ? Self.inputLoop : CFRunLoopGetMain()
+        var mask: CGEventMask = 0
+        for type in types { mask |= 1 << CGEventMask(type.rawValue) }
+        for type in rawTypes { mask |= 1 << CGEventMask(type) }
+        let callback: CGEventTapCallBack = { _, type, event, context in
+            let tap = Unmanaged<EventTap>.fromOpaque(context!).takeUnretainedValue()
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let port = tap.port { CGEvent.tapEnable(tap: port, enable: true) }
+                return Unmanaged.passUnretained(event)
+            }
+            return tap.handler(type, event).map { Unmanaged.passUnretained($0) }
+        }
+        guard let port = CGEvent.tapCreate(
+            tap: hardware ? .cghidEventTap : .cgSessionEventTap, place: tail ? .tailAppendEventTap : .headInsertEventTap,
+            options: listenOnly ? .listenOnly : .defaultTap, eventsOfInterest: mask,
+            callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        else { return nil }
+        self.port = port
+        source = CFMachPortCreateRunLoopSource(nil, port, 0)
+        CFRunLoopAddSource(loop, source, .commonModes)
+        CFRunLoopWakeUp(loop)
+        CGEvent.tapEnable(tap: port, enable: true)
+    }
+
+    deinit {
+        guard let port, let source else { return }
+        let loop = self.loop
+        let teardown = {
+            CGEvent.tapEnable(tap: port, enable: false)
+            CFRunLoopRemoveSource(loop, source, .commonModes)
+            CFMachPortInvalidate(port)
+        }
+        guard loop !== CFRunLoopGetCurrent() else { return teardown() }
+        // Taken down on its own thread, where no event can be halfway
+        // through the handler that is about to go.
+        let done = DispatchSemaphore(value: 0)
+        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) {
+            teardown()
+            done.signal()
+        }
+        CFRunLoopWakeUp(loop)
+        done.wait()
+    }
+}
+
+extension CGEvent {
+    /// Fields the public headers do not name.
+    func integer(_ field: UInt32) -> Int64 { getIntegerValueField(CGEventField(rawValue: field)!) }
+    func double(_ field: UInt32) -> Double { getDoubleValueField(CGEventField(rawValue: field)!) }
+    func set(_ field: UInt32, _ value: Int64) { setIntegerValueField(CGEventField(rawValue: field)!, value: value) }
+    func set(_ field: UInt32, _ value: Double) { setDoubleValueField(CGEventField(rawValue: field)!, value: value) }
+}

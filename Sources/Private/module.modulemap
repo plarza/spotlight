@@ -1,0 +1,4 @@
+module Private [system] {
+    header "Private.h"
+    export *
+}

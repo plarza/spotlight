@@ -1,0 +1,69 @@
+// Calls the public macOS SDK does not declare. Everything here is resolved
+// against the system frameworks at link time.
+#ifndef MACUTILS_PRIVATE_H
+#define MACUTILS_PRIVATE_H
+
+#include <ApplicationServices/ApplicationServices.h>
+#include <IOKit/hidsystem/IOHIDEventSystemClient.h>
+#include <IOKit/hidsystem/IOHIDServiceClient.h>
+
+CF_ASSUME_NONNULL_BEGIN
+
+// MARK: Window server
+
+typedef int CGSConnectionID;
+
+CGSConnectionID CGSMainConnectionID(void);
+
+/// One dictionary per display: "Display Identifier", "Current Space" and
+/// "Spaces", each Space carrying "id64" and "type" (4 is a full-screen Space).
+CFArrayRef _Nullable CGSCopyManagedDisplaySpaces(CGSConnectionID cid) CF_RETURNS_RETAINED;
+
+/// The Space ids the given windows sit on. Mask 0x7 asks for every kind.
+CFArrayRef _Nullable CGSCopySpacesForWindows(CGSConnectionID cid, int mask, CFArrayRef windowIDs) CF_RETURNS_RETAINED;
+
+/// Images of windows wherever they are: another Space, minimized, covered.
+CFArrayRef _Nullable CGSHWCaptureWindowList(CGSConnectionID cid, uint32_t *windowList, uint32_t count, uint32_t options) CF_RETURNS_RETAINED;
+
+/// A window's picture, the way `screencapture -l` takes it. The SDK marks it
+/// unavailable in favour of ScreenCaptureKit, which cannot be called
+/// synchronously; the function itself is still there.
+CGImageRef _Nullable MUWindowListCreateImage(CGRect bounds, CGWindowListOption list, CGWindowID window, CGWindowImageOption image) CF_RETURNS_RETAINED __asm("_CGWindowListCreateImage");
+
+/// Lets a background app set the cursor.
+CGError CGSSetConnectionProperty(CGSConnectionID cid, CGSConnectionID target, CFStringRef key, CFTypeRef _Nullable value);
+
+// MARK: System keyboard shortcuts ("symbolic hot keys")
+
+CGError CGSSetSymbolicHotKeyEnabled(int hotKey, bool enabled);
+bool CGSIsSymbolicHotKeyEnabled(int hotKey);
+CGError CGSGetSymbolicHotKeyValue(int hotKey, uint32_t *keyEquivalent, uint32_t *keyCode, uint32_t *modifiers);
+
+// MARK: Bringing a window to the front
+
+CGError _SLPSSetFrontProcessWithOptions(ProcessSerialNumber *psn, uint32_t windowID, uint32_t mode);
+CGError SLPSPostEventRecordTo(ProcessSerialNumber *psn, uint8_t *bytes);
+OSStatus MUGetProcessForPID(pid_t pid, ProcessSerialNumber *psn) __asm("_GetProcessForPID");
+
+// MARK: Accessibility
+
+AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *windowID);
+AXUIElementRef _Nullable _AXUIElementCreateWithRemoteToken(CFDataRef token) CF_RETURNS_RETAINED;
+
+// MARK: Input events
+
+/// The hardware event a real input event carries. Apps read some of their
+/// scrolling from it, so a changed scroll has to be changed here as well.
+CFTypeRef _Nullable MUEventCopyHIDEvent(CGEventRef event) CF_RETURNS_RETAINED __asm("_CGEventCopyIOHIDEvent");
+uint32_t MUHIDEventGetType(CFTypeRef event) __asm("_IOHIDEventGetType");
+double MUHIDEventGetFloatValue(CFTypeRef event, uint32_t field) __asm("_IOHIDEventGetFloatValue");
+void MUHIDEventSetFloatValue(CFTypeRef event, uint32_t field, double value) __asm("_IOHIDEventSetFloatValue");
+
+// MARK: Dock
+
+bool CoreDockGetAutoHideEnabled(void);
+void CoreDockSetAutoHideEnabled(bool enabled);
+
+CF_ASSUME_NONNULL_END
+
+#endif

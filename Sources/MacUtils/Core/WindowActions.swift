@@ -1,0 +1,115 @@
+import AppKit
+import Private
+
+/// Bringing windows forward and closing them, for windows anywhere.
+enum WindowActions {
+    /// Brings one window to the front and gives it the keyboard, travelling to
+    /// its Space first if need be.
+    static func focus(_ window: AppWindow) {
+        if let space = window.hiddenSpace {
+            let travelling = SpaceSwitcher.shared.travel(to: space) { bringForward(window.id, pid: window.pid) }
+            if travelling { return }
+        }
+        bringForward(window.id, pid: window.pid)
+    }
+
+    /// Brings an app forward: its most recent window if it has one.
+    static func activate(_ app: NSRunningApplication, window: AppWindow?) {
+        if let window {
+            focus(window)
+        } else {
+            if app.isHidden { app.unhide() }
+            front(app.processIdentifier, window: 0)
+            app.activate()
+        }
+    }
+
+    /// Clicks a window's close button, so the app gets to ask about unsaved
+    /// changes as it would for a real click.
+    static func close(_ window: AppWindow) {
+        guard let element = window.element ?? AXUIElement.window(window.id, pid: window.pid) else { return }
+        let press = { _ = element.element(kAXCloseButtonAttribute)?.perform(kAXPressAction) }
+        if element.isFullScreen {
+            // A full-screen window's close button is disabled.
+            element.set("AXFullScreen", kCFBooleanFalse)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: press)
+        } else {
+            press()
+        }
+    }
+
+    /// Gives a window the keyboard without bringing it in front of the others.
+    static func focusWithoutRaising(_ window: CGWindowID, pid: pid_t) {
+        var process = ProcessSerialNumber()
+        guard MUGetProcessForPID(pid, &process) == noErr else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.processIdentifier == pid,
+           let current = AXUIElement.application(pid).element(kAXFocusedWindowAttribute)?.windowID {
+            // Within one app the old window has to be told it lost the
+            // keyboard before the new one is told it gained it.
+            post(&process, keyState(current, gained: false))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                var process = process
+                post(&process, keyState(window, gained: true))
+            }
+        } else {
+            _ = _SLPSSetFrontProcessWithOptions(&process, window, 0x400)
+            post(&process, keyState(window, gained: true))
+        }
+    }
+
+    private static func bringForward(_ id: CGWindowID, pid: pid_t) {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+        if app.isHidden { app.unhide() }
+        let element = AXUIElement.window(id, pid: pid)
+        if element?.isMinimized == true { element?.set(kAXMinimizedAttribute, kCFBooleanFalse) }
+        front(pid, window: id)
+        if let element {
+            element.perform(kAXRaiseAction)
+            element.set(kAXMainAttribute, kCFBooleanTrue)
+        } else {
+            app.activate()
+        }
+    }
+
+    /// Makes a process frontmost with one of its windows on top. Unlike
+    /// `NSRunningApplication.activate`, this works from a background app and
+    /// raises only the window asked for.
+    private static func front(_ pid: pid_t, window: CGWindowID) {
+        var process = ProcessSerialNumber()
+        guard MUGetProcessForPID(pid, &process) == noErr else { return }
+        _ = _SLPSSetFrontProcessWithOptions(&process, window, 0x200)
+        guard window != 0 else { return }
+        // The window server's own "this window was clicked" record, down then
+        // up, aimed far outside any window so nothing under it is pressed.
+        var record = [UInt8](repeating: 0, count: 0x100)
+        record[0x04] = 0xf8
+        record[0x3a] = 0x10
+        write(window, to: &record, at: 0x3c)
+        write(CGPoint(x: 300_000, y: 300_000), to: &record, at: 0x20)
+        for phase: UInt8 in [0x01, 0x02] {
+            record[0x08] = phase
+            post(&process, record)
+        }
+    }
+
+    private static func keyState(_ window: CGWindowID, gained: Bool) -> [UInt8] {
+        var record = [UInt8](repeating: 0, count: 0x100)
+        record[0x04] = 0xf8
+        record[0x08] = 0x0d
+        record[0x8a] = gained ? 0x01 : 0x02
+        write(window, to: &record, at: 0x3c)
+        return record
+    }
+
+    private static func post(_ process: inout ProcessSerialNumber, _ record: [UInt8]) {
+        var record = record
+        _ = SLPSPostEventRecordTo(&process, &record)
+    }
+
+    private static func write<T>(_ value: T, to record: inout [UInt8], at offset: Int) {
+        withUnsafeBytes(of: value) { bytes in
+            for (index, byte) in bytes.enumerated() { record[offset + index] = byte }
+        }
+    }
+}
