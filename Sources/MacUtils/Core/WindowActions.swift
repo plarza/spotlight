@@ -7,11 +7,15 @@ enum WindowActions {
     /// its Space first if need be.
     static func focus(_ window: AppWindow) {
         if let space = window.hiddenSpace {
-            let travelling = SpaceSwitcher.shared.travel(to: space) { bringForward(window.id, pid: window.pid) }
+            let travelling = SpaceSwitcher.shared.travel(to: space) { bringForward(window) }
             if travelling { return }
         }
-        bringForward(window.id, pid: window.pid)
+        bringForward(window)
     }
+
+    /// Accessibility calls wait on the app, which may be busy: never on the
+    /// main thread.
+    private static let queue = DispatchQueue(label: "window actions", qos: .userInteractive)
 
     /// Brings an app forward: its most recent window if it has one.
     static func activate(_ app: NSRunningApplication, window: AppWindow?) {
@@ -58,17 +62,22 @@ enum WindowActions {
         }
     }
 
-    private static func bringForward(_ id: CGWindowID, pid: pid_t) {
-        guard let app = NSRunningApplication(processIdentifier: pid) else { return }
-        if app.isHidden { app.unhide() }
-        let element = AXUIElement.window(id, pid: pid)
-        if element?.isMinimized == true { element?.set(kAXMinimizedAttribute, kCFBooleanFalse) }
-        front(pid, window: id)
-        if let element {
-            element.perform(kAXRaiseAction)
-            element.set(kAXMainAttribute, kCFBooleanTrue)
-        } else {
-            app.activate()
+    private static func bringForward(_ window: AppWindow) {
+        let id = window.id, pid = window.pid
+        queue.async {
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+            if app.isHidden { app.unhide() }
+            // A window on another Space was listed without its element; once
+            // there, the app lists it.
+            let element = window.element ?? AXUIElement.window(id, pid: pid)
+            if element?.isMinimized == true { element?.set(kAXMinimizedAttribute, kCFBooleanFalse) }
+            front(pid, window: id)
+            if let element {
+                element.perform(kAXRaiseAction)
+                element.set(kAXMainAttribute, kCFBooleanTrue)
+            } else {
+                app.activate()
+            }
         }
     }
 

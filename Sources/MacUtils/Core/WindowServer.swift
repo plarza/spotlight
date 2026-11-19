@@ -233,23 +233,29 @@ final class LivePreviews: ObservableObject {
 
     func stop() { run.next() }
 
-    /// Pictures an app's front window, or the given apps' main windows, for
-    /// later, without showing them anywhere.
-    static func remember(_ pids: [pid_t], mainWindows: Bool = false) {
+    /// Pictures each app's front window for later, without showing it
+    /// anywhere.
+    static func remember(_ pids: [pid_t]) {
         guard Permissions.screenRecording, !pids.isEmpty else { return }
         queue.async {
-            let server = WindowServer.windows(onScreenOnly: !mainWindows)
-            let windows = pids.compactMap { pid in
-                mainWindows ? AppWindows.list(pid, from: server).first?.id : server.first { $0.pid == pid }?.id
-            }
-            let fresh = capture(windows)
-            DispatchQueue.main.async {
-                for (window, image) in fresh { cache[window] = image }
-                // Pictures of windows that have since closed go.
-                if cache.count > 80 {
-                    let open = Set(WindowServer.windows().map(\.id))
-                    cache = cache.filter { open.contains($0.key) }
-                }
+            let server = WindowServer.windows(onScreenOnly: true)
+            store(capture(pids.compactMap { pid in server.first { $0.pid == pid }?.id }))
+        }
+    }
+
+    /// Pictures the given windows for later.
+    static func remember(windows: [CGWindowID]) {
+        guard Permissions.screenRecording, !windows.isEmpty else { return }
+        queue.async { store(capture(windows)) }
+    }
+
+    private static func store(_ fresh: [CGWindowID: CGImage]) {
+        DispatchQueue.main.async {
+            for (window, image) in fresh { cache[window] = image }
+            // Pictures of windows that have since closed go.
+            if cache.count > 120 {
+                let open = Set(WindowServer.windows().map(\.id))
+                cache = cache.filter { open.contains($0.key) }
             }
         }
     }

@@ -103,12 +103,12 @@ private struct SwitcherPane: View {
             Section {
                 Toggle("App switcher", isOn: $enabled)
             } footer: {
-                Text("Switches between apps, with a live preview of each. Finder appears only when it has a window open.")
+                Text("Switches between every window on every Space, most recently used first, with a live preview of each. Apps with no window come last; Finder appears only when it has a window open.")
             }
             Section {
-                ShortcutField("Switch apps", key: Pref.switcherShortcut, needsModifier: true)
+                ShortcutField("Switch windows", key: Pref.switcherShortcut, needsModifier: true)
             } footer: {
-                Text("Hold the modifier and press the key to move forward, with ⇧ to move back. Let go to switch, or press ⎋ to cancel. The ✕ on a card quits that app.")
+                Text("Hold the modifier and press the key to move forward, with ⇧ to move back. Let go to switch, or press ⎋ to cancel. The ✕ on a card closes that window, or quits an app that has none.")
             }
             .disabled(!enabled)
         }

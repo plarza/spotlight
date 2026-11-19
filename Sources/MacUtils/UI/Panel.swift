@@ -108,6 +108,7 @@ struct Card: View {
                 }
                 Text(title)
                     .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Color.black) : AnyShapeStyle(.primary))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -116,8 +117,10 @@ struct Card: View {
         .padding(8)
         .frame(width: Card.width, height: Card.height)
         .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(.primary.opacity(isSelected ? 0.16 : hovered ? 0.07 : 0))
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            // A near-solid light slab, with dark text on it: it has to stand
+            // out at a glance across a grid of windows.
+            shape.fill(.white.opacity(isSelected ? 0.9 : hovered ? 0.12 : 0))
         }
         .overlay {
             PointerArea(onHover: { inside in hovered = inside; onHover(inside) }, onClick: onClick)

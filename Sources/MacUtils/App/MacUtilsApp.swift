@@ -58,6 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Dock.recover()
         MouseAcceleration.recover()
 
+        // Elements an app hands back (its windows, their buttons) do not
+        // inherit the app element's timeout: without this, one question to a
+        // busy app can hold MacUtils up for the system's default of six seconds.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
+
         // `kill` should clean up the same way Quit does.
         for number in [SIGTERM, SIGINT] {
             signal(number, SIG_IGN)

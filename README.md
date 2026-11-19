@@ -6,7 +6,7 @@ own switch in Settings, and every shortcut can be rebound.
 | Feature | What it does |
 | --- | --- |
 | Instant Space switching | Changes Spaces with no slide animation: by shortcut (⌃← ⌃→ ⌃1–9) and by trackpad swipe. |
-| App switcher | ⌘Tab between apps, with a live preview of each. The ✕ on a card quits the app. Finder shows only when it has a window. |
+| App switcher | ⌘Tab through every window on every Space, most recently used first, with a live preview of each. Apps with no window come last. The ✕ on a card closes that window (or quits a windowless app). |
 | Dock preview | Hover a Dock icon to see that app's windows from every Space. Click a card to go to the window; its ✕ closes it. The Dock stays out while you look. |
 | Dock clicks | Clicking the Dock icon of the app in front hides it. |
 | Quit on close | Closing an app's last window quits the app. |
