@@ -1,0 +1,441 @@
+import AppKit
+import Carbon.HIToolbox
+
+// MARK: Clipboard
+
+final class ClipboardScreen: Screen {
+    let title = "Clipboard History"
+    let placeholder = "Clipboard"
+    let layout = ScreenLayout.list
+    let symbol = "doc.on.clipboard"
+    let filters = ["All", "Text", "Images", "Links", "Colors", "Files"]
+    private static let kinds: [String: ClipboardHistory.Kind] = ["Text": .text, "Images": .image, "Links": .link, "Colors": .color, "Files": .files]
+    let initialQuery: String
+
+    init(query: String = "") {
+        initialQuery = query
+        ClipboardHistory.shared.onChange = { [weak self] in
+            guard let self, Launcher.shared.model.screen === self else { return }
+            Launcher.shared.model.search()
+        }
+    }
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        results(for: query, filter: nil, later: later)
+    }
+
+    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        guard Pref.bool(Pref.clipboard) else {
+            return [ResultSection(title: nil, items: [Items.note("Clipboard history is off in Settings", symbol: "doc.on.clipboard")])]
+        }
+        var clips = ClipboardHistory.shared.search(query)
+        if let kind = filter.flatMap({ Self.kinds[$0] }) { clips = clips.filter { $0.kind == kind } }
+        if clips.isEmpty {
+            return [ResultSection(title: nil, items: [Items.note(query.isEmpty ? "Copy something and it shows up here" : "Nothing copied matches",
+                                                                symbol: "doc.on.clipboard")])]
+        }
+        let pinned = clips.filter(\.pinned).map(Items.clip)
+        let rest = clips.filter { !$0.pinned }.prefix(300).map(Items.clip)
+        return [ResultSection(title: pinned.isEmpty ? nil : "Pinned", items: pinned),
+                ResultSection(title: pinned.isEmpty ? nil : "Recent", items: Array(rest))]
+    }
+
+    func dismissed() { ClipboardHistory.shared.onChange = nil }
+}
+
+// MARK: Emoji
+
+final class EmojiScreen: Screen {
+    let title = "Emoji & Symbols"
+    let placeholder = "Emoji"
+    let layout = ScreenLayout.grid(columns: 10)
+    let symbol = "face.smiling"
+    /// Each group by its first word: "Smileys", "People", "Animals"…
+    let filters = ["All"] + EmojiCatalog.groups.map { String($0.split(separator: " ").first ?? "") }
+    let initialQuery: String
+
+    init(query: String = "") { initialQuery = query }
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        results(for: query, filter: nil, later: later)
+    }
+
+    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        let group = filter.flatMap { chip in EmojiCatalog.groups.first { $0.hasPrefix(chip) } }
+        let tone = LauncherAction("Change Skin Tone", symbol: "hand.raised", key: .command(kVK_ANSI_T)) {
+            Pref.store.set((Pref.int(Pref.emojiSkinTone) + 1) % 6, forKey: Pref.emojiSkinTone)
+            return .refresh
+        }
+        func items(_ list: [EmojiCatalog.Emoji]) -> [Item] {
+            list.map { emoji in
+                var item = Items.emoji(emoji)
+                item.actions.append(tone)
+                return item
+            }
+        }
+        guard query.trimmed.isEmpty else {
+            let found = EmojiCatalog.search(query).filter { group == nil || $0.group == group }
+            return [ResultSection(title: nil, items: items(found))]
+        }
+        let all = EmojiCatalog.all
+        if let group { return [ResultSection(title: nil, items: items(all.filter { $0.group == group }))] }
+        let byCharacter = Dictionary(all.map { ($0.character, $0) }) { first, _ in first }
+        var sections = [ResultSection(title: "Frequently Used", items: items(EmojiCatalog.Usage.shared.frequent.compactMap { byCharacter[$0] }))]
+        for group in EmojiCatalog.groups {
+            sections.append(ResultSection(title: group, items: items(all.filter { $0.group == group })))
+        }
+        return sections
+    }
+}
+
+// MARK: Files
+
+final class FilesScreen: Screen {
+    let title = "Search Files"
+    let placeholder = "Files"
+    let layout = ScreenLayout.list
+    let symbol = "folder"
+    let filters = ["All", "Folders", "Documents", "Images", "PDFs", "Code"]
+    private static let kinds: [String: Set<String>] = [
+        "Documents": ["doc", "docx", "pages", "txt", "md", "rtf", "key", "numbers", "xlsx", "xls", "ppt", "pptx", "csv", "odt"],
+        "Images": ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "svg", "raw", "psd"],
+        "PDFs": ["pdf"],
+        "Code": ["swift", "py", "js", "ts", "tsx", "jsx", "go", "rs", "c", "h", "cpp", "m", "java", "kt", "rb", "sh", "json", "yml",
+                 "yaml", "toml", "html", "css", "sql"],
+    ]
+    let initialQuery: String
+    private var work: DispatchWorkItem?
+    private let queue = DispatchQueue(label: "files screen", qos: .userInitiated)
+
+    init(query: String = "") {
+        initialQuery = query
+        FileIndex.shared.onState = { [weak self] in
+            guard let self, Launcher.shared.model.screen === self else { return }
+            Launcher.shared.model.search()
+        }
+    }
+
+    func dismissed() {
+        work?.cancel()
+        FileIndex.shared.onState = nil
+    }
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        results(for: query, filter: nil, later: later)
+    }
+
+    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        work?.cancel()
+        let index = FileIndex.shared
+        switch index.state {
+        case .off:
+            return [ResultSection(title: nil, items: [Items.note("File search is off in Settings", symbol: "doc.text.magnifyingglass")])]
+        case .needsAccess:
+            return [ResultSection(title: nil, items: [
+                Item(id: "files:access", title: "Allow Full Disk Access to search your files", subtitle: "Spotlight keeps a private index on this Mac",
+                     icon: .symbol("lock.shield"), actions: [LauncherAction("Open Privacy Settings", symbol: "gearshape") {
+                    Permissions.shared.requestFullDiskAccess()
+                    return .close
+                }], learns: false),
+            ])]
+        case .building(let count), .ready(let count):
+            let status: Item? = {
+                if case .building = index.state {
+                    return Items.note(count > 0 ? "Indexing… \(count.formatted()) files so far" : "Indexing your files…", symbol: "hourglass")
+                }
+                return nil
+            }()
+            guard !query.trimmed.isEmpty else {
+                return [ResultSection(title: nil, items: [status ?? Items.note("Type to search \(count.formatted()) files", symbol: "doc.text.magnifyingglass")])]
+            }
+            var job: DispatchWorkItem!
+            job = DispatchWorkItem {
+                var hits = index.search(query, limit: filter == nil ? 60 : 400) { job.isCancelled }
+                if filter == "Folders" {
+                    hits = hits.filter(\.isDirectory)
+                } else if let filter, let kinds = Self.kinds[filter] {
+                    hits = hits.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
+                }
+                hits = Array(hits.prefix(60))
+                guard !job.isCancelled else { return }
+                let items = hits.map(Items.file)
+                let found = items.isEmpty ? [Items.note("No files match", symbol: "doc.text.magnifyingglass")] : items
+                later([ResultSection(title: nil, items: (status.map { [$0] } ?? []) + found)])
+            }
+            work = job
+            queue.asyncAfter(deadline: .now() + 0.04, execute: job)
+            return Launcher.shared.model.sections.isEmpty ? [ResultSection(title: nil, items: [Items.note("Searching…", symbol: "magnifyingglass")])]
+                : Launcher.shared.model.sections
+        }
+    }
+}
+
+// MARK: Definition
+
+final class DefinitionScreen: Screen {
+    let title = "Dictionary"
+    let placeholder = "Dictionary"
+    let symbol = "character.book.closed"
+    let layout = ScreenLayout.document
+    let initialQuery: String
+
+    init(word: String) { initialQuery = word }
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        let word = query.trimmed
+        guard !word.isEmpty else { return [] }
+        if let entry = Definitions.lookup(word) {
+            return [ResultSection(title: nil, items: [Items.definition(entry)])]
+        }
+        return []
+    }
+}
+
+// MARK: Uninstall
+
+final class UninstallScreen: Screen {
+    let title: String
+    let placeholder = "Filter what will be removed"
+    let layout = ScreenLayout.list
+    let symbol = "trash"
+    private let app: AppCatalog.App
+    private var found: [Uninstaller.Leftover]?
+    private var excluded: Set<String> = []
+
+    init(app: AppCatalog.App) {
+        self.app = app
+        title = "Uninstall \(app.name)"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let leftovers = Uninstaller.leftovers(of: app.path)
+            DispatchQueue.main.async {
+                self?.found = leftovers
+                if Launcher.shared.model.screen === self { Launcher.shared.model.search() }
+            }
+        }
+    }
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        guard let found else { return [ResultSection(title: nil, items: [Items.note("Finding what \(app.name) left on this Mac…", symbol: "hourglass")])] }
+        let chosen = found.filter { !excluded.contains($0.id) }
+        let total = chosen.reduce(0) { $0 + $1.size }
+        let size = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+        let app = self.app
+        let go = Item(id: "uninstall:go", title: "Move \(chosen.count) \(chosen.count == 1 ? "item" : "items") to the Trash (\(size))",
+                      subtitle: "Quits \(app.name) first. Everything can be put back from the Trash.", icon: .file(app.path),
+                      actions: [LauncherAction("Uninstall \(app.name)", symbol: "trash", destructive: true) {
+            Uninstaller.uninstall(app.path, items: chosen) { removed, bytes in
+                Toast.show("\(app.name) uninstalled: \(removed) items, \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))",
+                           symbol: "trash")
+                AppCatalog.shared.scan()
+            }
+            return .close
+        }], learns: false)
+        let filter = query.trimmed
+        let rows = found.filter { filter.isEmpty || $0.url.path.localizedCaseInsensitiveContains(filter) }.map { leftover -> Item in
+            let included = !excluded.contains(leftover.id)
+            var actions = [LauncherAction(included ? "Keep This" : "Remove This", symbol: included ? "checkmark.circle" : "circle") { [weak self] in
+                if leftover.isApp { return .stay }
+                if included { self?.excluded.insert(leftover.id) } else { self?.excluded.remove(leftover.id) }
+                return .refresh
+            }]
+            actions.append(LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_Return)) {
+                NSWorkspace.shared.activateFileViewerSelecting([leftover.url]); return .stay })
+            return Item(id: "leftover:" + leftover.id, title: leftover.url.lastPathComponent,
+                        subtitle: leftover.url.deletingLastPathComponent().path.abbreviatingTilde,
+                        icon: .symbol(included ? "checkmark.circle.fill" : "circle"),
+                        accessory: ByteCountFormatter.string(fromByteCount: leftover.size, countStyle: .file), actions: actions, learns: false)
+        }
+        return [ResultSection(title: nil, items: [go]), ResultSection(title: "Will be removed (↩ to keep one)", items: rows)]
+    }
+}
+
+// MARK: Alias
+
+/// Type a short name that finds an entry first.
+final class AliasScreen: Screen {
+    let title: String
+    let placeholder: String
+    let layout = ScreenLayout.list
+    let symbol = "character.cursor.ibeam"
+    let initialQuery: String
+    let isInput = true
+    private let id: String
+
+    init(id: String, name: String) {
+        self.id = id
+        title = "Alias for \(name)"
+        placeholder = "Type an alias for \(name)"
+        initialQuery = LauncherMemory.shared.alias(id) ?? ""
+    }
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        let alias = query.trimmed
+        let id = self.id
+        var items: [Item] = []
+        if !alias.isEmpty {
+            items.append(Item(id: "alias:save", title: "Save “\(alias)” as the alias", icon: .symbol("character.cursor.ibeam"),
+                              actions: [LauncherAction("Save Alias", symbol: "checkmark") {
+                LauncherMemory.shared.setAlias(alias, for: id)
+                Launcher.shared.model.pop()
+                return .refresh
+            }], learns: false))
+        }
+        if LauncherMemory.shared.alias(id) != nil {
+            items.append(Item(id: "alias:remove", title: "Remove the alias", icon: .symbol("xmark"), actions: [LauncherAction("Remove Alias", symbol: "xmark") {
+                LauncherMemory.shared.setAlias(nil, for: id)
+                Launcher.shared.model.pop()
+                return .refresh
+            }], learns: false))
+        }
+        return [ResultSection(title: nil, items: items)]
+    }
+}
+
+// MARK: Shortcut
+
+/// Press keys to give an app or command its own global shortcut.
+final class ShortcutScreen: Screen {
+    enum Target {
+        case app(String)
+        case command(String)
+        /// A shortcut stored under a key; the window switcher's must have a
+        /// modifier, since it is held.
+        case pref(key: String, needsModifier: Bool)
+    }
+
+    let title: String
+    let placeholder: String
+    let layout = ScreenLayout.list
+    let symbol = "command"
+    let isInput = true
+    private let target: Target
+    private let recorder = ShortcutRecorder()
+
+    init(target: Target, name: String) {
+        self.target = target
+        title = "Shortcut for \(name)"
+        placeholder = "Press the keys for \(name)…"
+        DispatchQueue.main.async { [weak self] in self?.record() }
+    }
+
+    private var current: Shortcut? {
+        switch target {
+        case .app(let path): return AppShortcuts.shortcut(for: path)
+        case .command(let id): return Commands.byID[id]?.shortcut
+        case .pref(let key, _): return Shortcut(rawValue: Pref.string(key))
+        }
+    }
+
+    private func save(_ shortcut: Shortcut?) {
+        switch target {
+        case .app(let path): AppShortcuts.set(shortcut, for: path)
+        case .command(let id): Pref.store.set(shortcut?.rawValue ?? "", forKey: Pref.shortcutKey(id))
+        case .pref(let key, _): Pref.store.set(shortcut?.rawValue ?? "", forKey: key)
+        }
+        Commands.syncShortcuts()
+    }
+
+    private func record() {
+        let model = Launcher.shared.model
+        model.isRecordingShortcut = true
+        recorder.onCancel = {
+            model.isRecordingShortcut = false
+            if model.screen === self { model.pop() }
+        }
+        var needsModifier = false
+        if case .pref(_, let needs) = target { needsModifier = needs }
+        recorder.start(needsModifier: needsModifier) { [weak self] shortcut in
+            model.isRecordingShortcut = false
+            guard let self else { return }
+            self.save(shortcut)
+            Toast.show(shortcut.map { "Shortcut set: \($0.description)" } ?? "Shortcut removed", symbol: "command")
+            if model.screen === self { model.pop() }
+        }
+    }
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        let now = current?.description ?? "None"
+        return [ResultSection(title: nil, items: [
+            Items.note("Now: \(now). Press a new shortcut, ⌫ to remove, ⎋ to cancel.", symbol: "command"),
+        ])]
+    }
+
+    func dismissed() {
+        recorder.onCancel = nil
+        recorder.stop()
+        Launcher.shared.model.isRecordingShortcut = false
+    }
+}
+
+// MARK: Applications
+
+/// Every app as a grid of icons, as macOS's Spotlight's Applications view: the ones
+/// you use most first, then all of them by name, with chips by category.
+final class AppsScreen: Screen {
+    let title = "Applications"
+    let placeholder = "Applications"
+    let layout = ScreenLayout.grid(columns: 7)
+    let symbol = "square.grid.3x3"
+
+    /// The categories apps declare, most common first.
+    let filters: [String] = {
+        var counts: [String: Int] = [:]
+        for app in AppCatalog.shared.apps { if let category = app.category { counts[category, default: 0] += 1 } }
+        return ["All"] + counts.sorted { $0.value > $1.value }.prefix(8).map(\.key)
+    }()
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        results(for: query, filter: nil, later: later)
+    }
+
+    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        let memory = LauncherMemory.shared
+        var apps = AppCatalog.shared.apps.filter { !memory.isHidden($0.id) }
+        if let filter { apps = apps.filter { $0.category == filter } }
+        let typed = Fuzzy.Query(query)
+        if !typed.isEmpty {
+            let scored = apps.map { app in (app, app.names.map { Fuzzy.score(typed, $0) }.max() ?? 0) }.filter { $0.1 > 0 }
+            return [ResultSection(title: nil, items: scored.sorted { $0.1 > $1.1 }.map { Items.app($0.0) })]
+        }
+        let sorted = apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        guard filter == nil else { return [ResultSection(title: nil, items: sorted.map(Items.app))] }
+        let byID = Dictionary(apps.map { ($0.id, $0) }) { first, _ in first }
+        let recent = memory.mostUsed(40).compactMap { byID[$0] }.prefix(7)
+        return [ResultSection(title: nil, items: recent.map(Items.app)), ResultSection(title: nil, items: sorted.map(Items.app))]
+    }
+}
+
+// MARK: Actions
+
+/// Every command, as macOS's Spotlight's Actions view, with its shortcut
+/// or a way to give it one.
+final class ActionsScreen: Screen {
+    let title = "Actions"
+    let placeholder = "Actions"
+    let layout = ScreenLayout.list
+    let symbol = "square.stack.3d.up"
+    let filters: [String] = {
+        var groups: [String] = []
+        for command in Commands.available where !groups.contains(command.group) { groups.append(command.group) }
+        return ["All"] + groups
+    }()
+
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        results(for: query, filter: nil, later: later)
+    }
+
+    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        var commands = Commands.available.filter { filter == nil || $0.group == filter }
+        let typed = Fuzzy.Query(query)
+        if !typed.isEmpty {
+            commands = commands.map { ($0, max(Fuzzy.score(typed, Fuzzy.Name($0.title)), Fuzzy.score(typed, Fuzzy.Name($0.group)))) }
+                .filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.map(\.0)
+        }
+        let items = commands.map { command -> Item in
+            var item = Items.command(command)
+            if item.accessory.isEmpty { item.accessory = "Add shortcut" }
+            return item
+        }
+        return [ResultSection(title: nil, items: items)]
+    }
+}

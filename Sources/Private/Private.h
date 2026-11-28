@@ -1,7 +1,7 @@
 // Calls the public macOS SDK does not declare. Everything here is resolved
 // against the system frameworks at link time.
-#ifndef MACUTILS_PRIVATE_H
-#define MACUTILS_PRIVATE_H
+#ifndef SPOTLIGHT_PRIVATE_H
+#define SPOTLIGHT_PRIVATE_H
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
@@ -28,7 +28,7 @@ CFArrayRef _Nullable CGSHWCaptureWindowList(CGSConnectionID cid, uint32_t *windo
 /// A window's picture, the way `screencapture -l` takes it. The SDK marks it
 /// unavailable in favour of ScreenCaptureKit, which cannot be called
 /// synchronously; the function itself is still there.
-CGImageRef _Nullable MUWindowListCreateImage(CGRect bounds, CGWindowListOption list, CGWindowID window, CGWindowImageOption image) CF_RETURNS_RETAINED __asm("_CGWindowListCreateImage");
+CGImageRef _Nullable SPWindowListCreateImage(CGRect bounds, CGWindowListOption list, CGWindowID window, CGWindowImageOption image) CF_RETURNS_RETAINED __asm("_CGWindowListCreateImage");
 
 /// Lets a background app set the cursor.
 CGError CGSSetConnectionProperty(CGSConnectionID cid, CGSConnectionID target, CFStringRef key, CFTypeRef _Nullable value);
@@ -43,7 +43,7 @@ CGError CGSGetSymbolicHotKeyValue(int hotKey, uint32_t *keyEquivalent, uint32_t 
 
 CGError _SLPSSetFrontProcessWithOptions(ProcessSerialNumber *psn, uint32_t windowID, uint32_t mode);
 CGError SLPSPostEventRecordTo(ProcessSerialNumber *psn, uint8_t *bytes);
-OSStatus MUGetProcessForPID(pid_t pid, ProcessSerialNumber *psn) __asm("_GetProcessForPID");
+OSStatus SPGetProcessForPID(pid_t pid, ProcessSerialNumber *psn) __asm("_GetProcessForPID");
 
 // MARK: Accessibility
 
@@ -54,10 +54,10 @@ AXUIElementRef _Nullable _AXUIElementCreateWithRemoteToken(CFDataRef token) CF_R
 
 /// The hardware event a real input event carries. Apps read some of their
 /// scrolling from it, so a changed scroll has to be changed here as well.
-CFTypeRef _Nullable MUEventCopyHIDEvent(CGEventRef event) CF_RETURNS_RETAINED __asm("_CGEventCopyIOHIDEvent");
-uint32_t MUHIDEventGetType(CFTypeRef event) __asm("_IOHIDEventGetType");
-double MUHIDEventGetFloatValue(CFTypeRef event, uint32_t field) __asm("_IOHIDEventGetFloatValue");
-void MUHIDEventSetFloatValue(CFTypeRef event, uint32_t field, double value) __asm("_IOHIDEventSetFloatValue");
+CFTypeRef _Nullable SPEventCopyHIDEvent(CGEventRef event) CF_RETURNS_RETAINED __asm("_CGEventCopyIOHIDEvent");
+uint32_t SPHIDEventGetType(CFTypeRef event) __asm("_IOHIDEventGetType");
+double SPHIDEventGetFloatValue(CFTypeRef event, uint32_t field) __asm("_IOHIDEventGetFloatValue");
+void SPHIDEventSetFloatValue(CFTypeRef event, uint32_t field, double value) __asm("_IOHIDEventSetFloatValue");
 
 // MARK: Dock
 

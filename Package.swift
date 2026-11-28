@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "MacUtils",
+    name: "Spotlight",
     platforms: [.macOS("27.0")],
     dependencies: [
         // libwebp, compiled into the app: ImageIO on macOS cannot encode WebP.
@@ -13,9 +13,9 @@ let package = Package(
         // the public SDK leaves out.
         .systemLibrary(name: "Private", path: "Sources/Private"),
         .executableTarget(
-            name: "MacUtils",
+            name: "Spotlight",
             dependencies: ["Private", .product(name: "libwebp", package: "libwebp-Xcode")],
-            path: "Sources/MacUtils",
+            path: "Sources/Spotlight",
             swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals")],
             linkerSettings: [
                 .unsafeFlags(["-F", "/System/Library/PrivateFrameworks"]),

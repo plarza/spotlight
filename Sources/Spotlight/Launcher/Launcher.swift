@@ -1,0 +1,256 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+/// The launcher: one search for everything Spotlight knows. Opens over
+/// whatever you are doing without taking it out of the front, so pasting
+/// and window commands act on the app you were in.
+final class Launcher: Feature {
+    static let shared = Launcher()
+    let setting = Pref.launcher
+    let needsAccessibility = false
+
+    let model = LauncherModel()
+    private lazy var panel = LauncherPanel(model: model)
+    private var monitor: Any?
+    private var resignObserver: NSObjectProtocol?
+
+    static let commands: [Command] = [
+        Command(id: "launcher.open", title: "Open Launcher", group: "Launcher", symbol: "magnifyingglass",
+                keywords: ["search", "spotlight"], defaultShortcut: Shortcut(key: UInt16(kVK_Space), [.command]),
+                setting: Pref.launcher, needsAccessibility: false, run: { shared.toggle() }),
+        Command(id: "launcher.clipboard", title: "Clipboard History", group: "Launcher", symbol: "doc.on.clipboard",
+                keywords: ["paste", "copied", "pasteboard", "history"], defaultShortcut: Shortcut(key: UInt16(kVK_ANSI_V), [.command, .control]),
+                setting: Pref.clipboard, needsAccessibility: false, run: { shared.open(ClipboardScreen()) }),
+        Command(id: "launcher.emoji", title: "Emoji & Symbols", group: "Launcher", symbol: "face.smiling",
+                keywords: ["emoji", "emoticon", "smiley", "symbols", "character"],
+                defaultShortcut: Shortcut(key: UInt16(kVK_Space), [.command, .control]),
+                setting: Pref.emoji, needsAccessibility: false, run: { shared.open(EmojiScreen()) }),
+        Command(id: "launcher.files", title: "Search Files", group: "Launcher", symbol: "doc.text.magnifyingglass",
+                keywords: ["find", "file", "folder", "documents"], setting: Pref.files, needsAccessibility: false,
+                run: { shared.open(FilesScreen()) }),
+        Command(id: "launcher.define", title: "Define Word", group: "Launcher", symbol: "character.book.closed",
+                keywords: ["dictionary", "meaning", "definition", "thesaurus"], setting: Pref.dictionary, needsAccessibility: false,
+                run: { shared.open(query: "define ") }),
+        Command(id: "launcher.uninstall", title: "Uninstall App", group: "Launcher", symbol: "trash",
+                keywords: ["remove", "delete app", "cleaner", "appcleaner"], setting: Pref.uninstaller, needsAccessibility: false,
+                run: { shared.open(query: "uninstall ") }),
+    ]
+
+    var isVisible: Bool { panel.isVisible }
+
+    func start() { setUp() }
+
+    /// Ready to show, whether or not the launcher is switched on: settings
+    /// live in it too.
+    private func setUp() {
+        guard !isSetUp else { return }
+        isSetUp = true
+        AppCatalog.shared.start()
+        _ = panel  // Built now: the first render of a SwiftUI panel is slow.
+        model.onClose = { [weak self] in self?.close() }
+        model.onResize = { [weak self] in self?.fit() }
+        model.onShowActions = { [weak self] in self?.showActionsMenu() }
+        if !listensForRates {
+            listensForRates = true
+            // Money asked about before the rates came: answer once they do.
+            Rates.shared.onUpdate.append { [weak self] in
+                guard let self, self.panel.isVisible else { return }
+                self.model.search()
+            }
+        }
+    }
+    private var listensForRates = false
+    private var isSetUp = false
+
+    /// Spotlight's settings, in the launcher: all of them, or one section.
+    func openSettings(_ section: SettingsSection? = nil) {
+        setUp()
+        open(section.map { SettingsSectionScreen(section: $0) } ?? SettingsScreen())
+    }
+
+    func stop() { close() }
+
+    // MARK: Showing
+
+    func toggle() {
+        setUp()
+        if panel.isVisible, panel.isKeyWindow { close() } else { open(RootScreen.shared) }
+    }
+
+    /// Opens on a screen. Already open: the screen opens on top.
+    func open(_ screen: Screen) {
+        if panel.isVisible {
+            if model.stack.last === screen { return close() }
+            model.push(screen)
+        } else {
+            model.reset(to: screen === RootScreen.shared ? [screen] : [screen])
+            show()
+        }
+    }
+
+    /// Opens the root search with text typed in.
+    func open(query: String) {
+        if !panel.isVisible {
+            model.reset(to: [RootScreen.shared])
+            show()
+        } else if model.stack.count > 1 {
+            model.reset(to: [RootScreen.shared])
+        }
+        model.setQuery(query)
+    }
+
+    private func show() {
+        RootScreen.shared.prepare()
+        model.search()
+        let screen = NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]
+        panel.place(on: screen)
+        panel.makeKeyAndOrderFront(nil)
+        panel.focusField()
+        Overlay.isPresenting = true
+        installMonitor()
+    }
+
+    func close() {
+        guard panel.isVisible else { return }
+        panel.orderOut(nil)
+        Overlay.isPresenting = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
+        model.closed()
+    }
+
+    private func fit() {
+        guard panel.isVisible else { return }
+        // If a change of layout took the keyboard from the field, give it back.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panel.isVisible, !self.model.isRecordingShortcut else { return }
+            if !(self.panel.firstResponder is NSText) { self.panel.focusField() }
+        }
+    }
+
+    /// ⌘A, ⌘C, ⌘V, ⌘X, ⌘Z and ⇧⌘Z in the search field. A menu-bar app has
+    /// no Edit menu, which is how these reach a text field in other apps.
+    private func editKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(Shortcut.modifierMask)
+        guard flags == .command || flags == [.command, .shift],
+              let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+        let actions: [String: Selector] = [
+            "a": #selector(NSText.selectAll(_:)), "c": #selector(NSText.copy(_:)), "v": #selector(NSText.paste(_:)),
+            "x": #selector(NSText.cut(_:)), "z": flags.contains(.shift) ? Selector(("redo:")) : Selector(("undo:")),
+        ]
+        guard let action = actions[key], flags == .command || key == "z" else { return false }
+        return NSApp.sendAction(action, to: nil, from: panel)
+    }
+
+    // MARK: Actions menu
+
+    /// The selection's actions as a real menu, under the ⋯ button: native
+    /// keyboard navigation, and each action's shortcut shown the macOS way.
+    private func showActionsMenu() {
+        guard let item = model.selected, let view = panel.contentView else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (index, action) in item.actions.enumerated() {
+            let entry = ClosureMenuItem(title: action.title) { [weak self] in self?.model.run(action, on: item) }
+            entry.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
+            if action.isDestructive {
+                entry.attributedTitle = NSAttributedString(string: action.title, attributes: [.foregroundColor: NSColor.systemRed])
+            }
+            if index == 0 {
+                entry.keyEquivalent = "\r"
+                entry.keyEquivalentModifierMask = []
+            } else if let key = action.key, let equivalent = Self.menuKey(key.keyCode) {
+                entry.keyEquivalent = equivalent
+                entry.keyEquivalentModifierMask = key.modifiers
+            }
+            menu.addItem(entry)
+            // The everyday actions, then the rest.
+            if index == 1, item.actions.count > 3 { menu.addItem(.separator()) }
+        }
+        // Under the ⋯ button, at the panel's top right.
+        let glassRight = LauncherModel.margin + LauncherView.width
+        let below = LauncherModel.windowHeight - LauncherModel.margin - LauncherModel.fieldHeight + 4
+        let point = view.convert(NSPoint(x: glassRight - 40, y: below), from: nil)
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    /// The character a menu shows for a key.
+    private static func menuKey(_ code: UInt16) -> String? {
+        let special: [Int: Int] = [
+            kVK_Return: 0x0D, kVK_Delete: 0x08, kVK_ForwardDelete: 0x7F, kVK_Tab: 0x09, kVK_Escape: 0x1B,
+            kVK_UpArrow: NSUpArrowFunctionKey, kVK_DownArrow: NSDownArrowFunctionKey,
+            kVK_LeftArrow: NSLeftArrowFunctionKey, kVK_RightArrow: NSRightArrowFunctionKey,
+        ]
+        if let scalar = special[Int(code)].flatMap(UnicodeScalar.init) { return String(Character(scalar)) }
+        let name = Shortcut.keyName(code)
+        return name.count == 1 ? name.lowercased() : nil
+    }
+
+    private func installMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.panel else { return event }
+            if self.editKey(event) { return nil }
+            return self.model.handle(event) ? nil : event
+        }
+        // A click anywhere else closes it, as macOS's Spotlight does.
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.model.isRecordingShortcut, NSApp.modalWindow == nil else { return }
+            self.close()
+        }
+    }
+}
+
+/// The launcher's window: floats over everything, takes the keyboard, and
+/// leaves the app you were in at the front.
+final class LauncherPanel: NSPanel {
+    /// The glass and the clear room around it for its shadow. The window
+    /// never changes size: the glass grows inside it, and the clear part
+    /// lets clicks through to what is behind.
+    static let width: CGFloat = LauncherView.width + 2 * LauncherModel.margin
+    private let field: SearchFieldController
+
+    init(model: LauncherModel) {
+        field = SearchFieldController(model: model)
+        super.init(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: LauncherModel.windowHeight),
+                   styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
+        level = .modalPanel
+        isOpaque = false
+        backgroundColor = .clear
+        // The glass draws its own shadow.
+        hasShadow = false
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        isMovableByWindowBackground = false
+        animationBehavior = .none
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        let host = NSHostingView(rootView: LauncherView(model: model, field: field))
+        host.sizingOptions = []
+        contentView = host
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    /// Where macOS's Spotlight sits: a little under a quarter of the way down the
+    /// screen, growing downwards from there.
+    func place(on screen: NSScreen) {
+        let frame = screen.visibleFrame
+        let height = LauncherModel.windowHeight
+        let top = frame.maxY - frame.height * 0.2 + LauncherModel.margin
+        setFrame(NSRect(x: frame.midX - Self.width / 2, y: top - height, width: Self.width, height: height), display: true)
+    }
+
+    func focusField() { field.focus(in: self) }
+}
+
+/// Anything of Spotlight's that is up and in use: the launcher, the switcher,
+/// a capture. Focus follows mouse leaves the keyboard alone meanwhile.
+enum Overlay {
+    static var isPresenting = false
+}

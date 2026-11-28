@@ -1,12 +1,13 @@
-# MacUtils
+# Spotlight
 
-One menu-bar app for the small things macOS leaves out. Everything, settings
-included, is in one Spotlight-style launcher: type a command, a setting or a
-question. Every command can have a global shortcut.
+A launcher for the Mac that does what macOS's own Spotlight does, and the
+small things macOS leaves out. Everything, settings included, is in one
+search: type a command, a setting or a question. Every command can have a
+global shortcut.
 
 ## The launcher (⌘Space)
 
-One search for apps, System Settings panes and every MacUtils command. It reads
+One search for apps, System Settings panes and every Spotlight command. It reads
 what you type for what it means before matching names:
 
 | Type | Get |
@@ -23,7 +24,7 @@ what you type for what it means before matching names:
 | `awake 2h`, `awake until 5pm`, `awake off` | keep the Mac awake |
 | `:heart`, `emoji party` | emoji inline |
 | `clip invoice` | clipboard history inline |
-| `file readme`, `macutils readme` | files from the index |
+| `file readme`, `spotlight readme` | files from the index |
 | `~/Downloads/inv`, `github.com` | paths (⇥ goes in) and web addresses |
 | `left half`, `pick color`, `focus follows` | any command, or a feature switched on or off |
 
@@ -69,11 +70,11 @@ shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an entry.
 Needs macOS 27 and Xcode 27.
 
 ```sh
-./build.sh           # build/MacUtils.app
+./build.sh           # build/Spotlight.app
 ./build.sh install   # the same, then copy to /Applications and (re)launch
 ```
 
-MacUtils asks for Accessibility (window features, pasting, shortcuts that
+Spotlight asks for Accessibility (window features, pasting, shortcuts that
 replace macOS's own), Screen Recording (previews, screenshots, capture text)
 and Full Disk Access (file search), each under Settings ▸ Permissions in the
 launcher. The build is
@@ -82,7 +83,7 @@ rebuilds.
 
 Settings live in the launcher: type "settings", or any setting's name
 ("focus follows mouse", "gap") to change it where it is. The menu-bar icon
-opens the launcher. `MacUtils --settings` opens settings at launch. `MacUtils --query "5 mi in km"
+opens the launcher. `Spotlight --settings` opens settings at launch. `Spotlight --query "5 mi in km"
 "define serendipity"` prints what the launcher shows for each search and
 exits: the real search, end to end, without the window.
 
@@ -93,7 +94,7 @@ emoji list and CLDR's English keywords; see the script for the sources.
 
 ```
 Sources/Private     declarations for system calls the SDK leaves out
-Sources/MacUtils
+Sources/Spotlight
   App/              the entry point, the menu bar, the feature list,
                     permissions, backup
   Core/             settings, the command registry, shortcuts, event taps,
