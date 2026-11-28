@@ -61,8 +61,9 @@ final class RootScreen: Screen {
             entries.append(Entry(id: "settings:" + section.rawValue, names: names) { Settings.sectionItem(section) })
         }
         for command in Commands.available where !memory.isHidden("command:" + command.id) {
-            // Spotlight's own settings answer to their plain names too.
-            let names = [command.title] + (command.id == "app.settings" ? ["Settings", "Spotlight", "Preferences"] : [])
+            // Spotlight's own settings answer to its name too; plain
+            // "settings" is System Settings.
+            let names = [command.title] + (command.id == "app.settings" ? ["Spotlight"] : [])
             entries.append(Entry(id: "command:" + command.id, names: names.map(Fuzzy.Name.init),
                                  keywords: command.keywords.map(Fuzzy.Name.init)) { Items.command(command) })
         }
@@ -192,7 +193,8 @@ final class RootScreen: Screen {
             guard score > 0 else { continue }
             // What you pick decides between close matches; it never lifts a
             // poor match over an exact one.
-            score += memory.boost(entry.id, query: text) * (score >= 1 ? 0.2 : 0.45)
+            let lift = memory.boost(entry.id, query: text)
+            score = score >= 1 ? score + lift * 0.2 : min(score + lift * 0.45, 0.99)
             scored.append((entry, score))
         }
         scored.sort { $0.1 > $1.1 }
@@ -318,8 +320,7 @@ enum Intents {
         }
         if kind == "uninstall", !Pref.bool(Pref.uninstaller) { return [] }
         let query = Fuzzy.Query(name)
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.standardizedFileURL.path })
-        let candidates = apps.filter { kind == "uninstall" || kind == "reveal" || running.contains(URL(fileURLWithPath: $0.path).standardizedFileURL.path) }
+        let candidates = apps.filter { kind == "uninstall" || kind == "reveal" || RunningApps.isRunning($0.path) }
         let scored = candidates.map { app in (app, app.names.map { Fuzzy.score(query, $0) }.max() ?? 0) }
             .filter { $0.1 >= 0.5 }.sorted { $0.1 > $1.1 }.prefix(3)
         return scored.compactMap { app, _ in Items.appVerb(kind, app) }

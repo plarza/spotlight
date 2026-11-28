@@ -86,14 +86,10 @@ enum AppShortcuts {
     }
 
     static func toggle(_ path: String) {
-        let url = URL(fileURLWithPath: path)
-        let running = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }
-        if let running, running.isActive, !running.isHidden {
+        if let running = RunningApps.app(at: path), running.isActive, !running.isHidden {
             running.hide()
-        } else if let running {
-            WindowActions.activate(running, window: nil)
         } else {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            AppCatalog.open(path)
         }
     }
 }
@@ -101,7 +97,7 @@ enum AppShortcuts {
 enum AppCommands {
     static let commands: [Command] = [
         Command(id: "app.settings", title: "Spotlight Settings", group: "Spotlight", symbol: "gearshape",
-                keywords: ["preferences", "config", "settings", "options"], needsAccessibility: false,
+                keywords: ["preferences", "config", "options"], needsAccessibility: false,
                 run: { Launcher.shared.openSettings() }),
     ]
 }

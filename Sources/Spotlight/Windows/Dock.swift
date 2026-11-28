@@ -13,33 +13,55 @@ enum Dock {
         let frame: CGRect
     }
 
+    // The pointer is checked against the Dock many times a second, so what
+    // is costly to ask is kept for a moment: the Dock's process, which edge
+    // it is on, whether it is out, and its icons.
+
+    private static var dock: NSRunningApplication?
+
     static var pid: pid_t? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier
+        if let dock, !dock.isTerminated { return dock.processIdentifier }
+        dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+        return dock?.processIdentifier
     }
 
+    private static var cachedEdge: (edge: Edge, at: Date)?
+
     static var edge: Edge {
-        switch UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation") {
-        case "left": return .left
-        case "right": return .right
-        default: return .bottom
+        if let cachedEdge, Date().timeIntervalSince(cachedEdge.at) < 2 { return cachedEdge.edge }
+        let edge: Edge
+        switch CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String {
+        case "left": edge = .left
+        case "right": edge = .right
+        default: edge = .bottom
         }
+        cachedEdge = (edge, Date())
+        return edge
     }
+
+    private static var showing: (frames: [CGRect], at: Date)?
 
     /// Whether the Dock is showing on the display under `point`. The Dock's
     /// window covers its whole display, and only exists while the Dock is
     /// out: an auto-hidden Dock has none.
     static func isShowing(under point: CGPoint) -> Bool {
         guard let pid else { return false }
-        let level = Int(CGWindowLevelForKey(.dockWindow))
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        return windows.contains { window in
-            guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
-                  window[kCGWindowLayer as String] as? Int == level,
-                  let box = window[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: box)
-            else { return false }
-            return bounds.insetBy(dx: -8, dy: -8).contains(point)
+        if showing == nil || Date().timeIntervalSince(showing!.at) > 0.2 {
+            // Only the windows above the desktop, which the Dock's is: far
+            // fewer to go through than every window.
+            let level = Int(CGWindowLevelForKey(.dockWindow))
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] ?? []
+            let frames = windows.compactMap { window -> CGRect? in
+                guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
+                      window[kCGWindowLayer as String] as? Int == level,
+                      let box = window[kCGWindowBounds as String] as? NSDictionary
+                else { return nil }
+                return CGRect(dictionaryRepresentation: box)
+            }
+            showing = (frames, Date())
         }
+        return showing!.frames.contains { $0.insetBy(dx: -8, dy: -8).contains(point) }
     }
 
     /// Whether `point` is close enough to the Dock's edge of its screen to be
@@ -70,12 +92,15 @@ enum Dock {
             case .left: place = CGRect(x: screen.minX, y: frame.minY, width: thickness, height: frame.height)
             case .right: place = CGRect(x: screen.maxX - thickness, y: frame.minY, width: thickness, height: frame.height)
             }
-            return Tile(app: app(for: item), frame: place)
+            return Tile(app: app(for: item, pid: pid), frame: place)
         }
         return nil
     }
 
     private static var cachedIcons: (pid: pid_t, at: Date, icons: [(AXUIElement, CGRect)])?
+    /// The app each icon stands for, as last asked: the Dock's icons are
+    /// the same objects from one look to the next.
+    private static var cachedApps: (pid: pid_t, at: Date, apps: [AXUIElement: NSRunningApplication?])?
 
     /// Every icon in the Dock with its frame. Asking the Dock costs a round
     /// trip per icon, and the pointer is checked many times a second, so the
@@ -104,14 +129,24 @@ enum Dock {
         }
     }
 
-    private static func app(for item: AXUIElement) -> NSRunningApplication? {
+    private static func app(for item: AXUIElement, pid: pid_t) -> NSRunningApplication? {
+        if let cached = cachedApps, cached.pid == pid, Date().timeIntervalSince(cached.at) < 1, let app = cached.apps[item] {
+            return app
+        }
+        let app = lookUp(item)
+        if cachedApps == nil || cachedApps!.pid != pid || Date().timeIntervalSince(cachedApps!.at) >= 1 {
+            cachedApps = (pid, Date(), [:])
+        }
+        cachedApps!.apps[item] = .some(app)
+        return app
+    }
+
+    private static func lookUp(_ item: AXUIElement) -> NSRunningApplication? {
         guard item.subrole == "AXApplicationDockItem", item.value("AXIsApplicationRunning") == true,
               let url: URL = item.value(kAXURLAttribute)
         else { return nil }
-        let path = url.standardizedFileURL.path
-        return NSWorkspace.shared.runningApplications.first {
-            $0.activationPolicy == .regular && $0.bundleURL?.standardizedFileURL.path == path
-        }
+        guard let app = RunningApps.app(at: url.path), app.activationPolicy == .regular else { return nil }
+        return app
     }
 
     // MARK: Keeping an auto-hidden Dock showing

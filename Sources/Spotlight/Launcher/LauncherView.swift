@@ -22,7 +22,10 @@ struct LauncherView: View {
                 }
                 // Only the height animates; the rows themselves change at
                 // once, never cross-fading into each other.
+                // Each screen gets a list of its own, which starts where that
+                // screen was left.
                 content
+                    .id(model.level?.id)
                     .animation(.smooth(duration: 0.16)) { $0.frame(height: model.contentHeight, alignment: .top) }
             }
         }
@@ -41,7 +44,7 @@ struct LauncherView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
-                .onTapGesture { if model.stack.count > 1 { model.pop() } }
+                .onTapGesture { if model.levels.count > 1 { model.pop() } }
             ZStack(alignment: .leading) {
                 SearchField(controller: field, placeholder: model.screen?.placeholder ?? "Search")
                     .frame(height: 30)
@@ -134,6 +137,13 @@ private struct EmptyState: View {
 
 private struct ResultList: View {
     @ObservedObject var model: LauncherModel
+    @State private var position: ScrollPosition
+
+    init(model: LauncherModel) {
+        self.model = model
+        // Where this screen was scrolled to when it was last showing.
+        _position = State(initialValue: ScrollPosition(y: model.scrollOffset))
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -167,8 +177,41 @@ private struct ResultList: View {
                 .padding(.vertical, 6)
             }
             .scrollIndicators(.never)
-            .onChange(of: model.selection) { _, selection in proxy.scrollTo(selection) }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                model.scrollOffset = offset
+            }
+            // One tracker for the whole list: the row under the pointer is
+            // worked out from the rows' heights, which are fixed.
+            .background(PointerMoves { point in
+                if let index = Self.row(at: point.y + model.scrollOffset, in: model.sections) { model.hover(index) }
+            })
+            .onChange(of: model.selection) { _, selection in
+                // The keyboard moved it: keep it in view. The pointer is
+                // already on it.
+                if !model.selectionFromPointer { proxy.scrollTo(selection) }
+            }
+            // New results start at the top.
+            .onChange(of: model.query) { position.scrollTo(y: 0) }
+            .onChange(of: model.filter) { position.scrollTo(y: 0) }
         }
+    }
+
+    /// The row at a height in the list's content.
+    static func row(at y: CGFloat, in sections: [ResultSection]) -> Int? {
+        var top: CGFloat = 6
+        var index = 0
+        for section in sections {
+            if section.title != nil { top += LauncherModel.headerHeight }
+            for item in section.items {
+                let height = item.answer != nil ? LauncherModel.answerHeight : LauncherModel.rowHeight
+                if y >= top, y < top + height { return index }
+                top += height
+                index += 1
+            }
+            if y < top { return nil }
+        }
+        return nil
     }
 
     static func offsets(_ sections: [ResultSection]) -> [Int] {
@@ -270,6 +313,36 @@ private struct AnswerRow: View {
 private struct ResultGrid: View {
     @ObservedObject var model: LauncherModel
     let columns: Int
+    @State private var position: ScrollPosition
+
+    /// Where each section's cells are in the content, kept as they are laid
+    /// out; not state, since nothing is drawn from it.
+    @State private var geometry = Geometry()
+    private static let space = "grid"
+
+    final class Geometry {
+        var frames: [Int: CGRect] = [:]
+    }
+
+    init(model: LauncherModel, columns: Int) {
+        self.model = model
+        self.columns = columns
+        _position = State(initialValue: ScrollPosition(y: model.scrollOffset))
+    }
+
+    /// The cell at a point in the content.
+    private func cell(at point: CGPoint) -> Int? {
+        guard let (section, frame) = geometry.frames.first(where: { $0.value.contains(point) }),
+              model.sections.indices.contains(section) else { return nil }
+        let count = model.sections[section].items.count
+        let rows = (count + columns - 1) / columns
+        guard rows > 0, frame.width > 0 else { return nil }
+        let column = min(columns - 1, Int((point.x - frame.minX) / (frame.width / CGFloat(columns))))
+        let row = min(rows - 1, Int((point.y - frame.minY) / (frame.height / CGFloat(rows))))
+        let inSection = row * columns + column
+        guard inSection < count else { return nil }
+        return ResultList.offsets(model.sections)[section] + inSection
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -288,15 +361,32 @@ private struct ResultGrid: View {
                                 let index = offsets[sectionIndex] + itemIndex
                                 GridCell(item: item, isSelected: index == model.selection)
                                     .id(index)
+                                    .contentShape(Rectangle())
                                     .onTapGesture { model.activate(index) }
                             }
+                        }
+                        // Where each section's cells are, for the pointer.
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frame in
+                            geometry.frames[sectionIndex] = frame
                         }
                     }
                 }
                 .padding(10)
+                .coordinateSpace(.named(Self.space))
             }
             .scrollIndicators(.never)
-            .onChange(of: model.selection) { _, selection in proxy.scrollTo(selection) }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                model.scrollOffset = offset
+            }
+            .background(PointerMoves { point in
+                if let index = cell(at: CGPoint(x: point.x, y: point.y + model.scrollOffset)) { model.hover(index) }
+            })
+            .onChange(of: model.selection) { _, selection in
+                if !model.selectionFromPointer { proxy.scrollTo(selection) }
+            }
+            .onChange(of: model.query) { position.scrollTo(y: 0) }
+            .onChange(of: model.filter) { position.scrollTo(y: 0) }
         }
     }
 }
@@ -382,7 +472,8 @@ private struct SmallThumbnail: View {
 }
 
 /// File and app icons, kept for a while: asking for one is a trip to the
-/// icon service.
+/// icon service. The icon service draws them, and shares what it drew with
+/// every app, so a kept icon costs Spotlight little.
 enum Icons {
     private static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()

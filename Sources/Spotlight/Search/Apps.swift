@@ -88,10 +88,20 @@ final class AppCatalog {
         }
         let file = url.deletingPathExtension().lastPathComponent
         if !names.contains(file) { names.append(file) }
+        let bundleID = info?["CFBundleIdentifier"] as? String
+        names += otherNames[bundleID ?? ""] ?? []
         let category = (info?["LSApplicationCategoryType"] as? String).map(categoryName)
-        return App(path: path, name: display, bundleID: info?["CFBundleIdentifier"] as? String, category: category,
-                   names: names.map(Fuzzy.Name.init))
+        return App(path: path, name: display, bundleID: bundleID, category: category, names: names.map(Fuzzy.Name.init))
     }
+
+    /// What people call Apple's apps besides their names: "settings" is
+    /// System Settings, as it was "System Preferences" before.
+    private static let otherNames: [String: [String]] = [
+        "com.apple.systempreferences": ["Settings", "macOS Settings", "Mac Settings", "System Preferences", "Preferences"],
+        "com.apple.finder": ["File Browser", "Explorer"],
+        "com.apple.ActivityMonitor": ["Task Manager"],
+        "com.apple.Terminal": ["Command Line", "Shell"],
+    ]
 
     /// "public.app-category.developer-tools" → "Developer Tools".
     private static func categoryName(_ type: String) -> String {
@@ -127,6 +137,54 @@ final class AppCatalog {
     }
 
     func app(at path: String) -> App? { apps.first { $0.path == path } }
+
+    /// Opens an app the way a click on its Dock icon does: launched if it is
+    /// not running, brought forward if it is, and asked to open a window if
+    /// it has none (Finder, System Settings).
+    static func open(_ path: String) {
+        let running = RunningApps.app(at: path)
+        if let running, running.isHidden { running.unhide() }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: configuration) { app, _ in
+            // Spotlight is never the active app, and macOS may not let a
+            // background app hand activation on: make sure it comes forward.
+            guard let app = app ?? running else { return }
+            DispatchQueue.main.async { WindowActions.activate(app, window: nil) }
+        }
+    }
+}
+
+/// The running apps by where they are on disk, kept as apps launch and quit:
+/// finding one by its path among them all, for every row, is slow.
+enum RunningApps {
+    private static var byPath: [String: NSRunningApplication]?
+    private static var observers: [NSObjectProtocol] = []
+
+    /// The running app at `path`, if it is running. Main thread.
+    static func app(at path: String) -> NSRunningApplication? {
+        apps[key(path)]
+    }
+
+    static func isRunning(_ path: String) -> Bool { app(at: path) != nil }
+
+    private static var apps: [String: NSRunningApplication] {
+        if let byPath { return byPath }
+        if observers.isEmpty {
+            let center = NSWorkspace.shared.notificationCenter
+            observers = [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification].map {
+                center.addObserver(forName: $0, object: nil, queue: .main) { _ in byPath = nil }
+            }
+        }
+        var found: [String: NSRunningApplication] = [:]
+        for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
+            if let url = app.bundleURL { found[key(url.path)] = app }
+        }
+        byPath = found
+        return found
+    }
+
+    private static func key(_ path: String) -> String { (path as NSString).standardizingPath }
 }
 
 /// The panes of System Settings, opened directly.

@@ -28,9 +28,11 @@ what you type for what it means before matching names:
 | `~/Downloads/inv`, `github.com` | paths (⇥ goes in) and web addresses |
 | `left half`, `pick color`, `focus follows` | any command, or a feature switched on or off |
 
-What you pick for what you type is learned and ranked higher next time.
-⌘K lists every action for the selection, ⇧⌘A sets an alias, ⇧⌘K a global
-shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an entry.
+What you pick for what you type is learned and ranked higher next time,
+though never above an exact name. The pointer selects what it moves onto;
+⌘↑ and ⌘↓ go to the first and last. Esc goes back a screen to where you
+left it. ⌘K lists every action for the selection, ⇧⌘A sets an alias, ⇧⌘K a
+global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an entry.
 
 | Search tool | What it does |
 | --- | --- |
@@ -81,11 +83,16 @@ launcher. The build is
 signed with the development certificate in the keychain, so the grants survive
 rebuilds.
 
-Settings live in the launcher: type "settings", or any setting's name
-("focus follows mouse", "gap") to change it where it is. The menu-bar icon
+Settings live in the launcher: type "spotlight settings" or press ⌘, in it
+("settings" alone is System Settings), or any setting's name ("focus follows
+mouse", "gap") to change it where it is. The menu-bar icon
 opens the launcher. `Spotlight --settings` opens settings at launch. `Spotlight --query "5 mi in km"
 "define serendipity"` prints what the launcher shows for each search and
-exits: the real search, end to end, without the window.
+exits: the real search, end to end, without the window. `Spotlight --bench`
+times the search, the file index and the drawing, and reports the memory and
+CPU they took; run it on two builds to see what a change did. It reads your
+settings, history and file index and writes none of them. `--bench --render
+<folder>` saves pictures of the launcher's screens, drawn off screen.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
 emoji list and CLDR's English keywords; see the script for the sources.

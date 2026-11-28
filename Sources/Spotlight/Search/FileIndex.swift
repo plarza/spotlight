@@ -172,45 +172,63 @@ final class FileIndex: Feature {
     ]
 
     /// Walks the scopes and writes the index. Returns the number of entries.
-    private static func build(scopes: [String], ignored: [String], progress: (Int) -> Void) -> Int {
+    private static func build(scopes: [String], ignored: [String], to file: URL = FileIndex.file, progress: (Int) -> Void) -> Int {
         let ignore = Ignore(ignored)
-        let temp = file.deletingLastPathComponent().appendingPathComponent("files.idx.building")
+        let temp = file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".building")
         FileManager.default.createFile(atPath: temp.path, contents: nil)
         guard let out = try? FileHandle(forWritingTo: temp) else { return -1 }
-        var entries = Data(), names = Data(), folded = Data()
+        // Plain byte arrays: they grow far faster than Data, byte by byte.
+        // Entries go to the file as they come. The names and their folded
+        // forms come after all the entries, so they go to files of their own
+        // as they come and are appended at the end: a million names never
+        // sit in memory at once.
+        var entries: [UInt8] = []
         entries.reserveCapacity(1 << 20)
+        guard let names = Spill(temp.appendingPathExtension("names")), let folded = Spill(temp.appendingPathExtension("folded"))
+        else { return -1 }
         var count: UInt32 = 0
-        // Entries go to the file as they come; the names are kept until the
-        // end, then appended.
         out.write(Data(count: 32))
+
+        /// One entry as it is laid out in the file: 24 bytes.
+        struct Record {
+            var parent: UInt32, nameOffset: UInt32, nameLength: UInt16, flags: UInt16, foldedOffset: UInt32
+            var foldedLength: UInt16, unused: UInt16 = 0, modified: UInt32
+        }
+
+        /// Writes bytes as they are, without a copy: the names run to tens of
+        /// megabytes.
+        func write(_ bytes: [UInt8]) {
+            bytes.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                out.write(Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: raw.count, deallocator: .none))
+            }
+        }
+
+        precondition(MemoryLayout<Record>.size == entrySize && MemoryLayout<Record>.offset(of: \Record.modified) == 20)
 
         func add(parent: UInt32, name: UnsafePointer<CChar>, length: Int, isDirectory: Bool, isPackage: Bool, modified: Int) {
             let nameOffset = UInt32(names.count)
-            names.append(UnsafeRawPointer(name).assumingMemoryBound(to: UInt8.self), count: length)
-            names.append(0)
-            let foldedOffset = UInt32(folded.count)
             let bytes = UnsafeBufferPointer(start: UnsafeRawPointer(name).assumingMemoryBound(to: UInt8.self), count: length)
+            names.buffer.append(contentsOf: bytes)
+            names.buffer.append(0)
+            let foldedOffset = UInt32(folded.count)
             if bytes.allSatisfy({ $0 < 128 }) {
-                folded.append(contentsOf: bytes.map { $0 >= 65 && $0 <= 90 ? $0 + 32 : $0 })
+                for byte in bytes { folded.buffer.append(byte >= 65 && byte <= 90 ? byte + 32 : byte) }
             } else {
-                let text = String(decoding: bytes, as: UTF8.self).folded
-                folded.append(contentsOf: Array(text.utf8))
+                folded.buffer.append(contentsOf: String(decoding: bytes, as: UTF8.self).folded.utf8)
             }
             let foldedCount = folded.count - Int(foldedOffset)
-            folded.append(0)
-            var record = [UInt8](repeating: 0, count: entrySize)
-            func put<T>(_ value: T, _ at: Int) { withUnsafeBytes(of: value) { for (i, b) in $0.enumerated() { record[at + i] = b } } }
-            put(parent, 0)
-            put(nameOffset, 4)
-            put(UInt16(min(length, 65535)), 8)
-            put(UInt16((isDirectory ? 1 : 0) | (isPackage ? 2 : 0)), 10)
-            put(foldedOffset, 12)
-            put(UInt16(min(foldedCount, 65535)), 16)
-            put(UInt32(max(0, modified / 60)), 20)
-            entries.append(contentsOf: record)
+            folded.buffer.append(0)
+            names.flushIfFull()
+            folded.flushIfFull()
+            let record = Record(
+                parent: parent, nameOffset: nameOffset, nameLength: UInt16(min(length, 65535)),
+                flags: UInt16((isDirectory ? 1 : 0) | (isPackage ? 2 : 0)), foldedOffset: foldedOffset,
+                foldedLength: UInt16(min(foldedCount, 65535)), modified: UInt32(max(0, modified / 60)))
+            withUnsafeBytes(of: record) { entries.append(contentsOf: $0) }
             count += 1
             if entries.count >= 1 << 20 {
-                out.write(entries)
+                write(entries)
                 entries.removeAll(keepingCapacity: true)
             }
             if count % 20000 == 0 { progress(Int(count)) }
@@ -237,7 +255,6 @@ final class FileIndex: Feature {
                     let nameString = isDirectory ? String(cString: name) : ""
                     if isDirectory {
                         let path = String(cString: node.pointee.fts_path)
-                        // Hidden folders and ignored ones are not gone into.
                         // Hidden folders, ignored ones, and ".noindex" ones (the
                         // macOS way of saying "do not index") are not gone into.
                         if nameString.hasPrefix(".") || nameString.hasSuffix(".noindex") || ignore.skips(name: nameString, path: path) {
@@ -258,16 +275,17 @@ final class FileIndex: Feature {
                 }
             }
         }
-        out.write(entries)
-        out.write(names)
-        out.write(folded)
+        write(entries)
+        let namesLength = names.count, foldedLength = folded.count
+        names.append(to: out)
+        folded.append(to: out)
         var header = Data()
         func put<T>(_ value: T) { withUnsafeBytes(of: value) { header.append(contentsOf: $0) } }
         put(magic)
         put(version)
         put(count)
-        put(UInt32(names.count))
-        put(UInt32(folded.count))
+        put(UInt32(namesLength))
+        put(UInt32(foldedLength))
         put(UInt32(0))
         put(Date().timeIntervalSinceReferenceDate)
         try? out.seek(toOffset: 0)
@@ -276,6 +294,51 @@ final class FileIndex: Feature {
         _ = try? FileManager.default.replaceItemAt(file, withItemAt: temp)
         if !FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.moveItem(at: temp, to: file) }
         return Int(count)
+    }
+
+    /// Bytes on their way to a file of their own, a megabyte at a time, to be
+    /// appended to another file at the end.
+    private final class Spill {
+        private let url: URL
+        private let handle: FileHandle
+        private var written = 0
+        var buffer: [UInt8] = []
+
+        init?(_ url: URL) {
+            guard FileManager.default.createFile(atPath: url.path, contents: nil),
+                  let handle = try? FileHandle(forUpdating: url) else { return nil }
+            self.url = url
+            self.handle = handle
+            buffer.reserveCapacity(1 << 20)
+        }
+
+        deinit {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        var count: Int { written + buffer.count }
+
+        func flushIfFull() {
+            guard buffer.count >= 1 << 20 else { return }
+            flush()
+        }
+
+        private func flush() {
+            buffer.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                handle.write(Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: raw.count, deallocator: .none))
+            }
+            written += buffer.count
+            buffer.removeAll(keepingCapacity: true)
+        }
+
+        /// Everything, onto the end of `out`.
+        func append(to out: FileHandle) {
+            flush()
+            try? handle.seek(toOffset: 0)
+            while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty { out.write(chunk) }
+        }
     }
 
     /// Maps the index file. On the index queue.
@@ -301,6 +364,18 @@ final class FileIndex: Feature {
             self.foldedLength = Int(header.4)
             self.builtAt = Date(timeIntervalSinceReferenceDate: header.5)
         }
+    }
+
+    /// For `--bench`: builds an index of `scopes` into `file`.
+    static func buildForBench(scopes: [String], to file: URL) -> Int {
+        build(scopes: scopes, ignored: Pref.strings(Pref.filesIgnored), to: file) { _ in }
+    }
+
+    /// For `--bench`: the index as it is on disk, without watching or
+    /// rebuilding it.
+    func openForBench() {
+        queue.sync { open() }
+        if map != nil { state = .ready(count) }
     }
 
     // MARK: Watching
@@ -356,6 +431,11 @@ final class FileIndex: Feature {
     /// ("spotlight readme").
     /// - Parameter strong: only names that start with the text, or have a
     ///   word that does: for the launcher, where a loose match is noise.
+    ///
+    /// Every name holding the text is found in one fast pass, and given a
+    /// score from what is cheap to know (how it matches, how long the name
+    /// is, how deep and how recent it is). Only the best of those have their
+    /// paths put together, in order, until no other can do better.
     func search(_ text: String, limit: Int = 50, strong: Bool = false, isCancelled: () -> Bool = { false }) -> [Hit] {
         let words = text.trimmed.folded.split(separator: " ").map(String.init)
         guard let last = words.last, !last.isEmpty else { return [] }
@@ -363,89 +443,121 @@ final class FileIndex: Feature {
         let (data, count, namesStart, foldedStart, foldedLength, added, removed) = lock.withLock {
             (map, self.count, self.namesStart, self.foldedStart, self.foldedLength, self.added, self.removed)
         }
-        var hits: [Hit] = []
-        var seen: Set<String> = []
         let query = Array(last.utf8)
         // The index keeps times as minutes since 1970.
         let now = Date().timeIntervalSince1970 / 60
+        // A few more than asked for, in case some have gone from the disk.
+        let wanted = limit + 8
 
-        func consider(_ path: String, name: String, isDirectory: Bool, base: Double, modifiedMinutes: Double?) {
-            guard !seen.contains(path), !strong || base >= 0.8 else { return }
+        /// What the path adds: folders a person keeps things in rank higher
+        /// than libraries and generated code. Only ever takes away.
+        func pathPenalty(_ path: String) -> Double {
+            var penalty = 0.0
+            if path.contains("/Library/") { penalty += 0.15 }
+            for marker in ["/build/", "/vendor/", "/dist/", "/out/", "/cache/", "/tmp/"] where path.contains(marker) { penalty += 0.1 }
+            return penalty
+        }
+
+        /// Kept: in the folders typed, and not gone since the index was built.
+        func keeps(_ path: String) -> Bool {
             if !context.isEmpty {
                 let folders = path.folded
-                guard context.allSatisfy({ folders.contains($0) }) else { return }
+                guard context.allSatisfy({ folders.contains($0) }) else { return false }
             }
-            // Gone since the index was built, or its folder is.
             if !removed.isEmpty {
                 var current = path
                 while current.count > 1 {
-                    if removed.contains(current) { return }
+                    if removed.contains(current) { return false }
                     current = (current as NSString).deletingLastPathComponent
                 }
             }
-            seen.insert(path)
-            var score = base
-            // Shorter names and paths, recent changes, and folders a person
-            // keeps things in rank higher.
-            score -= Double(name.count - last.count) * 0.004
-            score -= Double(path.split(separator: "/").count) * 0.006
-            if let modifiedMinutes, modifiedMinutes > 0 {
-                let days = (now - modifiedMinutes) / 1440
-                score += max(0, 0.12 * (1 - days / 60))
-            }
-            if path.contains("/Library/") { score -= 0.15 }
-            // Generated and downloaded code is rarely what is wanted.
-            for marker in ["/build/", "/vendor/", "/dist/", "/out/", "/cache/", "/tmp/"] where path.contains(marker) { score -= 0.1 }
-            hits.append(Hit(path: path, isDirectory: isDirectory, score: score,
-                            modified: modifiedMinutes.map { Date(timeIntervalSince1970: $0 * 60) }))
+            return true
         }
 
-        func rank(_ folded: UnsafeBufferPointer<UInt8>, at start: Int) -> Double {
-            let n = folded.count
-            if n == query.count { return 1 }
-            if start == 0 { return 0.9 }
-            let before = folded[start - 1]
-            let isBoundary = before == 32 || before == 45 || before == 95 || before == 46 || before == 40
-            return isBoundary ? 0.8 : 0.6
+        func recency(_ minutes: Double) -> Double {
+            guard minutes > 0 else { return 0 }
+            return max(0, 0.12 * (1 - (now - minutes) / 1440 / 60))
         }
+
+        var hits: [Hit] = []
+        var seen: Set<String> = []
 
         if let data {
             data.withUnsafeBytes { raw in
                 guard let base = raw.baseAddress else { return }
                 let foldedBase = base.advanced(by: foldedStart).assumingMemoryBound(to: UInt8.self)
-                // Every occurrence of the query in the folded names.
-                var offset = 0
-                var candidates: [(index: Int, start: Int)] = []
+
+                // Every name holding the text, with a score from what is cheap.
+                struct Candidate { let index: Int; let bound: Double }
+                var candidates: [Candidate] = []
+                var lastIndex = -1
+                var rootParts: [Int: Int] = [:]
+                var cancelled = false
                 query.withUnsafeBufferPointer { q in
-                    while offset < foldedLength, candidates.count < 20000 {
-                        guard let found = memmem(foldedBase.advanced(by: offset), foldedLength - offset, q.baseAddress, q.count) else { break }
-                        let position = foldedBase.distance(to: found.assumingMemoryBound(to: UInt8.self))
-                        candidates.append((Self.entry(containing: position, base: base, count: count), position))
-                        offset = position + 1
+                    Self.occurrences(of: q, in: foldedBase, count: foldedLength) { position in
+                        let index = Self.entry(containing: position, base: base, count: count)
+                        guard index != lastIndex else { return true }
+                        lastIndex = index
+                        let entry = Self.read(index, base: base)
+                        let start = position - Int(entry.foldedOffset)
+                        let folded = UnsafeBufferPointer(start: foldedBase.advanced(by: Int(entry.foldedOffset)), count: Int(entry.foldedLength))
+                        let match = Self.rank(folded, at: start, length: q.count)
+                        if strong, match < 0.8 { return true }
+                        // How deep it is: its folders, and those in its scope's own path.
+                        var depth = 0
+                        var current = index
+                        while depth < 64 {
+                            let parent = Self.read(current, base: base).parent
+                            if parent == .max { break }
+                            current = Int(parent)
+                            depth += 1
+                        }
+                        if rootParts[current] == nil {
+                            let root = Self.name(Self.read(current, base: base), base: base, namesStart: namesStart)
+                            rootParts[current] = root.split(separator: "/").count
+                        }
+                        depth += rootParts[current] ?? 0
+                        let bound = match - Double(Int(entry.nameLength) - q.count) * 0.004 - Double(depth) * 0.006
+                            + recency(Double(entry.modified))
+                        candidates.append(Candidate(index: index, bound: bound))
+                        if candidates.count % 4096 == 0, isCancelled() { cancelled = true; return false }
+                        return candidates.count < 200_000
                     }
                 }
-                var lastIndex = -1
-                for candidate in candidates where candidate.index != lastIndex {
-                    if candidates.count > 500, isCancelled() { return }
-                    lastIndex = candidate.index
-                    let entry = Self.read(candidate.index, base: base)
-                    let folded = UnsafeBufferPointer(start: foldedBase.advanced(by: Int(entry.foldedOffset)), count: Int(entry.foldedLength))
-                    let start = candidate.start - Int(entry.foldedOffset)
-                    let score = rank(folded, at: start)
-                    let name = Self.name(entry, base: base, namesStart: namesStart)
+                guard !cancelled else { return }
+
+                // Best first; a path is put together only while it could
+                // still make the list.
+                candidates.sort { $0.bound > $1.bound }
+                var floor = -Double.infinity
+                for candidate in candidates {
+                    if hits.count >= wanted, candidate.bound <= floor { break }
                     let path = Self.path(candidate.index, base: base, namesStart: namesStart)
-                    consider(path, name: name, isDirectory: entry.flags & 1 != 0, base: score, modifiedMinutes: Double(entry.modified))
+                    guard keeps(path) else { continue }
+                    let entry = Self.read(candidate.index, base: base)
+                    let score = candidate.bound - pathPenalty(path)
+                    seen.insert(path)
+                    hits.append(Hit(path: path, isDirectory: entry.flags & 1 != 0, score: score,
+                                    modified: Date(timeIntervalSince1970: Double(entry.modified) * 60)))
+                    if hits.count >= wanted {
+                        hits.sort { $0.score > $1.score }
+                        hits.removeLast(hits.count - wanted)
+                        floor = hits[hits.count - 1].score
+                    }
                 }
             }
         }
         // What changed since the build.
-        for (path, isDirectory) in added {
+        for (path, isDirectory) in added where !seen.contains(path) {
             let name = (path as NSString).lastPathComponent
             let folded = name.folded
             guard let range = folded.range(of: last) else { continue }
             let start = folded.distance(from: folded.startIndex, to: range.lowerBound)
-            let base = folded == last ? 1 : start == 0 ? 0.9 : 0.6
-            consider(path, name: name, isDirectory: isDirectory, base: base + 0.05, modifiedMinutes: now)
+            let match: Double = folded == last ? 1 : start == 0 ? 0.9 : 0.6
+            guard !strong || match >= 0.8, keeps(path) else { continue }
+            let score = match + 0.05 - Double(name.count - last.count) * 0.004 - Double(path.split(separator: "/").count) * 0.006
+                + recency(now) - pathPenalty(path)
+            hits.append(Hit(path: path, isDirectory: isDirectory, score: score, modified: Date()))
         }
         hits.sort { $0.score > $1.score }
         // Files that have gone without the index hearing are dropped.
@@ -454,6 +566,46 @@ final class FileIndex: Feature {
             if FileManager.default.fileExists(atPath: hit.path) { result.append(hit) }
         }
         return result
+    }
+
+    /// How a name matches: all of it, its start, a word in it, or anywhere.
+    private static func rank(_ folded: UnsafeBufferPointer<UInt8>, at start: Int, length: Int) -> Double {
+        if folded.count == length { return 1 }
+        if start == 0 { return 0.9 }
+        let before = folded[start - 1]
+        let isBoundary = before == 32 || before == 45 || before == 95 || before == 46 || before == 40
+        return isBoundary ? 0.8 : 0.6
+    }
+
+    /// Calls `found` with every place `needle` is in `haystack`, until it
+    /// returns false. Sixteen bytes at a time: a byte that starts the text
+    /// and the byte that would end it must both agree before anything is
+    /// compared, which rules out nearly every place at once.
+    static func occurrences(of needle: UnsafeBufferPointer<UInt8>, in haystack: UnsafePointer<UInt8>, count: Int,
+                            _ found: (Int) -> Bool) {
+        let k = needle.count
+        guard k > 0, count >= k, let q = needle.baseAddress else { return }
+        let raw = UnsafeRawPointer(haystack)
+        let first = SIMD16<UInt8>(repeating: q[0]), lastByte = SIMD16<UInt8>(repeating: q[k - 1])
+        var i = 0
+        while i + k - 1 + 16 <= count {
+            let a = raw.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
+            let b = raw.loadUnaligned(fromByteOffset: i + k - 1, as: SIMD16<UInt8>.self)
+            let both = (a .== first) .& (b .== lastByte)
+            if any(both) {
+                for lane in 0..<16 where both[lane] {
+                    let at = i + lane
+                    if k <= 2 || memcmp(haystack + at + 1, q + 1, k - 2) == 0 {
+                        if !found(at) { return }
+                    }
+                }
+            }
+            i += 16
+        }
+        while i + k <= count {
+            if haystack[i] == q[0], memcmp(haystack + i, q, k) == 0, !found(i) { return }
+            i += 1
+        }
     }
 
     private struct Entry {

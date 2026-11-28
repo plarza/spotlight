@@ -4,17 +4,31 @@ import SwiftUI
 
 /// What the launcher shows and what the keys do.
 final class LauncherModel: ObservableObject {
+    /// A screen on the stack, with what was typed, chosen and scrolled to on
+    /// it: going back to it puts all of that back.
+    struct Level {
+        let screen: Screen
+        /// Tells the views a screen from the one before it, even the same
+        /// screen opened again.
+        let id: Int
+        var query = ""
+        var filter: String?
+        var selectedID: String?
+        var selection = 0
+        var scroll: CGFloat = 0
+    }
+
     @Published private(set) var query = ""
     @Published private(set) var sections: [ResultSection] = []
-    @Published var selection = 0
-    @Published private(set) var stack: [Screen] = []
+    @Published private(set) var selection = 0
+    @Published private(set) var levels: [Level] = []
     /// Recording a shortcut for an entry.
     @Published var isRecordingShortcut = false
     /// The chip chosen under the search field, if the screen has chips.
-    @Published var filter: String?
+    @Published private(set) var filter: String?
     /// The root search with nothing typed shows only the bar, as macOS's Spotlight
     /// does; ↓ opens favorites and suggestions under it.
-    @Published var expanded = false
+    @Published private(set) var expanded = false
 
     var onClose: () -> Void = {}
     /// ⋯ and ⌘K: the launcher shows the selection's actions as a menu.
@@ -24,61 +38,121 @@ final class LauncherModel: ObservableObject {
     var onQueryChange: ((String) -> Void)?
 
     private(set) var items: [Item] = []
+    /// The height of what is listed under the field, worked out once per
+    /// set of results.
+    private(set) var contentHeight: CGFloat = 0
+    /// How far the list is scrolled, as the list reports it. Not published:
+    /// it changes every frame of a scroll and nothing redraws for it.
+    var scrollOffset: CGFloat = 0
+    /// The selection last moved because the pointer moved onto a row; the
+    /// list scrolls to keep the selection in view only for the keyboard.
+    private(set) var selectionFromPointer = false
+    /// Where the pointer was when it last chose a row. A row moving under a
+    /// pointer that stays put (the list scrolling, a screen opening) does
+    /// not choose it.
+    private var pointer: NSPoint?
     private var generation = 0
-    /// Queries typed per screen, to put back when going back.
-    private var savedQueries: [String] = []
+    private var nextLevel = 0
 
-    var screen: Screen? { stack.last }
+    var stack: [Screen] { levels.map(\.screen) }
+    var screen: Screen? { levels.last?.screen }
+    var level: Level? { levels.last }
     var layout: ScreenLayout { screen?.layout ?? .list }
     var selected: Item? { items.indices.contains(selection) ? items[selection] : nil }
 
     // MARK: Screens
 
+    private func makeLevel(_ screen: Screen) -> Level {
+        nextLevel += 1
+        return Level(screen: screen, id: nextLevel, query: screen.initialQuery, selectedID: screen.initialSelection)
+    }
+
     func reset(to screens: [Screen]) {
-        stack.forEach { $0.dismissed() }
-        stack = screens
-        savedQueries = []
+        levels.forEach { $0.screen.dismissed() }
+        levels = screens.map(makeLevel)
         filter = nil
         expanded = false
+        scrollOffset = 0
         setQuery(screens.last?.initialQuery ?? "", search: false)
     }
 
     func push(_ screen: Screen) {
-        savedQueries.append(query)
-        stack.append(screen)
+        saveLevel()
+        levels.append(makeLevel(screen))
         filter = nil
-        setQuery(screen.initialQuery)
-        onResize()
+        scrollOffset = 0
+        setQuery(screen.initialQuery, search: false)
+        search(select: screen.initialSelection.map { .id($0, fallback: 0) } ?? .first)
     }
 
     func pop() {
-        guard stack.count > 1 else { return onClose() }
-        stack.removeLast().dismissed()
-        filter = nil
-        setQuery(savedQueries.popLast() ?? "")
-        onResize()
+        guard levels.count > 1 else { return onClose() }
+        levels.removeLast().screen.dismissed()
+        restoreLevel()
+    }
+
+    /// Back to the root search, as it was when first opened.
+    func popToRoot() {
+        guard levels.count > 1 else { return }
+        levels.dropFirst().forEach { $0.screen.dismissed() }
+        levels.removeLast(levels.count - 1)
+        restoreLevel()
+    }
+
+    /// What the screen on top had, kept for coming back to it.
+    private func saveLevel() {
+        guard !levels.isEmpty else { return }
+        levels[levels.count - 1].query = query
+        levels[levels.count - 1].filter = filter
+        levels[levels.count - 1].selectedID = selected?.id
+        levels[levels.count - 1].selection = selection
+        levels[levels.count - 1].scroll = scrollOffset
+    }
+
+    private func restoreLevel() {
+        guard let level else { return onClose() }
+        filter = level.filter
+        scrollOffset = level.scroll
+        setQuery(level.query, search: false)
+        search(select: .id(level.selectedID, fallback: level.selection))
+    }
+
+    /// Opened on screen: the pointer where it is now is not a choice.
+    func opened() {
+        pointer = NSEvent.mouseLocation
+        selectionFromPointer = false
     }
 
     func closed() {
         isRecordingShortcut = false
         // The next opening starts fresh at the root search.
-        stack.forEach { $0.dismissed() }
-        stack = [RootScreen.shared]
-        savedQueries = []
+        levels.forEach { $0.screen.dismissed() }
+        levels = [makeLevel(RootScreen.shared)]
         filter = nil
         expanded = false
+        scrollOffset = 0
         query = ""
         onQueryChange?("")
         items = []
         sections = []
+        contentHeight = 0
     }
 
     // MARK: Searching
 
+    /// Which row is selected once new results are in.
+    enum Selection {
+        /// The first row: what was typed changed.
+        case first
+        /// The same entry as before if it is still there (something changed
+        /// and the list was searched again), else the row at `fallback`.
+        case id(String?, fallback: Int)
+    }
+
     func setQuery(_ text: String, search: Bool = true) {
         query = text
         onQueryChange?(text)
-        if search { self.search() }
+        if search { self.search(select: .first) }
     }
 
     /// Typed into the search field.
@@ -86,33 +160,42 @@ final class LauncherModel: ObservableObject {
         guard text != query else { return }
         query = text
         if text.isEmpty { expanded = false }
-        search()
+        scrollOffset = 0
+        search(select: .first)
     }
 
+    /// Searches again for what is typed, keeping the selection: something
+    /// the results depend on changed.
     func search() {
+        search(select: .id(selected?.id, fallback: selection))
+    }
+
+    func search(select: Selection) {
         guard let screen else { return }
         generation += 1
         let current = generation
-        let previous = selected?.id
         let results = screen.results(for: query, filter: filter) { [weak self] later in
             DispatchQueue.main.async {
                 guard let self, self.generation == current else { return }
-                self.show(later, keeping: self.selected?.id, resetSelection: false)
+                self.show(later, select: .id(self.selected?.id, fallback: self.selection))
             }
         }
-        show(results, keeping: previous, resetSelection: true)
+        show(results, select: select)
     }
 
-    private func show(_ results: [ResultSection], keeping id: String?, resetSelection: Bool) {
+    private func show(_ results: [ResultSection], select: Selection) {
         let filtered = results.filter { !$0.items.isEmpty }
+        let flat = filtered.flatMap(\.items)
+        var index = 0
+        if case .id(let id, let fallback) = select {
+            index = id.flatMap { id in flat.firstIndex { $0.id == id } } ?? min(fallback, max(0, flat.count - 1))
+        }
+        items = flat
+        contentHeight = Self.height(of: filtered, layout: layout)
         sections = filtered
-        items = filtered.flatMap(\.items)
-        if !resetSelection, let id, let index = items.firstIndex(where: { $0.id == id }) {
+        if selection != index {
+            selectionFromPointer = false
             selection = index
-        } else if resetSelection {
-            selection = 0
-        } else {
-            selection = min(selection, max(0, items.count - 1))
         }
         onResize()
     }
@@ -132,7 +215,7 @@ final class LauncherModel: ObservableObject {
     static var windowHeight: CGFloat { 2 * margin + fieldHeight + 1 + chipsHeight + maxContent }
 
     /// Only the bar: the root search with nothing typed and not opened up.
-    var isIdle: Bool { stack.count == 1 && screen === RootScreen.shared && query.isEmpty && !expanded }
+    var isIdle: Bool { levels.count == 1 && screen === RootScreen.shared && query.isEmpty && !expanded }
 
     var showsResults: Bool {
         guard !isIdle else { return false }
@@ -140,28 +223,29 @@ final class LauncherModel: ObservableObject {
     }
 
     /// The height of what is listed under the field.
-    var contentHeight: CGFloat {
+    private static func height(of sections: [ResultSection], layout: ScreenLayout) -> CGFloat {
         switch layout {
         case .list:
             var content: CGFloat = 12
             for section in sections {
-                if section.title != nil { content += Self.headerHeight }
-                for item in section.items { content += item.answer != nil ? Self.answerHeight : Self.rowHeight }
+                if section.title != nil { content += headerHeight }
+                for item in section.items { content += item.answer != nil ? answerHeight : rowHeight }
+                if content >= maxContent { break }
             }
-            return min(content, Self.maxContent)
+            return min(content, maxContent)
         case .grid(let columns) where columns <= 8:
             // App icons with names: as many rows as there are, up to the most.
             let rows = sections.reduce(0) { $0 + ($1.items.count + columns - 1) / columns }
-            return min(CGFloat(rows) * 100 + CGFloat(sections.count) * 12 + 16, Self.maxContent)
+            return min(CGFloat(rows) * 100 + CGFloat(sections.count) * 12 + 16, maxContent)
         case .split, .document, .grid:
-            return Self.maxContent
+            return maxContent
         }
     }
 
     /// The name of the top result, shown faintly after what was typed, as
     /// macOS's Spotlight does: what ↩ will open.
     var completion: String? {
-        guard stack.count == 1, !query.isEmpty, selection == 0, let first = items.first, first.answer == nil, first.learns,
+        guard levels.count == 1, !query.isEmpty, selection == 0, let first = items.first, first.answer == nil, first.learns,
               !first.title.isEmpty, first.title.lowercased() != query.lowercased() else { return nil }
         return first.title
     }
@@ -170,7 +254,7 @@ final class LauncherModel: ObservableObject {
 
     func run(_ action: LauncherAction, on item: Item?) {
         MusicGuard.shared.userActed()
-        if let item, item.learns, stack.count == 1 {
+        if let item, item.learns, levels.count == 1 {
             LauncherMemory.shared.used(item.id, query: query)
         }
         handle(action.perform())
@@ -190,6 +274,16 @@ final class LauncherModel: ObservableObject {
         guard items.indices.contains(index) else { return }
         selection = index
         if let action = items[index].primary { run(action, on: items[index]) }
+    }
+
+    /// The pointer moved onto a row: it is selected, as in macOS's own lists.
+    func hover(_ index: Int) {
+        let location = NSEvent.mouseLocation
+        guard location != pointer else { return }
+        pointer = location
+        guard items.indices.contains(index), selection != index, !isRecordingShortcut else { return }
+        selectionFromPointer = true
+        selection = index
     }
 
     // MARK: Keys
@@ -223,15 +317,22 @@ final class LauncherModel: ObservableObject {
         }
         switch key {
         case kVK_Escape:
-            if pressed == Shortcut(key: UInt16(kVK_Escape), [.command]) { reset(to: [RootScreen.shared]); search(); onResize(); return true }
-            if !query.isEmpty, !(screen?.isInput ?? false) { setQuery("") } else if stack.count > 1 { pop() } else { onClose() }
+            if pressed == Shortcut(key: UInt16(kVK_Escape), [.command]) { popToRoot(); return true }
+            if !query.isEmpty, !(screen?.isInput ?? false) { setQuery("") } else if levels.count > 1 { pop() } else { onClose() }
             return true
         case kVK_Return:
+            return true
+        // ⌘↑ ⌘↓, Home and End: the first and last rows.
+        case kVK_UpArrow where flags == .command, kVK_Home:
+            move(-items.count)
+            return true
+        case kVK_DownArrow where flags == .command, kVK_End:
+            move(items.count)
             return true
         case kVK_DownArrow:
             if isIdle {
                 expanded = true
-                onResize()
+                search(select: .first)
                 return true
             }
             move(layout.isGrid ? columns : 1)
@@ -257,7 +358,7 @@ final class LauncherModel: ObservableObject {
         case kVK_PageUp:
             move(-8)
             return true
-        case kVK_Delete where query.isEmpty && stack.count > 1 && flags.isEmpty:
+        case kVK_Delete where query.isEmpty && levels.count > 1 && flags.isEmpty:
             pop()
             return true
         case kVK_ANSI_Comma where flags == .command:
@@ -277,7 +378,7 @@ final class LauncherModel: ObservableObject {
             return true
         }
         // ⌘1 … ⌘9: favorites, from the root.
-        if flags == .command, let digit = Self.digits.firstIndex(of: key), stack.count == 1 {
+        if flags == .command, let digit = Self.digits.firstIndex(of: key), levels.count == 1 {
             let favorites = sections.first { $0.title == "Favorites" }?.items ?? []
             if favorites.indices.contains(digit), let action = favorites[digit].primary { run(action, on: favorites[digit]) }
             return true
@@ -288,7 +389,8 @@ final class LauncherModel: ObservableObject {
     /// A chip under the field was chosen.
     func choose(filter chosen: String) {
         filter = chosen == screen?.filters.first ? nil : chosen
-        search()
+        scrollOffset = 0
+        search(select: .first)
     }
 
     /// The ⋯ button and ⌘K: the selection's actions, as a menu.
@@ -306,6 +408,7 @@ final class LauncherModel: ObservableObject {
 
     private func move(_ step: Int) {
         guard !items.isEmpty else { return }
+        selectionFromPointer = false
         selection = min(max(selection + step, 0), items.count - 1)
     }
 

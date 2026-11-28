@@ -111,6 +111,9 @@ protocol Screen: AnyObject {
     func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection]
     /// The text the search field starts with.
     var initialQuery: String { get }
+    /// The entry selected when the screen opens (its id), if not the first:
+    /// the current choice in a list of choices.
+    var initialSelection: String? { get }
     /// What the search field is for: some screens use it to type a value.
     var isInput: Bool { get }
     /// Called when the screen leaves the stack.
@@ -124,6 +127,7 @@ extension Screen {
         results(for: query, later: later)
     }
     var initialQuery: String { "" }
+    var initialSelection: String? { nil }
     var isInput: Bool { false }
     func dismissed() {}
 }

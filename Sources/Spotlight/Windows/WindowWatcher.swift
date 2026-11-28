@@ -241,7 +241,6 @@ final class WindowWatcher: @unchecked Sendable {
         }
         if suspect, WindowServer.windows(onScreenOnly: true).first(where: { $0.pid == pid })?.id != id { return }
         lock.withLock { touchLocked(id) }
-        let accepted = true
-        if accepted { emit(.focused(pid, id)) }
+        emit(.focused(pid, id))
     }
 }

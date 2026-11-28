@@ -33,6 +33,34 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// Tells a view where the pointer moved over it (from its top left), and
+/// nothing else: clicks and scrolls go through. An AppKit tracking area,
+/// which follows the pointer whether or not Spotlight is the active app (it
+/// never is).
+struct PointerMoves: NSViewRepresentable {
+    let moved: (CGPoint) -> Void
+
+    func makeNSView(context: Context) -> Tracker { Tracker() }
+
+    func updateNSView(_ view: Tracker, context: Context) { view.moved = moved }
+
+    final class Tracker: NSView {
+        var moved: (CGPoint) -> Void = { _ in }
+        override var isFlipped: Bool { true }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { moved(convert(event.locationInWindow, from: nil)) }
+        override func mouseMoved(with event: NSEvent) { moved(convert(event.locationInWindow, from: nil)) }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 /// Reports the pointer entering and leaving, and clicks, in a window that is
 /// not key. SwiftUI's own hover and tap handling need a key window.
 struct PointerArea: NSViewRepresentable {

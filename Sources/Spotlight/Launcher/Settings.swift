@@ -24,6 +24,8 @@ struct Setting {
     let section: SettingsSection
     let kind: Kind
     var keywords: [String] = []
+    /// Its own picture, if not its section's: a shortcut shows its command's.
+    var icon: ItemIcon?
 
     static func flag(_ id: String, _ title: String, _ detail: String, _ section: SettingsSection, key: String, keywords: [String] = []) -> Setting {
         Setting(id: id, title: title, detail: detail, section: section,
@@ -32,10 +34,11 @@ struct Setting {
 
     static func keys(_ command: String, _ title: String? = nil, _ section: SettingsSection) -> Setting? {
         guard let command = Commands.byID[command] else { return nil }
-        return Setting(id: "shortcut." + command.id, title: (title ?? command.title) + " Shortcut", detail: "The key that does it from anywhere",
+        // The title says what it is; a line under each saying so again is noise.
+        return Setting(id: "shortcut." + command.id, title: (title ?? command.title) + " Shortcut", detail: "",
                        section: section,
                        kind: .shortcut(key: Pref.shortcutKey(command.id), default: command.defaultShortcut, needsModifier: false),
-                       keywords: ["shortcut", "hotkey", "key"])
+                       keywords: ["shortcut", "hotkey", "key"], icon: Items.icon(command))
     }
 }
 
@@ -86,7 +89,9 @@ enum SettingsSection: String, CaseIterable {
 }
 
 enum Settings {
-    static var all: [Setting] {
+    /// Every setting, built once: each reads and writes its value when
+    /// asked, so the list itself never changes.
+    static let all: [Setting] = {
         var list: [Setting] = []
         func add(_ setting: Setting?) { if let setting { list.append(setting) } }
         typealias S = Setting
@@ -270,7 +275,9 @@ enum Settings {
                   return .close
               })))
         return list
-    }
+    }()
+
+    static let bySection: [SettingsSection: [Setting]] = Dictionary(grouping: all, by: \.section)
 
     private static func count(_ n: Int, _ noun: String) -> String { n == 0 ? "None" : "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
@@ -287,8 +294,8 @@ enum Settings {
 
     /// A setting as a row. `inSearch` adds which section it is in.
     static func item(_ setting: Setting, inSearch: Bool = false) -> Item {
-        let subtitle = inSearch ? "\(setting.section.rawValue) · \(setting.detail)" : setting.detail
-        var item = Item(id: "setting:" + setting.id, title: setting.title, subtitle: subtitle, icon: setting.section.icon,
+        let subtitle = inSearch ? ([setting.section.rawValue, setting.detail].filter { !$0.isEmpty }.joined(separator: " · ")) : setting.detail
+        var item = Item(id: "setting:" + setting.id, title: setting.title, subtitle: subtitle, icon: setting.icon ?? setting.section.icon,
                         actions: [], learns: inSearch)
         switch setting.kind {
         case .toggle(let get, let set):
@@ -335,7 +342,7 @@ enum Settings {
 
     /// The sections, each with what is on in it.
     static func sectionItem(_ section: SettingsSection) -> Item {
-        let settings = all.filter { $0.section == section }
+        let settings = bySection[section] ?? []
         var summary = settings.prefix(3).map(\.title).joined(separator: ", ")
         if let first = settings.first, case .toggle(let get, _) = first.kind, settings.count > 1 {
             summary = (get() ? "On · " : "Off · ") + settings.dropFirst().prefix(2).map(\.title).joined(separator: ", ")
@@ -377,7 +384,7 @@ final class SettingsSectionScreen: Screen {
 
     func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
         let typed = Fuzzy.Query(query)
-        let settings = Settings.all.filter { $0.section == section }
+        let settings = (Settings.bySection[section] ?? [])
             .filter { typed.isEmpty || Fuzzy.score(typed, Fuzzy.Name($0.title + " " + $0.keywords.joined(separator: " "))) > 0 }
         return [ResultSection(title: nil, items: settings.map { Settings.item($0) })]
     }
@@ -396,6 +403,12 @@ final class ChoiceScreen: Screen {
         self.title = title
         self.key = key
         self.options = options
+    }
+
+    /// The current choice, selected.
+    var initialSelection: String? {
+        let current = Pref.store.object(forKey: key) as? NSObject
+        return options.first { current?.isEqual($0.value) ?? false }.map { "choice:" + $0.label }
     }
 
     func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
@@ -641,7 +654,7 @@ final class ShortcutsScreen: Screen {
             var item = Settings.item(setting)
             item.title = command.title
             item.subtitle = command.group
-            item.icon = Items.command(command).icon
+            item.icon = Items.icon(command)
             if groups[command.group] == nil { order.append(command.group) }
             groups[command.group, default: []].append(item)
         }

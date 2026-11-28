@@ -13,6 +13,10 @@ enum Main {
             QueryTool.run(Array(CommandLine.arguments[(index + 1)...]))
             exit(0)
         }
+        if CommandLine.arguments.contains("--bench") {
+            Bench.run()
+            exit(0)
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -68,8 +72,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Permissions.shared.watch()
         Features.shared.begin()
 
-        // Settings opens by itself when there is something to grant, or when
-        // asked for: `Spotlight --settings`.
         // Settings open by themselves when there is something to allow, or
         // when asked for: `Spotlight --settings`.
         if !AXIsProcessTrusted() {

@@ -75,7 +75,9 @@ final class Launcher: Feature {
 
     func toggle() {
         setUp()
-        if panel.isVisible, panel.isKeyWindow { close() } else { open(RootScreen.shared) }
+        if !panel.isVisible { return open(RootScreen.shared) }
+        // Showing but without the keyboard (another panel took it): take it back.
+        if panel.isKeyWindow { close() } else { panel.makeKeyAndOrderFront(nil); panel.focusField() }
     }
 
     /// Opens on a screen. Already open: the screen opens on top.
@@ -84,7 +86,7 @@ final class Launcher: Feature {
             if model.stack.last === screen { return close() }
             model.push(screen)
         } else {
-            model.reset(to: screen === RootScreen.shared ? [screen] : [screen])
+            model.reset(to: [screen])
             show()
         }
     }
@@ -102,11 +104,12 @@ final class Launcher: Feature {
 
     private func show() {
         RootScreen.shared.prepare()
-        model.search()
+        model.search(select: .first)
         let screen = NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]
         panel.place(on: screen)
         panel.makeKeyAndOrderFront(nil)
         panel.focusField()
+        model.opened()
         Overlay.isPresenting = true
         installMonitor()
     }

@@ -9,12 +9,10 @@ enum Items {
     static func app(_ app: AppCatalog.App) -> Item {
         let url = URL(fileURLWithPath: app.path)
         let memory = LauncherMemory.shared
-        let running = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }
+        let running = RunningApps.app(at: app.path)
         var actions = [
             LauncherAction("Open", symbol: "arrow.up.forward.app") {
-                if let running { WindowActions.activate(running, window: nil) } else {
-                    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                }
+                AppCatalog.open(app.path)
                 return .close
             },
             LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_Return)) {
@@ -90,7 +88,7 @@ enum Items {
 
     static func appVerb(_ kind: String, _ app: AppCatalog.App) -> Item? {
         let url = URL(fileURLWithPath: app.path)
-        let running = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }
+        let running = RunningApps.app(at: app.path)
         let (title, symbol, action): (String, String, () -> Outcome)
         switch kind {
         case "quit":
@@ -153,10 +151,15 @@ enum Items {
         actions += entryActions(id, name: command.title, path: nil).filter { $0.title != "Copy Path" }
         var details = [command.group]
         if let alias = LauncherMemory.shared.alias(id) { details.append("“\(alias)”") }
-        let placement = command.id.hasPrefix("window.") ? WindowManager.Placement(rawValue: String(command.id.dropFirst(7))) : nil
-        let icon: ItemIcon = placement?.glyph.map(ItemIcon.layout) ?? .tile(command.symbol, tint(command.group))
-        return Item(id: id, title: title, subtitle: details.joined(separator: " · "), icon: icon,
+        return Item(id: id, title: title, subtitle: details.joined(separator: " · "), icon: icon(command),
                     accessory: command.shortcut?.description ?? "", actions: actions)
+    }
+
+    /// A command's picture: where a window command puts the window, or its
+    /// symbol in its group's colour.
+    static func icon(_ command: Command) -> ItemIcon {
+        let placement = command.id.hasPrefix("window.") ? WindowManager.Placement(rawValue: String(command.id.dropFirst(7))) : nil
+        return placement?.glyph.map(ItemIcon.layout) ?? .tile(command.symbol, tint(command.group))
     }
 
     /// Each group of commands has a colour, the way macOS colours actions.
@@ -179,10 +182,15 @@ enum Items {
         static let calendar = "/System/Applications/Calendar.app"
         static let dictionary = "/System/Applications/Dictionary.app"
         static let finder = "/System/Library/CoreServices/Finder.app"
-        /// The browser links open in.
+        /// The browser links open in. Asked once a minute at most: asking
+        /// Launch Services every keystroke adds up.
         static var browser: String {
-            NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://apple.com")!)?.path ?? "/Applications/Safari.app"
+            if let cached = cachedBrowser, Date().timeIntervalSince(cached.at) < 60 { return cached.path }
+            let path = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://apple.com")!)?.path ?? "/Applications/Safari.app"
+            cachedBrowser = (path, Date())
+            return path
         }
+        private static var cachedBrowser: (path: String, at: Date)?
     }
 
     // MARK: Answers

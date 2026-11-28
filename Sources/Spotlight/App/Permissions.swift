@@ -14,25 +14,37 @@ final class Permissions: ObservableObject {
     private var timer: DispatchSourceTimer?
 
     /// Watches for a grant: macOS sends no notification when one is given.
-    /// Asking takes several milliseconds, so it is done off the main thread.
+    /// Asking takes several milliseconds, so it is done off the main thread:
+    /// every few seconds while something is still to be allowed, so a grant
+    /// takes effect at once, and rarely once everything is (only to notice
+    /// one being taken back).
     func watch() {
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now() + 2, repeating: 3, leeway: .seconds(1))
         timer.setEventHandler { [weak self] in
             let trusted = AXIsProcessTrusted()
             let recording = CGPreflightScreenCaptureAccess()
             DispatchQueue.main.async { self?.update(trusted: trusted, recording: recording) }
         }
-        timer.resume()
         self.timer = timer
+        schedule()
+        timer.resume()
+    }
+
+    private var allGranted: Bool { accessibility && screenRecording }
+
+    private func schedule() {
+        let every: Double = allGranted ? 10 : 3
+        timer?.schedule(deadline: .now() + min(every, 2), repeating: every, leeway: .seconds(allGranted ? 3 : 1))
     }
 
     private func update(trusted: Bool, recording: Bool) {
+        let wasAllGranted = allGranted
         if recording != screenRecording { screenRecording = recording }
         if trusted != accessibility {
             accessibility = trusted
             Features.shared.sync()
         }
+        if allGranted != wasAllGranted { schedule() }
     }
 
     func requestAccessibility() {
