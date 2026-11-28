@@ -38,6 +38,10 @@ final class Capture {
         guard overlays.isEmpty else { return }
         guard Permissions.screenRecording else { return Permissions.shared.requestScreenRecording() }
         self.mode = mode
+        // Reading text needs Vision's model in memory, which takes from a
+        // moment to many seconds when macOS has let it go: loaded while the
+        // area is being chosen, it is ready when the area is.
+        if mode == .text { TextRecognizer.warmUp() }
         let stills = captureDisplays()
         guard !stills.isEmpty else { return }
         // A background app has to ask before it may change the cursor.
@@ -96,7 +100,9 @@ final class Capture {
 
     /// Reads the text in the picture and puts it on the clipboard.
     private func recognize(_ image: CGImage) {
-        DispatchQueue.global(qos: .userInitiated).async {
+        // Said at once, so a slow read never looks like nothing happening.
+        Toast.show("Reading text…", symbol: "text.viewfinder", duration: 60)
+        TextRecognizer.queue.async {
             let text = TextRecognizer.text(in: image, fast: false)
             DispatchQueue.main.async {
                 guard !text.isEmpty else { return Toast.show("No text found", symbol: "text.viewfinder") }
@@ -156,13 +162,41 @@ final class Capture {
 
 /// Text in pictures, read on the Mac with Vision.
 enum TextRecognizer {
+    /// Where Capture Text reads: one at a time, so a warm-up and the read
+    /// that follows it share one loading of the model.
+    static let queue = DispatchQueue(label: "text recognition", qos: .userInitiated)
+
+    /// Loads the model by reading a tiny blank picture, in the background.
+    static func warmUp() {
+        queue.async {
+            guard let context = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+                  let blank = context.makeImage() else { return }
+            _ = text(in: blank, fast: false)
+        }
+    }
+
+    /// The languages to read in: the Mac's own, those Vision knows. Telling
+    /// it spares loading a second model to guess the language.
+    private static let languages: [String] = {
+        let known = Set((try? VNRecognizeTextRequest().supportedRecognitionLanguages()) ?? [])
+        let preferred = Locale.preferredLanguages.flatMap { [$0, String($0.prefix(2))] }
+        var chosen: [String] = []
+        for language in preferred {
+            if let match = known.first(where: { $0 == language || $0.hasPrefix(language + "-") }), !chosen.contains(match) {
+                chosen.append(match)
+            }
+        }
+        return chosen.isEmpty ? ["en-US"] : chosen
+    }()
+
     /// The text, line by line, top to bottom. `fast` trades accuracy for
     /// speed: used for indexing clipboard pictures in the background.
     static func text(in image: CGImage, fast: Bool) -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = fast ? .fast : .accurate
         request.usesLanguageCorrection = !fast
-        request.automaticallyDetectsLanguage = true
+        request.recognitionLanguages = languages
         let handler = VNImageRequestHandler(cgImage: image)
         guard (try? handler.perform([request])) != nil, let results = request.results else { return "" }
         return results.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")

@@ -8,7 +8,9 @@ enum Toast {
     private static let model = ToastModel()
     private static var hide: DispatchWorkItem?
 
-    static func show(_ text: String, symbol: String? = nil, color: NSColor? = nil) {
+    /// - Parameter duration: how long it stays; the next toast replaces it
+    ///   sooner.
+    static func show(_ text: String, symbol: String? = nil, color: NSColor? = nil, duration: TimeInterval = 1.6) {
         model.text = text
         model.symbol = symbol
         model.color = color
@@ -22,7 +24,7 @@ enum Toast {
         hide?.cancel()
         let work = DispatchWorkItem { panel.orderOut(nil) }
         hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 }
 

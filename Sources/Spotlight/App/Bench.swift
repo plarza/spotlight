@@ -20,6 +20,17 @@ enum Bench {
         report("ready.apps_ms", Date().timeIntervalSince(wallStart) * 1000)
         FileIndex.shared.openForBench()
         let root = RootScreen.shared
+        if let flag = CommandLine.arguments.firstIndex(of: "--ocr") {
+            // Reading the text in a picture, as Capture Text does: the first
+            // time in this process, then again.
+            let url = URL(fileURLWithPath: CommandLine.arguments[flag + 1])
+            guard let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+            var text = ""
+            report("ocr.first_ms", time { text = TextRecognizer.text(in: image, fast: false) })
+            report("ocr.again_ms", time { text = TextRecognizer.text(in: image, fast: false) })
+            report("ocr.chars", Double(text.count))
+            return
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--render") {
             render(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
