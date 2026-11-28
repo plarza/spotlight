@@ -50,12 +50,13 @@ final class PointerWatch {
         if tap == nil { woke() }
     }
 
-    /// The first movement after a rest.
+    /// The first movement after a rest. Reports already on their way when
+    /// the tap was switched off still arrive; they change nothing.
     private func woke() {
+        guard timer == nil else { return }
         tap?.isEnabled = false
         still = 0
         read()
-        guard timer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.read() }
         timer.tolerance = 0.005
         RunLoop.main.add(timer, forMode: .common)
