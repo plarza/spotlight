@@ -1,7 +1,8 @@
 import AppKit
 
-/// One of the things MacUtils does. A feature runs while its setting is on and
-/// the permissions it needs are granted.
+/// One of the things MacUtils does in the background. A feature runs while
+/// its setting is on and the permissions it needs are granted; one that is
+/// off holds nothing: no tap, no timer, no index, no memory.
 protocol Feature: AnyObject {
     /// The setting that turns it on.
     var setting: String { get }
@@ -21,9 +22,9 @@ final class Features {
     static let shared = Features()
 
     let all: [Feature] = [
+        Launcher.shared, ClipboardHistory.shared, FileIndex.shared,
         SpaceSwitcher.shared, AppSwitcher.shared, DockPreview.shared, DockClicks.shared, QuitOnClose.shared,
-        GreenButton.shared, FocusFollowsMouse.shared, ScrollInverter.shared, MouseAcceleration.shared,
-        Screenshot.shared,
+        GreenButton.shared, FocusFollowsMouse.shared, ScrollInverter.shared, MouseAcceleration.shared, MusicGuard.shared,
     ]
     private var running: Set<ObjectIdentifier> = []
     private var observer: NSObjectProtocol?
@@ -41,15 +42,28 @@ final class Features {
         sync()
     }
 
+    /// The settings that matter: every one with a default, and shortcuts.
+    private func snapshot() -> NSDictionary {
+        var values: [String: Any] = [:]
+        for key in Pref.defaults.keys { values[key] = Pref.store.object(forKey: key) ?? NSNull() }
+        for command in Commands.all {
+            let key = Pref.shortcutKey(command.id)
+            values[key] = Pref.store.object(forKey: key) ?? NSNull()
+        }
+        values[Pref.shortcutKey(AppSwitcher.commandID)] = Pref.store.object(forKey: Pref.shortcutKey(AppSwitcher.commandID)) ?? NSNull()
+        values["apps"] = AppShortcuts.all
+        return NSDictionary(dictionary: values)
+    }
+
     func sync() {
-        let settings = NSDictionary(dictionary: Dictionary(
-            uniqueKeysWithValues: Pref.defaults.keys.map { ($0, Pref.store.object(forKey: $0) ?? NSNull()) }))
+        let settings = snapshot()
         let accessibility = Permissions.shared.accessibility
         if let last, last.settings == settings, last.accessibility == accessibility { return }
+        let menuBarChanged = last.map { ($0.settings[Pref.showMenuBarIcon] as? Bool) != (settings[Pref.showMenuBarIcon] as? Bool) } ?? false
         last = (settings, accessibility)
         for feature in all {
             let id = ObjectIdentifier(feature)
-            let wanted = Pref.bool(feature.setting) && (!feature.needsAccessibility || Permissions.shared.accessibility)
+            let wanted = Pref.bool(feature.setting) && (!feature.needsAccessibility || accessibility)
             if wanted, !running.contains(id) {
                 running.insert(id)
                 feature.start()
@@ -60,6 +74,8 @@ final class Features {
                 feature.refresh()
             }
         }
+        Commands.syncShortcuts()
+        if menuBarChanged { (NSApp.delegate as? AppDelegate)?.updateStatusItem() }
     }
 
     func stopAll() {

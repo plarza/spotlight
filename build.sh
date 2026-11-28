@@ -16,6 +16,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/MacUtils"
 sed -e "s/VERSION/$VERSION/" -e "s/BUILD/$BUILD/" release/Info.plist > "$APP/Contents/Info.plist"
+# Data the app reads at run time (the emoji list).
+cp Resources/* "$APP/Contents/Resources/"
 # The icon: release/MacUtils.icon (Icon Composer's format, a glyph on a fill),
 # which actool renders into the Liquid Glass icon and an .icns.
 # actool resolves relative paths against a directory of its own: absolute ones.

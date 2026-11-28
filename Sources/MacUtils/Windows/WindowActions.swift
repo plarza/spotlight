@@ -6,6 +6,9 @@ enum WindowActions {
     /// Brings one window to the front and gives it the keyboard, travelling to
     /// its Space first if need be.
     static func focus(_ window: AppWindow) {
+        // The history learns of the switch now, not from the app's focus
+        // reports, which pass through its previous window first.
+        WindowWatcher.shared.expect(window.id, pid: window.pid)
         if let space = window.hiddenSpace {
             let travelling = SpaceSwitcher.shared.travel(to: space) { bringForward(window) }
             if travelling { return }
@@ -28,6 +31,17 @@ enum WindowActions {
         }
     }
 
+    /// The window with the keyboard, in whichever app is in front.
+    static func focusedWindow() -> AXUIElement? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let element = AXUIElement.application(app.processIdentifier)
+        if let window = element.element(kAXFocusedWindowAttribute) { return window }
+        return element.element(kAXMainWindowAttribute)
+    }
+
+    /// Runs accessibility work off the main thread, in order.
+    static func async(_ work: @escaping () -> Void) { queue.async(execute: work) }
+
     /// Clicks a window's close button, so the app gets to ask about unsaved
     /// changes as it would for a real click.
     static func close(_ window: AppWindow) {
@@ -44,21 +58,21 @@ enum WindowActions {
 
     /// Gives a window the keyboard without bringing it in front of the others.
     static func focusWithoutRaising(_ window: CGWindowID, pid: pid_t) {
-        var process = ProcessSerialNumber()
-        guard MUGetProcessForPID(pid, &process) == noErr else { return }
-        let front = NSWorkspace.shared.frontmostApplication
-        if front?.processIdentifier == pid,
-           let current = AXUIElement.application(pid).element(kAXFocusedWindowAttribute)?.windowID {
-            // Within one app the old window has to be told it lost the
-            // keyboard before the new one is told it gained it.
-            post(&process, keyState(current, gained: false))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-                var process = process
+        queue.async {
+            var process = ProcessSerialNumber()
+            guard MUGetProcessForPID(pid, &process) == noErr else { return }
+            let front = NSWorkspace.shared.frontmostApplication
+            if front?.processIdentifier == pid,
+               let current = AXUIElement.application(pid).element(kAXFocusedWindowAttribute)?.windowID {
+                // Within one app the old window has to be told it lost the
+                // keyboard before the new one is told it gained it.
+                post(&process, keyState(current, gained: false))
+                Thread.sleep(forTimeInterval: 0.04)
+                post(&process, keyState(window, gained: true))
+            } else {
+                _ = _SLPSSetFrontProcessWithOptions(&process, window, 0x400)
                 post(&process, keyState(window, gained: true))
             }
-        } else {
-            _ = _SLPSSetFrontProcessWithOptions(&process, window, 0x400)
-            post(&process, keyState(window, gained: true))
         }
     }
 
@@ -71,13 +85,26 @@ enum WindowActions {
             // there, the app lists it.
             let element = window.element ?? AXUIElement.window(id, pid: pid)
             if element?.isMinimized == true { element?.set(kAXMinimizedAttribute, kCFBooleanFalse) }
-            front(pid, window: id)
-            if let element {
-                element.perform(kAXRaiseAction)
-                element.set(kAXMainAttribute, kCFBooleanTrue)
-            } else {
-                app.activate()
+            raise(id, pid: pid, element: element, app: app)
+            // An app being activated brings its own last window forward too,
+            // sometimes after this one (Finder does): with several windows of
+            // one app, the one asked for could lose. Check, and raise again.
+            for delay in [0.05, 0.1, 0.15, 0.25] {
+                Thread.sleep(forTimeInterval: delay)
+                let top = WindowServer.windows(onScreenOnly: true).first { $0.pid == pid }?.id
+                if top == id || top == nil { break }
+                raise(id, pid: pid, element: element, app: app)
             }
+        }
+    }
+
+    private static func raise(_ id: CGWindowID, pid: pid_t, element: AXUIElement?, app: NSRunningApplication) {
+        front(pid, window: id)
+        if let element {
+            element.perform(kAXRaiseAction)
+            element.set(kAXMainAttribute, kCFBooleanTrue)
+        } else {
+            app.activate()
         }
     }
 

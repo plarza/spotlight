@@ -106,21 +106,23 @@ struct Card: View {
                 if let icon {
                     Image(nsImage: icon).resizable().frame(width: 18, height: 18)
                 }
+                // One weight and colour whether selected or not, so the title
+                // never reflows or cuts off differently as the selection moves.
                 Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(Color.black) : AnyShapeStyle(.primary))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
             }
+            .frame(maxWidth: .infinity, alignment: .center)
             .frame(height: 18)
         }
         .padding(8)
         .frame(width: Card.width, height: Card.height)
         .background {
             let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-            // A near-solid light slab, with dark text on it: it has to stand
-            // out at a glance across a grid of windows.
-            shape.fill(.white.opacity(isSelected ? 0.9 : hovered ? 0.12 : 0))
+            shape.fill(.primary.opacity(isSelected ? 0.16 : hovered ? 0.07 : 0))
+                .overlay(shape.strokeBorder(.primary.opacity(isSelected ? 0.22 : 0), lineWidth: 1))
         }
         .overlay {
             PointerArea(onHover: { inside in hovered = inside; onHover(inside) }, onClick: onClick)
@@ -178,5 +180,44 @@ extension CGImage {
         context.interpolationQuality = .medium
         context.draw(self, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
         return context.makeImage() ?? self
+    }
+}
+
+/// Window titles as worth showing: without the app's own name and what
+/// follows it ("… - YouTube - Helium – aiden" is "… - YouTube"), and
+/// without browser status words ("Audio playing").
+enum WindowTitles {
+    private static let separator = /\s+[-–—|·]\s+/
+    private static let noise: Set<String> = ["audio playing", "audio muted", "camera recording", "microphone recording",
+                                             "camera and microphone recording", "sharing this tab", "network error"]
+
+    static func display(_ title: String, app: String?) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        guard let app, !app.isEmpty else { return trimmed }
+        guard !trimmed.isEmpty, trimmed.caseInsensitiveCompare(app) != .orderedSame else { return app }
+        // The pieces between separators, with where each starts.
+        var pieces: [(Range<String.Index>, String)] = []
+        var start = trimmed.startIndex
+        for match in trimmed.matches(of: separator) {
+            pieces.append((start..<match.range.lowerBound, String(trimmed[start..<match.range.lowerBound])))
+            start = match.range.upperBound
+        }
+        pieces.append((start..<trimmed.endIndex, String(trimmed[start...])))
+        guard pieces.count > 1 else { return trimmed }
+        let appName = app.lowercased()
+        // Cut at the app's name, when it is not the first piece.
+        var end = trimmed.endIndex
+        if let index = pieces.indices.dropFirst().first(where: { pieces[$0].1.lowercased() == appName
+            || pieces[$0].1.lowercased().hasPrefix(appName + " ") }) {
+            end = pieces[index - 1].0.upperBound
+        }
+        var kept = pieces.filter { $0.0.upperBound <= end && !noise.contains($0.1.lowercased()) }
+        if kept.isEmpty { kept = [pieces[0]] }
+        // Put back the original separators between what is kept.
+        var result = String(trimmed[kept[0].0])
+        for (previous, piece) in zip(kept, kept.dropFirst()) {
+            result += String(trimmed[previous.0.upperBound..<piece.0.lowerBound]) + piece.1
+        }
+        return result.isEmpty ? app : result
     }
 }

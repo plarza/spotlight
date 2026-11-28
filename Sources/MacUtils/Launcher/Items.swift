@@ -1,0 +1,358 @@
+import AppKit
+import Carbon.HIToolbox
+import UniformTypeIdentifiers
+
+/// The launcher's rows, with the actions each kind of thing offers.
+enum Items {
+    // MARK: Apps
+
+    static func app(_ app: AppCatalog.App) -> Item {
+        let url = URL(fileURLWithPath: app.path)
+        let memory = LauncherMemory.shared
+        let running = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }
+        var actions = [
+            LauncherAction("Open", symbol: "arrow.up.forward.app") {
+                if let running { WindowActions.activate(running, window: nil) } else {
+                    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+                }
+                return .close
+            },
+            LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_Return)) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return .close
+            },
+        ]
+        actions += entryActions(app.id, name: app.name, path: app.path)
+        if let running {
+            actions += [
+                LauncherAction("Quit", symbol: "xmark.circle", key: .command(kVK_ANSI_Q, .control)) { running.terminate(); return .refresh },
+                LauncherAction("Restart", symbol: "arrow.clockwise", key: .command(kVK_ANSI_R)) { restart(running, url); return .close },
+                LauncherAction("Force Quit", symbol: "bolt.circle", key: .command(kVK_ANSI_Q, [.control, .option]), destructive: true) {
+                    running.forceTerminate(); return .refresh },
+            ]
+        }
+        if Pref.bool(Pref.uninstaller), Uninstaller.canUninstall(app.path) {
+            actions.append(LauncherAction("Uninstall…", symbol: "trash", key: .command(kVK_Delete), destructive: true) {
+                .push(UninstallScreen(app: app)) })
+        }
+        var details = ["Application"]
+        if running != nil { details.append("Running") }
+        if let alias = memory.alias(app.id) { details.append("“\(alias)”") }
+        let shortcut = AppShortcuts.shortcut(for: app.path)?.description ?? ""
+        return Item(id: app.id, title: app.name, subtitle: details.joined(separator: " · "), icon: .file(app.path),
+                    accessory: shortcut, actions: actions)
+    }
+
+    private static func restart(_ app: NSRunningApplication, _ url: URL) {
+        app.terminate()
+        DispatchQueue.global(qos: .userInitiated).async {
+            for _ in 0..<50 where !app.isTerminated { Thread.sleep(forTimeInterval: 0.1) }
+            guard app.isTerminated else { return }
+            DispatchQueue.main.async { NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) }
+        }
+    }
+
+    /// What every findable entry offers: favorites, aliases, shortcuts,
+    /// hiding, forgetting.
+    private static func entryActions(_ id: String, name: String, path: String?) -> [LauncherAction] {
+        let memory = LauncherMemory.shared
+        var actions = [
+            LauncherAction(memory.isFavorite(id) ? "Remove from Favorites" : "Add to Favorites", symbol: memory.isFavorite(id) ? "star.slash" : "star",
+                           key: .command(kVK_ANSI_F, .shift)) {
+                memory.toggleFavorite(id)
+                return .refresh
+            },
+            LauncherAction(memory.alias(id) == nil ? "Set Alias…" : "Change Alias…", symbol: "character.cursor.ibeam", key: .command(kVK_ANSI_A, .shift)) {
+                .push(AliasScreen(id: id, name: name))
+            },
+        ]
+        if memory.isFavorite(id) {
+            actions += [
+                LauncherAction("Move Favorite Up", symbol: "arrow.up", key: .command(kVK_UpArrow, .option)) { memory.moveFavorite(id, by: -1); return .refresh },
+                LauncherAction("Move Favorite Down", symbol: "arrow.down", key: .command(kVK_DownArrow, .option)) { memory.moveFavorite(id, by: 1); return .refresh },
+            ]
+        }
+        if let path {
+            actions.append(LauncherAction(AppShortcuts.shortcut(for: path) == nil ? "Set Shortcut…" : "Change Shortcut…", symbol: "command",
+                                          key: .command(kVK_ANSI_K, .shift)) { .push(ShortcutScreen(target: .app(path), name: name)) })
+            actions.append(LauncherAction("Copy Path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(path); return .close })
+        }
+        actions.append(LauncherAction("Hide from Search", symbol: "eye.slash", key: .command(kVK_ANSI_H, .shift)) {
+            memory.setHidden(true, id)
+            RootScreen.shared.prepare()
+            return .refresh
+        })
+        if memory.hasLearned(id) {
+            actions.append(LauncherAction("Reset Ranking", symbol: "arrow.counterclockwise") { memory.forget(id); return .refresh })
+        }
+        return actions
+    }
+
+    static func appVerb(_ kind: String, _ app: AppCatalog.App) -> Item? {
+        let url = URL(fileURLWithPath: app.path)
+        let running = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }
+        let (title, symbol, action): (String, String, () -> Outcome)
+        switch kind {
+        case "quit":
+            guard let running else { return nil }
+            (title, symbol, action) = ("Quit \(app.name)", "xmark.circle", { running.terminate(); return .close })
+        case "forceQuit":
+            guard let running else { return nil }
+            (title, symbol, action) = ("Force Quit \(app.name)", "bolt.circle", { running.forceTerminate(); return .close })
+        case "restart":
+            guard let running else { return nil }
+            (title, symbol, action) = ("Restart \(app.name)", "arrow.clockwise", { restart(running, url); return .close })
+        case "hide":
+            guard let running else { return nil }
+            (title, symbol, action) = ("Hide \(app.name)", "eye.slash", { running.hide(); return .close })
+        case "uninstall":
+            guard Uninstaller.canUninstall(app.path) else { return nil }
+            (title, symbol, action) = ("Uninstall \(app.name)…", "trash", { .push(UninstallScreen(app: app)) })
+        case "reveal":
+            (title, symbol, action) = ("Show \(app.name) in Finder", "folder", { NSWorkspace.shared.activateFileViewerSelecting([url]); return .close })
+        default:
+            return nil
+        }
+        return Item(id: "verb:\(kind):\(app.path)", title: title, subtitle: "Application · " + app.path.abbreviatingTilde, icon: .file(app.path),
+                    actions: [LauncherAction(title, symbol: symbol, perform: action)], learns: false)
+    }
+
+    // MARK: System Settings and commands
+
+    static func pane(_ pane: SettingsPanes.Pane) -> Item {
+        Item(id: pane.item, title: pane.name.text, subtitle: "System Settings", icon: .file(pane.path),
+             actions: [LauncherAction("Open", symbol: "gearshape") { SettingsPanes.open(pane); return .close }]
+                + entryActions(pane.item, name: pane.name.text, path: nil))
+    }
+
+    static func command(_ command: Command) -> Item {
+        let id = "command:" + command.id
+        var title = command.title
+        if let state = command.state {
+            let on = state()
+            if command.id.hasPrefix("toggle.") { title = (on ? "Turn Off " : "Turn On ") + command.title }
+            else if command.id == "awake.toggle", on { title = "Stop Keeping Awake" }
+        }
+        // A command that opens a launcher screen keeps the launcher open.
+        let opensScreen = (command.group == "Launcher" && command.id != "launcher.open") || command.id == "app.settings"
+        var actions = [LauncherAction(title, symbol: command.symbol) {
+            if opensScreen {
+                command.run()
+                return .stay
+            }
+            // Gone first: window commands act on the window in front.
+            Launcher.shared.close()
+            command.run()
+            if let state = command.state, command.id.hasPrefix("toggle.") {
+                Toast.show("\(command.title) \(state() ? "on" : "off")", symbol: command.symbol)
+            }
+            return .stay
+        }]
+        actions.append(LauncherAction(command.shortcut == nil ? "Set Shortcut…" : "Change Shortcut…", symbol: "command",
+                                      key: .command(kVK_ANSI_K, .shift)) { .push(ShortcutScreen(target: .command(command.id), name: command.title)) })
+        actions += entryActions(id, name: command.title, path: nil).filter { $0.title != "Copy Path" }
+        var details = [command.group]
+        if let alias = LauncherMemory.shared.alias(id) { details.append("“\(alias)”") }
+        let placement = command.id.hasPrefix("window.") ? WindowManager.Placement(rawValue: String(command.id.dropFirst(7))) : nil
+        let icon: ItemIcon = placement?.glyph.map(ItemIcon.layout) ?? .tile(command.symbol, tint(command.group))
+        return Item(id: id, title: title, subtitle: details.joined(separator: " · "), icon: icon,
+                    accessory: command.shortcut?.description ?? "", actions: actions)
+    }
+
+    /// Each group of commands has a colour, the way macOS colours actions.
+    static func tint(_ group: String) -> NSColor {
+        switch group {
+        case "Window": return .systemBlue
+        case "Space": return .systemIndigo
+        case "Capture": return .systemOrange
+        case "Launcher": return .systemPurple
+        case "System": return .systemBrown
+        case "Setting": return .systemGray
+        default: return .systemTeal
+        }
+    }
+
+    /// Apple's own app icons, for answers of their kind.
+    enum Apps {
+        static let calculator = "/System/Applications/Calculator.app"
+        static let clock = "/System/Applications/Clock.app"
+        static let calendar = "/System/Applications/Calendar.app"
+        static let dictionary = "/System/Applications/Dictionary.app"
+        static let finder = "/System/Library/CoreServices/Finder.app"
+        /// The browser links open in.
+        static var browser: String {
+            NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://apple.com")!)?.path ?? "/Applications/Safari.app"
+        }
+    }
+
+    // MARK: Answers
+
+    static func calculation(_ result: Calculator.Result) -> Item {
+        Item(id: "answer:calc", title: result.value,
+             icon: .file(result.label == "Time Zone" ? Apps.clock : result.label == "Date" ? Apps.calendar : Apps.calculator),
+             actions: result.isPending ? [] : [
+                LauncherAction("Copy Answer", symbol: "doc.on.doc") { Paste.copy(result.value); return .close },
+                LauncherAction("Copy Number", symbol: "number", key: .command(kVK_Return)) { Paste.copy(result.plain); return .close },
+                LauncherAction("Paste Answer", symbol: "doc.on.clipboard", key: .command(kVK_Return, .shift)) { Paste.text(result.value); return .close },
+             ], learns: false, answer: Answer(value: result.value, detail: result.question, label: result.label))
+    }
+
+    static func color(_ color: ColorValue) -> Item {
+        let values = [color.hex, color.rgb, color.hsl]
+        return Item(id: "answer:color", title: color.hex, actions: [
+            LauncherAction("Copy HEX", symbol: "number") { Paste.copy(color.hex); return .close },
+            LauncherAction("Copy RGB", symbol: "paintpalette", key: .command(kVK_Return)) { Paste.copy(color.rgb); return .close },
+            LauncherAction("Copy HSL", symbol: "paintpalette", key: .command(kVK_Return, .shift)) { Paste.copy(color.hsl); return .close },
+        ], learns: false, answer: Answer(value: color.hex, detail: values.dropFirst().joined(separator: "   ·   "), label: "Color", color: color.color),
+           preview: .color(color.color, values))
+    }
+
+    static func definition(_ entry: Definitions.Entry) -> Item {
+        let detail = [entry.pronunciation.map { "| \($0) |" }, entry.blocks.first.flatMap { block -> String? in
+            if case .heading(let text) = block { return text.components(separatedBy: "  ").first }
+            return nil
+        }].compactMap { $0 }.joined(separator: "  ")
+        return Item(id: "answer:define:\(entry.word)", title: entry.word, icon: .file(Apps.dictionary), actions: [
+            LauncherAction("Show Definition", symbol: "character.book.closed") { .push(DefinitionScreen(word: entry.word)) },
+            LauncherAction("Copy Definition", symbol: "doc.on.doc", key: .command(kVK_Return)) { Paste.copy(entry.raw); return .close },
+            LauncherAction("Open in Dictionary", symbol: "book", key: .command(kVK_ANSI_D)) { Definitions.openInDictionary(entry.word); return .close },
+        ], learns: false, answer: Answer(value: entry.word + "  —  " + entry.summary, detail: detail.isEmpty ? "Definition" : detail, label: "Dictionary"),
+           preview: .definition(entry))
+    }
+
+    // MARK: Emoji, clips and files
+
+    static func emoji(_ emoji: EmojiCatalog.Emoji) -> Item {
+        let character = emoji.preferred
+        return Item(id: "emoji:" + emoji.character, title: emoji.name.capitalizedFirst, icon: .emoji(character), accessory: "",
+                    actions: [
+                        LauncherAction("Paste Emoji", symbol: "face.smiling") {
+                            EmojiCatalog.Usage.shared.used(emoji.character)
+                            Paste.text(character)
+                            return .close
+                        },
+                        LauncherAction("Copy Emoji", symbol: "doc.on.doc", key: .command(kVK_Return)) {
+                            EmojiCatalog.Usage.shared.used(emoji.character)
+                            Paste.copy(character)
+                            return .close
+                        },
+                        LauncherAction("Copy Name", symbol: "textformat", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(emoji.name); return .close },
+                    ], learns: false)
+    }
+
+    static func clip(_ clip: ClipboardHistory.Clip) -> Item {
+        let history = ClipboardHistory.shared
+        let icon: ItemIcon
+        let preview: Preview
+        switch clip.kind {
+        case .text: icon = .image(Self.textIcon); preview = .text(history.fullText(clip) ?? "")
+        case .link: icon = .image(Self.linkIcon); preview = .text(clip.text ?? "")
+        case .color:
+            let value = ColorValue.parse(clip.text ?? "")
+            icon = value.map { .color($0.color) } ?? .symbol("paintpalette")
+            preview = value.map { .color($0.color, [$0.hex, $0.rgb, $0.hsl]) } ?? .text(clip.text ?? "")
+        case .image:
+            icon = history.imageURL(clip).map(ItemIcon.thumbnail) ?? .symbol("photo")
+            preview = history.imageURL(clip).map(Preview.image) ?? .text("")
+        case .files:
+            icon = (clip.files?.first).map(ItemIcon.file) ?? .symbol("doc")
+            preview = (clip.files?.first).map { .file(URL(fileURLWithPath: $0)) } ?? .text("")
+        }
+        let kind = ["text": "Text", "link": "Link", "color": "Color", "image": "Image", "files": "File"][clip.kind.rawValue] ?? ""
+        let when = Calendar.current.isDateInToday(clip.date) ? clip.date.formatted(date: .omitted, time: .shortened)
+            : clip.date.formatted(.relative(presentation: .named))
+        let subtitle = [kind, "Copied \(when)", clip.appName].compactMap { $0 }.joined(separator: " · ")
+        var actions = [
+            LauncherAction("Paste", symbol: "doc.on.clipboard") {
+                history.copy(clip)
+                Paste.paste()
+                return .close
+            },
+            LauncherAction("Copy", symbol: "doc.on.doc", key: .command(kVK_Return)) { history.copy(clip); return .close },
+        ]
+        if clip.kind == .text || clip.kind == .link {
+            actions.append(LauncherAction("Paste as Plain Text", symbol: "textformat", key: .command(kVK_Return, .option)) {
+                Paste.text(history.fullText(clip) ?? "")
+                return .close
+            })
+        }
+        if clip.kind == .link, let text = clip.text, let url = URL(string: text) {
+            actions.append(LauncherAction("Open Link", symbol: "safari", key: .command(kVK_ANSI_O)) { NSWorkspace.shared.open(url); return .close })
+        }
+        if clip.kind == .image, let recognized = clip.recognized {
+            actions.append(LauncherAction("Copy Text in Image", symbol: "text.viewfinder", key: .command(kVK_ANSI_T, .shift)) {
+                Paste.copy(recognized); return .close })
+        }
+        if let url = history.imageURL(clip) {
+            actions.append(LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_ANSI_F, .option)) {
+                NSWorkspace.shared.activateFileViewerSelecting([url]); return .close })
+        }
+        actions += [
+            LauncherAction(clip.pinned ? "Unpin" : "Pin", symbol: clip.pinned ? "pin.slash" : "pin", key: .command(kVK_ANSI_P)) {
+                history.togglePin(clip); return .refresh },
+            LauncherAction("Delete", symbol: "trash", key: .command(kVK_Delete), destructive: true) { history.delete(clip); return .refresh },
+            LauncherAction("Delete All Unpinned", symbol: "trash.slash", key: .command(kVK_Delete, .shift), destructive: true) {
+                history.clear(); return .refresh },
+        ]
+        return Item(id: "clip:" + clip.id.uuidString, title: clip.title, subtitle: subtitle, icon: icon,
+                    accessory: clip.pinned ? "Pinned" : "", actions: actions, learns: false, preview: preview)
+    }
+
+    static func file(_ hit: FileIndex.Hit) -> Item {
+        let url = URL(fileURLWithPath: hit.path)
+        let memory = LauncherMemory.shared
+        let id = "file:" + hit.path
+        var actions = [
+            LauncherAction("Open", symbol: "arrow.up.forward.square") { NSWorkspace.shared.open(url); return .close },
+            LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_Return)) {
+                NSWorkspace.shared.activateFileViewerSelecting([url]); return .close },
+            LauncherAction("Copy Path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(hit.path); return .close },
+            LauncherAction("Copy File", symbol: "doc.on.clipboard", key: .command(kVK_ANSI_C, .option)) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.writeObjects([url as NSURL])
+                return .close
+            },
+            LauncherAction("Quick Look", symbol: "eye", key: .command(kVK_ANSI_Y)) {
+                let task = Process()
+                task.executableURL = URL(fileURLWithPath: "/usr/bin/qlmanage")
+                task.arguments = ["-p", hit.path]
+                task.standardOutput = FileHandle.nullDevice
+                task.standardError = FileHandle.nullDevice
+                try? task.run()
+                return .stay
+            },
+            LauncherAction(memory.isFavorite(id) ? "Remove from Favorites" : "Add to Favorites", symbol: "star", key: .command(kVK_ANSI_F, .shift)) {
+                memory.toggleFavorite(id); return .refresh },
+        ]
+        actions.append(LauncherAction("Move to Trash", symbol: "trash", key: .command(kVK_Delete), destructive: true) {
+            try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            return .refresh
+        })
+        // As Spotlight lists files: when it changed and where it is.
+        var details: [String] = []
+        if let modified = hit.modified { details.append(modified.formatted(date: .numeric, time: .shortened)) }
+        details.append(url.deletingLastPathComponent().path.abbreviatingTilde)
+        let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "pdf"]
+        let icon: ItemIcon = pictures.contains(url.pathExtension.lowercased()) ? .thumbnail(url) : .file(hit.path)
+        return Item(id: id, title: url.lastPathComponent, subtitle: details.joined(separator: " · "), icon: icon, actions: actions,
+                    learns: false, preview: .file(url))
+    }
+
+    // MARK: Small parts
+
+    static let textIcon = NSWorkspace.shared.icon(for: .plainText)
+    static let linkIcon = NSWorkspace.shared.icon(for: .internetShortcut)
+
+    static func note(_ text: String, symbol: String) -> Item {
+        Item(id: "note:" + text, title: text, icon: .symbol(symbol), actions: [], learns: false)
+    }
+
+    static func more(_ title: String, symbol: String, _ open: @escaping () -> Outcome) -> Item {
+        Item(id: "more:" + title, title: title, icon: .symbol(symbol), accessory: "", actions: [LauncherAction("Open", symbol: "arrow.right", perform: open)],
+             learns: false)
+    }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}

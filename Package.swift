@@ -16,7 +16,7 @@ let package = Package(
             name: "MacUtils",
             dependencies: ["Private", .product(name: "libwebp", package: "libwebp-Xcode")],
             path: "Sources/MacUtils",
-            swiftSettings: [.swiftLanguageMode(.v5)],
+            swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals")],
             linkerSettings: [
                 .unsafeFlags(["-F", "/System/Library/PrivateFrameworks"]),
                 .linkedFramework("SkyLight"),

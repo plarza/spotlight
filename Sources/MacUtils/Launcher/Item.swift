@@ -1,0 +1,145 @@
+import AppKit
+import SwiftUI
+
+/// What a row in the launcher shows as its picture.
+enum ItemIcon {
+    /// A file's or app's own icon.
+    case file(String)
+    case symbol(String)
+    case emoji(String)
+    case image(NSImage)
+    case color(NSColor)
+    /// A small picture of a file, made by Quick Look when shown.
+    case thumbnail(URL)
+    /// A symbol in a colour, on a faint wash of it.
+    case tile(String, NSColor)
+    /// A screen with the part a window command fills (unit coordinates).
+    case layout(CGRect)
+    case none
+}
+
+/// What happens after an action runs.
+enum Outcome {
+    /// The launcher closes.
+    case close
+    /// The launcher stays as it is.
+    case stay
+    /// The launcher stays and searches again (something changed).
+    case refresh
+    /// A screen opens on top.
+    case push(Screen)
+    /// The search text becomes this.
+    case query(String)
+}
+
+struct LauncherAction {
+    let title: String
+    let symbol: String
+    /// A key that runs it while its item is selected.
+    var key: Shortcut?
+    var isDestructive = false
+    let perform: () -> Outcome
+
+    init(_ title: String, symbol: String, key: Shortcut? = nil, destructive: Bool = false, perform: @escaping () -> Outcome) {
+        self.title = title
+        self.symbol = symbol
+        self.key = key
+        self.isDestructive = destructive
+        self.perform = perform
+    }
+}
+
+/// A big answer at the top: a calculation, a definition, a color.
+struct Answer {
+    let value: String
+    var detail: String = ""
+    var label: String = ""
+    var color: NSColor?
+}
+
+struct Item: Identifiable {
+    /// Stable across searches and launches: the key for ranking, aliases
+    /// and favorites.
+    let id: String
+    var title: String
+    var subtitle: String = ""
+    var icon: ItemIcon = .none
+    /// The note on the right: "Application", a shortcut.
+    var accessory: String = ""
+    var actions: [LauncherAction]
+    /// Counts toward what the launcher learns about your choices.
+    var learns = true
+    var answer: Answer?
+    /// A setting that is on or off, shown as a switch.
+    var toggle: Bool?
+    /// Extra text a preview pane shows.
+    var preview: Preview?
+
+    var primary: LauncherAction? { actions.first }
+}
+
+enum Preview {
+    case text(String)
+    case image(URL)
+    case file(URL)
+    case color(NSColor, [String])
+    case definition(Definitions.Entry)
+}
+
+struct ResultSection: Identifiable {
+    var title: String?
+    var items: [Item]
+    var id: String { title ?? "" }
+}
+
+/// One level of the launcher: the root search, clipboard history, emoji, a
+/// definition. Screens stack; Esc goes back one.
+protocol Screen: AnyObject {
+    var title: String { get }
+    var placeholder: String { get }
+    var layout: ScreenLayout { get }
+    /// The symbol at the start of the search field, as Spotlight shows its
+    /// modes: a folder for files, a clipboard for clipboard history.
+    var symbol: String { get }
+    /// The chips under the search field that narrow the results; the first
+    /// is "everything".
+    var filters: [String] { get }
+    /// Results right away. `later` can deliver fuller results (from work
+    /// done off the main thread) for the same query.
+    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection]
+    /// Results narrowed by one of `filters` (nil for all).
+    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection]
+    /// The text the search field starts with.
+    var initialQuery: String { get }
+    /// What the search field is for: some screens use it to type a value.
+    var isInput: Bool { get }
+    /// Called when the screen leaves the stack.
+    func dismissed()
+}
+
+extension Screen {
+    var symbol: String { "magnifyingglass" }
+    var filters: [String] { [] }
+    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+        results(for: query, later: later)
+    }
+    var initialQuery: String { "" }
+    var isInput: Bool { false }
+    func dismissed() {}
+}
+
+enum ScreenLayout: Equatable {
+    case list
+    /// A list with a preview of the selection beside it.
+    case split
+    case grid(columns: Int)
+    /// One long text: a definition.
+    case document
+}
+
+extension Shortcut {
+    /// Keys used inside the launcher.
+    static func command(_ key: Int, _ extra: NSEvent.ModifierFlags = []) -> Shortcut {
+        Shortcut(key: UInt16(key), extra.union(.command))
+    }
+}

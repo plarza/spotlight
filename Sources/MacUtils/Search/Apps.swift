@@ -1,0 +1,167 @@
+import AppKit
+import CoreServices
+
+/// The apps the launcher can open, found in the usual folders and one folder
+/// deep inside them, and kept current as apps are installed and removed.
+final class AppCatalog {
+    static let shared = AppCatalog()
+
+    struct App {
+        let path: String
+        let name: String
+        let bundleID: String?
+        /// The App Store category it declares, by name: "Productivity".
+        let category: String?
+        /// Every name the app answers to: as Finder shows it, its English
+        /// name, its file name.
+        let names: [Fuzzy.Name]
+        var id: String { "app:" + path }
+    }
+
+    private(set) var apps: [App] = []
+    private var stream: FSEventStreamRef?
+    private let queue = DispatchQueue(label: "apps", qos: .utility)
+    private let rescan = Debouncer(2)
+    private var started = false
+
+    static let defaultScopes = [
+        "/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+        "/System/Library/CoreServices/Applications", "~/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications",
+    ]
+
+    var scopes: [String] {
+        let custom = Pref.strings(Pref.launcherAppScopes)
+        return (Self.defaultScopes + custom).map(\.expandingTilde)
+    }
+
+    func start() {
+        guard !started else { return }
+        started = true
+        scan()
+        watch()
+    }
+
+    func scan() {
+        let scopes = self.scopes
+        queue.async {
+            let found = Self.find(in: scopes)
+            DispatchQueue.main.async { self.apps = found }
+        }
+    }
+
+    private static func find(in scopes: [String]) -> [App] {
+        var seen: Set<String> = []
+        var apps: [App] = []
+        let fm = FileManager.default
+        func add(_ path: String) {
+            let resolved = (path as NSString).resolvingSymlinksInPath
+            guard seen.insert(resolved).inserted, let app = describe(resolved) else { return }
+            apps.append(app)
+        }
+        for scope in scopes {
+            guard let entries = try? fm.contentsOfDirectory(atPath: scope) else { continue }
+            for entry in entries where !entry.hasPrefix(".") {
+                let path = (scope as NSString).appendingPathComponent(entry)
+                if entry.hasSuffix(".app") {
+                    add(path)
+                } else if (try? fm.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeDirectory,
+                          !Self.defaultScopes.contains(path) {
+                    // One folder deep: "Blackmagic Design/DaVinci Resolve.app".
+                    for inner in (try? fm.contentsOfDirectory(atPath: path)) ?? [] where inner.hasSuffix(".app") {
+                        add((path as NSString).appendingPathComponent(inner))
+                    }
+                }
+            }
+        }
+        // Finder lives where no one looks.
+        add("/System/Library/CoreServices/Finder.app")
+        return apps
+    }
+
+    private static func describe(_ path: String) -> App? {
+        let url = URL(fileURLWithPath: path)
+        let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+        let display = FileManager.default.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")
+        var names = [display]
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            if let value = info?[key] as? String, !names.contains(value) { names.append(value) }
+        }
+        let file = url.deletingPathExtension().lastPathComponent
+        if !names.contains(file) { names.append(file) }
+        let category = (info?["LSApplicationCategoryType"] as? String).map(categoryName)
+        return App(path: path, name: display, bundleID: info?["CFBundleIdentifier"] as? String, category: category,
+                   names: names.map(Fuzzy.Name.init))
+    }
+
+    /// "public.app-category.developer-tools" → "Developer Tools".
+    private static func categoryName(_ type: String) -> String {
+        let names = ["developer-tools": "Developer Tools", "graphics-design": "Design", "photography": "Photo & Video",
+                     "video": "Photo & Video", "social-networking": "Social", "lifestyle": "Lifestyle", "music": "Music",
+                     "productivity": "Productivity", "utilities": "Utilities", "business": "Productivity", "finance": "Finance",
+                     "entertainment": "Entertainment", "games": "Games", "education": "Education", "news": "Reading",
+                     "reference": "Reading", "books": "Reading", "health-fitness": "Health", "medical": "Health",
+                     "travel": "Travel", "weather": "Weather", "sports": "Sports"]
+        let key = type.replacingOccurrences(of: "public.app-category.", with: "")
+        if let name = names[key] { return name }
+        if key.hasSuffix("-games") { return "Games" }
+        return key.split(separator: "-").map { $0.capitalized }.joined(separator: " ")
+    }
+
+    /// Rescans when an app folder changes. Updates inside an app bundle
+    /// arrive as bursts of events; one rescan follows each burst.
+    private func watch() {
+        let paths = scopes.filter { FileManager.default.fileExists(atPath: $0) } as CFArray
+        var context = FSEventStreamContext(
+            version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            let catalog = Unmanaged<AppCatalog>.fromOpaque(info!).takeUnretainedValue()
+            DispatchQueue.main.async { catalog.rescan { catalog.scan() } }
+        }
+        guard let stream = FSEventStreamCreate(
+            nil, callback, &context, paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 2,
+            FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone))
+        else { return }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        FSEventStreamStart(stream)
+        self.stream = stream
+    }
+
+    func app(at path: String) -> App? { apps.first { $0.path == path } }
+}
+
+/// The panes of System Settings, opened directly.
+enum SettingsPanes {
+    struct Pane {
+        let id: String
+        let name: Fuzzy.Name
+        let path: String
+        var item: String { "pane:" + id }
+    }
+
+    static let all: [Pane] = {
+        let folder = "/System/Library/ExtensionKit/Extensions"
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+        var panes: [Pane] = []
+        var names: Set<String> = []
+        for entry in entries where entry.hasSuffix(".appex") {
+            let path = (folder as NSString).appendingPathComponent(entry)
+            guard let bundle = Bundle(path: path), let info = bundle.infoDictionary,
+                  let attributes = info["EXAppExtensionAttributes"] as? [String: Any],
+                  attributes["EXExtensionPointIdentifier"] as? String == "com.apple.Settings.extension.ui",
+                  let settings = attributes["SettingsExtensionAttributes"] as? [String: Any],
+                  settings["allowsXAppleSystemPreferencesURLScheme"] as? Bool != false,
+                  let id = info["CFBundleIdentifier"] as? String
+            else { continue }
+            let localized = bundle.localizedInfoDictionary
+            let name = localized?["CFBundleDisplayName"] as? String ?? info["CFBundleDisplayName"] as? String
+                ?? info["CFBundleName"] as? String ?? entry
+            guard names.insert(name).inserted else { continue }
+            panes.append(Pane(id: id, name: Fuzzy.Name(name), path: path))
+        }
+        return panes
+    }()
+
+    static func open(_ pane: Pane) {
+        if let url = URL(string: "x-apple.systempreferences:\(pane.id)") { NSWorkspace.shared.open(url) }
+    }
+}

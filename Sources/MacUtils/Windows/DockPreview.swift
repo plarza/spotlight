@@ -208,9 +208,13 @@ final class DockPreview: Feature {
         model.windows.removeAll { $0.id == window.id }
         // The app may refuse (unsaved changes): look again once it has had
         // time to answer, and show what is really there.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            guard let self, let shown = self.shown, shown.pid == pid else { return }
-            self.show(AppWindows.list(pid), pid: pid, tile: shown.tile)
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            // Listing asks the app: off the main thread.
+            let windows = AppWindows.list(pid)
+            DispatchQueue.main.async {
+                guard let self, let shown = self.shown, shown.pid == pid else { return }
+                self.show(windows, pid: pid, tile: shown.tile)
+            }
         }
         if model.windows.isEmpty { panel.orderOut(nil) }
     }
@@ -238,7 +242,7 @@ struct DockPreviewView: View {
                             Card(
                                 image: previews.images[window.id],
                                 icon: model.icon,
-                                title: window.title.isEmpty ? "Untitled" : window.title,
+                                title: WindowTitles.display(window.title, app: NSRunningApplication(processIdentifier: window.pid)?.localizedName),
                                 isSelected: false,
                                 onHover: { _ in },
                                 onClick: { model.onPick(window) },

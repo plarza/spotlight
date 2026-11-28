@@ -66,18 +66,9 @@ final class SpaceSwitcher: Feature {
         if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         spaceObserver = nil
         tap = nil
-        Hotkeys.shared.remove(Pref.spacesPrevious)
-        Hotkeys.shared.remove(Pref.spacesNext)
-        for number in 1...9 { Hotkeys.shared.remove(Pref.spacesNumber(number)) }
     }
 
     func refresh() {
-        Hotkeys.shared.set(Pref.spacesPrevious, Pref.shortcut(Pref.spacesPrevious)) { [weak self] in self?.step(.left) }
-        Hotkeys.shared.set(Pref.spacesNext, Pref.shortcut(Pref.spacesNext)) { [weak self] in self?.step(.right) }
-        for number in 1...9 {
-            let key = Pref.spacesNumber(number)
-            Hotkeys.shared.set(key, Pref.shortcut(key)) { [weak self] in self?.go(to: number - 1) }
-        }
         if Pref.bool(Pref.spacesSwipe) {
             if tap == nil {
                 tracking = false
@@ -92,6 +83,28 @@ final class SpaceSwitcher: Feature {
             tap = nil
         }
     }
+
+    // MARK: Commands
+
+    static let commands: [Command] = {
+        var commands = [
+            Command(id: "spaces.previous", title: "Previous Space", group: "Space", symbol: "arrow.left.square",
+                    keywords: ["desktop", "left"], defaultShortcut: Shortcut(key: 123, [.control]), setting: Pref.spaces,
+                    run: { shared.step(.left) }),
+            Command(id: "spaces.next", title: "Next Space", group: "Space", symbol: "arrow.right.square",
+                    keywords: ["desktop", "right"], defaultShortcut: Shortcut(key: 124, [.control]), setting: Pref.spaces,
+                    run: { shared.step(.right) }),
+        ]
+        // ⌃1 … ⌃9, the keys macOS itself offers for "Switch to Desktop N".
+        let digits: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+        for (index, key) in digits.enumerated() {
+            commands.append(Command(
+                id: "spaces.\(index + 1)", title: "Space \(index + 1)", group: "Space", symbol: "\(index + 1).square",
+                keywords: ["desktop", "switch", "go"], defaultShortcut: Shortcut(key: key, [.control]), setting: Pref.spaces,
+                run: { shared.go(to: index) }))
+        }
+        return commands
+    }()
 
     // MARK: Switching
 
@@ -143,19 +156,19 @@ final class SpaceSwitcher: Feature {
     /// responding if the middle one is left out.
     private func swipe(_ direction: Direction) {
         lock.withLock { lastSwipe = Date() }
-        for phase in [Event.began, Event.changed, Event.ended] { post(phase, direction) }
-    }
-
-    private func post(_ phase: Int64, _ direction: Direction) {
         // Right is negative, and the Dock reads the sign through the natural
-        // scrolling setting, so it flips again when that is off.
+        // scrolling setting, so it flips again when that is off. Read once
+        // per swipe: it is a trip to the preferences daemon.
         CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
         var valid: DarwinBoolean = false
         let natural = CFPreferencesGetAppBooleanValue(
             "com.apple.swipescrolldirection" as CFString, kCFPreferencesAnyApplication, &valid)
         var sign: Double = direction == .right ? -1 : 1
         if valid.boolValue, !natural { sign = -sign }
+        for phase in [Event.began, Event.changed, Event.ended] { post(phase, sign: sign) }
+    }
 
+    private func post(_ phase: Int64, sign: Double) {
         guard let event = CGEvent(source: nil) else { return }
         event.set(Event.type, Event.dockControl)
         event.set(Event.hidType, Event.dockSwipe)

@@ -7,11 +7,14 @@ import SwiftUI
 /// cancels.
 ///
 /// The cards come from what was last known about each app's windows, so the
-/// panel never waits on an app; each app's fresh list replaces its cards as it
-/// answers.
+/// panel never waits on an app. What is known is kept current as windows
+/// open and close, and each app's fresh list replaces its cards as it answers.
 final class AppSwitcher: Feature {
     static let shared = AppSwitcher()
     let setting = Pref.switcher
+
+    static let commandID = "switcher"
+    static let defaultShortcut = Shortcut(key: 48, [.command])
 
     private let model = SwitcherModel()
     private lazy var panel = OverlayPanel(level: .popUpMenu) { SwitcherView(model: model) }
@@ -22,6 +25,10 @@ final class AppSwitcher: Feature {
     /// Each app's windows as last listed.
     private var known: [pid_t: [AppWindow]] = [:]
     private var observers: [NSObjectProtocol] = []
+    private var watcher: Int?
+    /// Apps whose windows changed and are due to be listed again.
+    private var stale: Set<pid_t> = []
+    private let relist = Debouncer(0.15)
 
     private var shortcut: Shortcut?
     private var isOpen = false
@@ -38,14 +45,20 @@ final class AppSwitcher: Feature {
     private var session = 0
     private var apps: [NSRunningApplication] = []
     private var server: [ServerWindow] = []
+    /// The window the keyboard was in when the switcher opened.
     private var frontWindow: CGWindowID?
     private var answered: Set<pid_t> = []
+
+    static var shortcut: Shortcut? {
+        guard let stored = Pref.store.string(forKey: Pref.shortcutKey(commandID)) else { return defaultShortcut }
+        return Shortcut(rawValue: stored)
+    }
 
     func start() {
         model.onPick = { [weak self] index in self?.pick(index) }
         model.onClose = { [weak self] index in self?.closeCard(index) }
         model.onHover = { [weak self] index in self?.hover(index) }
-        WindowHistory.shared.start()
+        watcher = WindowWatcher.shared.start { [weak self] event in self?.heard(event) }
         recent = [NSWorkspace.shared.frontmostApplication?.processIdentifier].compactMap { $0 }
         for window in WindowServer.windows(onScreenOnly: true) where !recent.contains(window.pid) {
             recent.append(window.pid)
@@ -76,6 +89,12 @@ final class AppSwitcher: Feature {
                 self.apps.removeAll { $0.processIdentifier == app.processIdentifier }
                 if self.isOpen, self.isReady { self.update() }
             },
+            // Windows on the Space just left are now listed differently.
+            center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) {
+                [weak self] _ in
+                guard let self else { return }
+                self.list(self.regularApps(), session: nil)
+            },
         ]
         _ = panel  // Built now: the first render of a SwiftUI panel is slow.
         // Learn every app's windows, and picture them, before the first ⌘Tab.
@@ -100,16 +119,37 @@ final class AppSwitcher: Feature {
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers = []
         known = [:]
-        WindowHistory.shared.stop()
+        if let watcher { WindowWatcher.shared.stop(watcher) }
+        watcher = nil
+        relist.cancel()
         Hotkeys.shared.remove("switcher.forward")
         Hotkeys.shared.remove("switcher.back")
     }
 
     func refresh() {
-        shortcut = Pref.shortcut(Pref.switcherShortcut)
+        shortcut = Self.shortcut
         let stopRepeating = { [weak self] in self?.repeatTimer?.invalidate() ?? () }
         Hotkeys.shared.set("switcher.forward", shortcut, press: { [weak self] in self?.press(1) }, release: stopRepeating)
         Hotkeys.shared.set("switcher.back", shortcut?.shifted, press: { [weak self] in self?.press(-1) }, release: stopRepeating)
+    }
+
+    /// A window opened or closed somewhere: that app is listed again soon,
+    /// so a quick ⌘Tab right after works from the truth.
+    private func heard(_ event: WindowWatcher.Event) {
+        switch event {
+        case .changed(let pid), .closed(let pid):
+            stale.insert(pid)
+            relist { [weak self] in
+                guard let self else { return }
+                let pids = self.stale
+                self.stale = []
+                let apps = pids.compactMap { NSRunningApplication(processIdentifier: $0) }
+                if self.isOpen { self.server = WindowServer.windows() }
+                self.list(apps, session: self.isOpen ? self.session : nil)
+            }
+        case .focused:
+            break
+        }
     }
 
     // MARK: Keys
@@ -143,6 +183,7 @@ final class AppSwitcher: Feature {
         commitWhenReady = false
         pendingMoves = step
         openedAt = NSEvent.mouseLocation
+        Overlay.isPresenting = true
 
         // Esc cancels. It is only held while the switcher is open.
         let escape = Shortcut(key: 53, shortcut.modifiers)
@@ -162,9 +203,8 @@ final class AppSwitcher: Feature {
         apps = regularApps()
         // The window server answers at once, whatever the apps are doing.
         server = WindowServer.windows()
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        frontWindow = server.first { $0.isOnScreen && $0.pid == front }?.id
-        if let frontWindow { WindowHistory.shared.touch(frontWindow) }
+        frontWindow = currentWindow()
+        if let frontWindow { WindowWatcher.shared.touch(frontWindow) }
         answered = []
 
         list(apps, session: session)
@@ -179,6 +219,21 @@ final class AppSwitcher: Feature {
                 self.ready()
             }
         }
+    }
+
+    /// The window the keyboard is in: the frontmost of the front app's real
+    /// windows. The window server's own frontmost window for the app can be
+    /// an invisible helper (Chrome and Electron apps keep several), which
+    /// would make the first press land on the window already in front.
+    private func currentWindow() -> CGWindowID? {
+        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        let real = Set((known[front] ?? []).map(\.id))
+        if let window = server.first(where: { $0.isOnScreen && $0.pid == front && real.contains($0.id) }) {
+            return window.id
+        }
+        // Not known yet: what the history last heard from that app.
+        let mine = Set(server.filter { $0.pid == front }.map(\.id))
+        return WindowWatcher.shared.recent.first { mine.contains($0) }
     }
 
     /// Asks each app for its windows, off the main thread and each on its
@@ -210,12 +265,13 @@ final class AppSwitcher: Feature {
     /// then apps with no window.
     private func cards() -> [SwitcherModel.Entry] {
         let stacking = Dictionary(server.enumerated().map { ($1.id, $0) }) { first, _ in first }
-        let history = Dictionary(WindowHistory.shared.recent.enumerated().map { ($1, $0) }) { first, _ in first }
+        let history = Dictionary(WindowWatcher.shared.recent.enumerated().map { ($1, $0) }) { first, _ in first }
         var windows: [SwitcherModel.Entry] = []
         var windowless: [SwitcherModel.Entry] = []
+        var seen: Set<CGWindowID> = []
         for app in apps {
             guard let list = known[app.processIdentifier] else { continue }
-            let open = list.filter { stacking[$0.id] != nil }
+            let open = list.filter { stacking[$0.id] != nil && seen.insert($0.id).inserted }
             if open.isEmpty {
                 // Finder always runs; it only earns a card when it has a window.
                 if app.bundleIdentifier != "com.apple.finder" {
@@ -245,8 +301,8 @@ final class AppSwitcher: Feature {
             return
         }
         model.entries = entries
-        // The first press moves off the window in front. If it has no card,
-        // the first press lands on the first card instead.
+        // The first press moves off the window in front. If that window has
+        // no card (a full-screen video, a panel), it lands on the first card.
         var moves = pendingMoves
         if entries.first?.window?.id != frontWindow || frontWindow == nil, moves > 0 { moves -= 1 }
         model.selection = ((moves % count) + count) % count
@@ -281,7 +337,9 @@ final class AppSwitcher: Feature {
         let count = model.entries.count
         model.columns = max(1, min(count, Int((room + Card.spacing) / (Card.width + Card.spacing))))
         let size = model.size
-        panel.show(NSRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height))
+        // Never taller than the screen.
+        let height = min(size.height, screen.visibleFrame.height)
+        panel.show(NSRect(x: center.x - size.width / 2, y: center.y - height / 2, width: size.width, height: height))
     }
 
     private func commit() {
@@ -295,13 +353,13 @@ final class AppSwitcher: Feature {
         let entry = model.entries.indices.contains(model.selection) ? model.entries[model.selection] : nil
         close()
         guard let entry else { return }
-        if let window = entry.window { WindowHistory.shared.touch(window.id) }
         WindowActions.activate(entry.app, window: entry.window)
     }
 
     private func close() {
         guard isOpen else { return }
         isOpen = false
+        Overlay.isPresenting = false
         session += 1
         modifierTimer?.invalidate()
         repeatTimer?.invalidate()
@@ -326,18 +384,13 @@ final class AppSwitcher: Feature {
     }
 
     /// The ✕ closes a window, or quits an app that has none. The card goes
-    /// when that has actually happened: the app may ask first.
+    /// when that has actually happened: the app may ask first. The watcher
+    /// hears the window go and the app is listed again.
     private func closeCard(_ index: Int) {
         guard model.entries.indices.contains(index) else { return }
         let entry = model.entries[index]
         guard let window = entry.window else { return _ = entry.app.terminate() }
         WindowActions.close(window)
-        let current = session
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, self.session == current else { return }
-            self.server = WindowServer.windows()
-            self.list([entry.app], session: current)
-        }
     }
 
     // MARK: Apps
@@ -361,8 +414,7 @@ final class SwitcherModel: ObservableObject {
         let window: AppWindow?
         var id: Int { window.map { Int($0.id) } ?? -Int(app.processIdentifier) }
         var title: String {
-            if let title = window?.title, !title.isEmpty { return title }
-            return app.localizedName ?? ""
+            WindowTitles.display(window?.title ?? "", app: app.localizedName)
         }
     }
 
@@ -437,3 +489,4 @@ private struct SwitcherGrid: View {
         }
     }
 }
+

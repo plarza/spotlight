@@ -104,21 +104,31 @@ extension AXUIElement {
     static func window(_ id: CGWindowID, pid: pid_t) -> AXUIElement? {
         let app = application(pid)
         if let match = app.windows.first(where: { $0.windowID == id }) { return match }
+        return windowsByElement(pid, stopAt: id).windows[id]
+    }
+
+    /// Every window element of an app, on every Space, found by asking for
+    /// its elements one id at a time. `complete` is false when time ran out
+    /// before every id was asked.
+    static func windowsByElement(_ pid: pid_t, stopAt wanted: CGWindowID? = nil) -> (windows: [CGWindowID: AXUIElement], complete: Bool) {
         var token = Data(count: 20)
         token.replaceSubrange(0..<4, with: withUnsafeBytes(of: pid) { Data($0) })
         token.replaceSubrange(8..<12, with: withUnsafeBytes(of: Int32(0x636f_636f)) { Data($0) })
-        let deadline = Date().addingTimeInterval(0.3)
-        for elementID in UInt64(0)..<3000 {
+        let deadline = Date().addingTimeInterval(0.4)
+        var windows: [CGWindowID: AXUIElement] = [:]
+        for elementID in UInt64(0)..<2000 {
             token.replaceSubrange(12..<20, with: withUnsafeBytes(of: elementID) { Data($0) })
-            guard let element = _AXUIElementCreateWithRemoteToken(token as CFData) else { continue }
-            AXUIElementSetMessagingTimeout(element, 0.05)
-            if element.windowID == id, element.role == kAXWindowRole {
-                AXUIElementSetMessagingTimeout(element, 0.3)
-                return element
+            if let element = _AXUIElementCreateWithRemoteToken(token as CFData) {
+                AXUIElementSetMessagingTimeout(element, 0.05)
+                if element.role == kAXWindowRole, let id = element.windowID {
+                    AXUIElementSetMessagingTimeout(element, 0.3)
+                    windows[id] = element
+                    if id == wanted { return (windows, false) }
+                }
             }
-            if Date() > deadline { break }
+            if elementID % 64 == 0, Date() > deadline { return (windows, false) }
         }
-        return nil
+        return (windows, true)
     }
 }
 

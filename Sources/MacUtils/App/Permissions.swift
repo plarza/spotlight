@@ -17,7 +17,7 @@ final class Permissions: ObservableObject {
     /// Asking takes several milliseconds, so it is done off the main thread.
     func watch() {
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(500))
+        timer.schedule(deadline: .now() + 2, repeating: 3, leeway: .seconds(1))
         timer.setEventHandler { [weak self] in
             let trusted = AXIsProcessTrusted()
             let recording = CGPreflightScreenCaptureAccess()
@@ -39,6 +39,17 @@ final class Permissions: ObservableObject {
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         if !AXIsProcessTrustedWithOptions(prompt) { open("Privacy_Accessibility") }
     }
+
+    /// Full Disk Access, for the file index. There is no call to ask; a
+    /// file only it can read tells.
+    static var hasFullDiskAccess: Bool {
+        let probe = "/Library/Application Support/com.apple.TCC/TCC.db"
+        let handle = fopen(probe, "r")
+        if let handle { fclose(handle) }
+        return handle != nil
+    }
+
+    func requestFullDiskAccess() { open("Privacy_AllFiles") }
 
     func requestScreenRecording() {
         if !CGRequestScreenCaptureAccess() { open("Privacy_ScreenCapture") }

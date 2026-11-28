@@ -1,38 +1,43 @@
 import AppKit
 import Private
+import Vision
 import libwebp
 
-/// Area screenshot: drag out a rectangle, and it is saved as a WebP in the
-/// macOS screenshot folder and put on the clipboard.
+/// Taking things off the screen: an area as a picture (saved as WebP in the
+/// macOS screenshot folder and put on the clipboard), the text in an area
+/// (recognised on the Mac and put on the clipboard), or a color.
 ///
-/// The screen is captured the moment the shortcut is pressed and the
-/// rectangle is drawn over that still picture, so what is saved is exactly
-/// what was on screen, hover states and all.
-final class Screenshot: Feature {
-    static let shared = Screenshot()
-    let setting = Pref.screenshot
-    let needsAccessibility = false
+/// The screen is captured the moment the shortcut is pressed and the area is
+/// drawn over that still picture, so what is taken is exactly what was on
+/// screen, hover states and all.
+final class Capture {
+    static let shared = Capture()
+
+    enum Mode { case screenshot, text }
+
+    static let commands: [Command] = [
+        Command(id: "capture.screenshot", title: "Screenshot Area", group: "Capture", symbol: "camera.viewfinder",
+                keywords: ["screen", "capture", "snap", "grab", "webp", "picture"],
+                defaultShortcut: Shortcut(key: 1, [.command, .shift]), setting: Pref.screenshot,
+                needsAccessibility: false, run: { shared.begin(.screenshot) }),
+        Command(id: "capture.text", title: "Capture Text", group: "Capture", symbol: "text.viewfinder",
+                keywords: ["ocr", "recognize", "read", "copy text", "scan", "extract"],
+                defaultShortcut: Shortcut(key: 19, [.command, .shift]), setting: Pref.captureText,
+                needsAccessibility: false, run: { shared.begin(.text) }),
+        Command(id: "capture.color", title: "Pick Color", group: "Capture", symbol: "eyedropper",
+                keywords: ["color picker", "eyedropper", "hex", "rgb", "colour"], setting: Pref.colorPicker,
+                needsAccessibility: false, run: { ColorPicker.pick() }),
+    ]
 
     private var overlays: [SelectionPanel] = []
-
-    func start() { refresh() }
-
-    func stop() {
-        cancel()
-        Hotkeys.shared.remove(Pref.screenshotShortcut)
-    }
-
-    func refresh() {
-        Hotkeys.shared.set(Pref.screenshotShortcut, Pref.shortcut(Pref.screenshotShortcut)) { [weak self] in
-            self?.begin()
-        }
-    }
+    private var mode = Mode.screenshot
 
     // MARK: Selecting
 
-    func begin() {
+    func begin(_ mode: Mode) {
         guard overlays.isEmpty else { return }
         guard Permissions.screenRecording else { return Permissions.shared.requestScreenRecording() }
+        self.mode = mode
         let stills = captureDisplays()
         guard !stills.isEmpty else { return }
         // A background app has to ask before it may change the cursor.
@@ -42,20 +47,30 @@ final class Screenshot: Feature {
             SelectionPanel(screen: screen, still: image, onFinish: { [weak self] in self?.finish($0) })
         }
         overlays.forEach { $0.orderFrontRegardless() }
+        Overlay.isPresenting = true
         NSCursor.crosshair.set()
-        Hotkeys.shared.set("screenshot.cancel", Shortcut(key: 53, []), overridesSystem: false) { [weak self] in self?.cancel() }
+        Hotkeys.shared.set("capture.cancel", Shortcut(key: 53, []), overridesSystem: false) { [weak self] in self?.cancel() }
     }
 
     private func cancel() { finish(nil) }
 
     private func finish(_ image: CGImage?) {
-        Hotkeys.shared.remove("screenshot.cancel")
+        Hotkeys.shared.remove("capture.cancel")
         overlays.forEach { $0.orderOut(nil) }
         overlays = []
+        Overlay.isPresenting = false
         NSCursor.arrow.set()
         guard let image else { return }
-        let lossless = Pref.bool(Pref.screenshotLossless)
+        switch mode {
+        case .screenshot: save(image)
+        case .text: recognize(image)
+        }
+    }
+
+    private func save(_ image: CGImage) {
+        // Quality above 100 means lossless.
         let quality = Float(Pref.double(Pref.screenshotQuality))
+        let lossless = quality > 100
         DispatchQueue.global(qos: .userInitiated).async {
             guard let data = WebP.encode(image, lossless: lossless, quality: quality) else {
                 return DispatchQueue.main.async { NSSound.beep() }
@@ -75,6 +90,20 @@ final class Screenshot: Feature {
                 } else {
                     NSSound.beep()
                 }
+            }
+        }
+    }
+
+    /// Reads the text in the picture and puts it on the clipboard.
+    private func recognize(_ image: CGImage) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let text = TextRecognizer.text(in: image, fast: false)
+            DispatchQueue.main.async {
+                guard !text.isEmpty else { return Toast.show("No text found", symbol: "text.viewfinder") }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                let lines = text.split(separator: "\n").count
+                Toast.show(lines == 1 ? "Copied “\(text.prefix(40))”" : "Copied \(lines) lines of text", symbol: "text.viewfinder")
             }
         }
     }
@@ -104,7 +133,7 @@ final class Screenshot: Feature {
         guard let location = CFPreferencesCopyAppValue("location" as CFString, "com.apple.screencapture" as CFString)
                 as? String, !location.isEmpty
         else { return desktop }
-        let url = URL(fileURLWithPath: (location as NSString).expandingTildeInPath, isDirectory: true)
+        let url = URL(fileURLWithPath: location.expandingTilde, isDirectory: true)
         var isDirectory: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
         return exists && isDirectory.boolValue ? url : desktop
@@ -122,6 +151,21 @@ final class Screenshot: Feature {
             copy += 1
         }
         return url
+    }
+}
+
+/// Text in pictures, read on the Mac with Vision.
+enum TextRecognizer {
+    /// The text, line by line, top to bottom. `fast` trades accuracy for
+    /// speed: used for indexing clipboard pictures in the background.
+    static func text(in image: CGImage, fast: Bool) -> String {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = fast ? .fast : .accurate
+        request.usesLanguageCorrection = !fast
+        request.automaticallyDetectsLanguage = true
+        let handler = VNImageRequestHandler(cgImage: image)
+        guard (try? handler.perform([request])) != nil, let results = request.results else { return "" }
+        return results.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 }
 

@@ -10,8 +10,6 @@ final class GreenButton: Feature {
     private var tap: EventTap?
     /// The window whose green button is being pressed. Input thread only.
     private var pressed: (window: AXUIElement, at: CGPoint)?
-    /// Where each filled window was before, to put it back. Main thread only.
-    private var restore: [CGWindowID: CGRect] = [:]
 
     func start() {
         // Every click passes through here: off the main thread, so a busy
@@ -62,27 +60,5 @@ final class GreenButton: Feature {
         return window
     }
 
-    private func toggle(_ window: AXUIElement) {
-        guard let frame = window.frame, let id = window.windowID else { return }
-        // The screen the window is mostly on.
-        let screen = NSScreen.screens.max {
-            $0.frame.flipped.intersection(frame).area < $1.frame.flipped.intersection(frame).area
-        }
-        guard let target = screen?.visibleFrame.flipped else { return }
-        if frame.isClose(to: target), let previous = restore.removeValue(forKey: id) {
-            window.frame = previous
-        } else {
-            if !frame.isClose(to: target) { restore[id] = frame }
-            window.frame = target
-        }
-    }
-}
-
-private extension CGRect {
-    var area: CGFloat { isNull ? 0 : width * height }
-
-    func isClose(to other: CGRect) -> Bool {
-        abs(minX - other.minX) < 4 && abs(minY - other.minY) < 4
-            && abs(width - other.width) < 4 && abs(height - other.height) < 4
-    }
+    private func toggle(_ window: AXUIElement) { WindowManager.toggleMaximize(window) }
 }

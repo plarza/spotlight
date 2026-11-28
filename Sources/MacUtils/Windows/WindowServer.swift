@@ -80,6 +80,18 @@ enum WindowServer {
         }
     }
 
+    /// One window, asked about alone: far cheaper than listing them all.
+    static func window(_ id: CGWindowID) -> ServerWindow? {
+        guard let entry = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first,
+              entry[kCGWindowLayer as String] as? Int == 0,
+              let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+              let box = entry[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: box)
+        else { return nil }
+        return ServerWindow(id: id, pid: pid, bounds: bounds, isOnScreen: entry[kCGWindowIsOnscreen as String] as? Bool ?? false,
+                            title: entry[kCGWindowName as String] as? String)
+    }
+
     /// The frontmost ordinary window under a point (top-left coordinates).
     static func window(at point: CGPoint) -> ServerWindow? {
         windows(onScreenOnly: true).first { $0.bounds.contains(point) }
@@ -122,7 +134,7 @@ struct AppWindow: Identifiable {
     /// The Space to travel to before the window can be focused, if it is not
     /// on a visible one.
     let hiddenSpace: UInt64?
-    /// Nil for a window on another Space, which the app does not list.
+    /// The window's accessibility element, when it could be found.
     let element: AXUIElement?
 }
 
@@ -134,12 +146,20 @@ enum AppWindows {
         let title: String
     }
 
+    /// Windows on Spaces that are not showing, which an app does not list,
+    /// as found by asking for its elements one by one. A window id is never
+    /// reused while the window server runs, so a verdict holds for good.
+    private static let lock = NSLock()
+    private static var offSpace: [CGWindowID: AXUIElement?] = [:]
+
     /// The app's real windows on every Space, most recently used first.
     ///
     /// The window server lists far more than a person would count: closed
-    /// windows kept around, off-screen buffers, popovers. A window is real when
-    /// the app itself lists it as one, or when it sits on a Space that is not
-    /// showing, where the app cannot list it.
+    /// windows kept around, off-screen buffers, popovers, the helper windows
+    /// Chrome and Electron apps keep on every Space. A window is real when the
+    /// app itself shows it as a standard window or dialog: from its window
+    /// list for the Spaces showing, and by asking for each of its elements for
+    /// the others.
     static func list(_ pid: pid_t, from server: [ServerWindow]? = nil, visible: Set<UInt64>? = nil) -> [AppWindow] {
         let server = (server ?? WindowServer.windows()).filter { $0.pid == pid }
         guard !server.isEmpty else { return [] }
@@ -151,20 +171,44 @@ enum AppWindows {
             listed[id] = Listed(
                 element: element, isReal: element.isRealWindow || element.isMinimized, title: element.title ?? "")
         }
+        // The windows on hidden Spaces, each with the Space it is on.
+        var hidden: [(ServerWindow, UInt64)] = []
+        for window in server where listed[window.id] == nil {
+            let spaces = WindowServer.spaces(of: window.id)
+            guard let space = spaces.first, visible.isDisjoint(with: spaces) else { continue }
+            hidden.append((window, space))
+        }
+        let unknown = lock.withLock { hidden.map(\.0.id).filter { offSpace[$0] == nil } }
+        if !unknown.isEmpty {
+            let found = AXUIElement.windowsByElement(pid)
+            lock.withLock {
+                for id in unknown {
+                    // Not found: a helper, unless the search ran out of time.
+                    if let element = found.windows[id] {
+                        offSpace[id] = element.isRealWindow ? element : .some(nil)
+                    } else if found.complete {
+                        offSpace[id] = .some(nil)
+                    }
+                }
+            }
+        }
+        let verdicts = lock.withLock { offSpace }
+        var hiddenByID: [CGWindowID: UInt64] = [:]
+        for (window, space) in hidden { hiddenByID[window.id] = space }
+
         let main = app.element(kAXMainWindowAttribute)?.windowID
         var windows: [AppWindow] = []
         for window in server {
             if let match = listed[window.id] {
                 guard match.isReal else { continue }
-                windows.append(AppWindow(
-                    id: window.id, pid: pid, title: match.title,
-                    hiddenSpace: nil, element: match.element))
-            } else {
-                let spaces = WindowServer.spaces(of: window.id)
-                guard let space = spaces.first, visible.isDisjoint(with: spaces) else { continue }
-                windows.append(AppWindow(
-                    id: window.id, pid: pid, title: window.title ?? "",
-                    hiddenSpace: space, element: nil))
+                windows.append(AppWindow(id: window.id, pid: pid, title: match.title, hiddenSpace: nil, element: match.element))
+            } else if let space = hiddenByID[window.id] {
+                let verdict = verdicts[window.id]
+                // A window with no verdict yet is given the benefit of the doubt.
+                if let verdict, verdict == nil { continue }
+                let element = verdict ?? nil
+                let title = element?.title ?? window.title ?? ""
+                windows.append(AppWindow(id: window.id, pid: pid, title: title, hiddenSpace: space, element: element))
             }
         }
         if let index = windows.firstIndex(where: { $0.id == main }), index > 0 {
@@ -180,11 +224,15 @@ enum AppWindows {
         guard !server.isEmpty else { return false }
         if server.contains(where: \.isOnScreen) { return true }
         let app = AXUIElement.application(pid)
-        if app.windows.contains(where: \.isMinimized) { return true }
+        if app.windows.contains(where: { $0.isMinimized || $0.isRealWindow }) { return true }
         let visible = WindowServer.visibleSpaces()
+        let verdicts = lock.withLock { offSpace }
         return server.contains { window in
             let spaces = WindowServer.spaces(of: window.id)
-            return !spaces.isEmpty && visible.isDisjoint(with: spaces)
+            guard !spaces.isEmpty, visible.isDisjoint(with: spaces) else { return false }
+            // A known helper window does not keep an app alive.
+            if let verdict = verdicts[window.id], verdict == nil { return false }
+            return true
         }
     }
 }

@@ -3,8 +3,8 @@ import Carbon.HIToolbox
 import Private
 
 /// Global keyboard shortcuts. A shortcut that macOS also uses for one of its
-/// own actions (⌘Tab, ⌃←, …) has the system action switched off for as long as
-/// MacUtils holds it, and switched back on when it lets go.
+/// own actions (⌘Tab, ⌘Space, ⌃←, …) has the system action switched off for
+/// as long as MacUtils holds it, and switched back on when it lets go.
 final class Hotkeys {
     static let shared = Hotkeys()
 
@@ -23,6 +23,7 @@ final class Hotkeys {
     private var nextNumber: UInt32 = 1
     private var handlerInstalled = false
     private let signature: OSType = 0x4D55_544C  // 'MUTL'
+    private var holdScheduled = false
 
     /// While the settings window records a new shortcut, nothing is held, so
     /// the keys reach the recorder.
@@ -30,7 +31,7 @@ final class Hotkeys {
         didSet {
             guard isPaused != oldValue else { return }
             for name in registrations.keys { isPaused ? unregister(name) : register(name) }
-            SystemShortcuts.hold(isPaused ? [] : held)
+            scheduleHold()
         }
     }
 
@@ -38,13 +39,18 @@ final class Hotkeys {
     /// shortcut unbinds it.
     ///
     /// - Parameter overridesSystem: false for a key held only for a moment
-    ///   (⎋ while a panel is open), which macOS has no use for. Checking the
-    ///   system's shortcuts takes the window server a while.
+    ///   (⎋ while a panel is open), which macOS has no use for.
     func set(
         _ name: String, _ shortcut: Shortcut?, overridesSystem: Bool = true,
         press: @escaping () -> Void, release: (() -> Void)? = nil
     ) {
-        guard registrations[name]?.shortcut != shortcut else { return }
+        if let existing = registrations[name], existing.shortcut == shortcut {
+            // Same key: keep the registration, take the new actions.
+            registrations[name] = Registration(
+                number: existing.number, shortcut: existing.shortcut, press: press, release: release,
+                overridesSystem: existing.overridesSystem, reference: existing.reference)
+            return
+        }
         remove(name)
         guard let shortcut else { return }
         installHandler()
@@ -55,7 +61,7 @@ final class Hotkeys {
         nextNumber += 1
         if !isPaused {
             register(name)
-            if overridesSystem { SystemShortcuts.hold(held) }
+            if overridesSystem { scheduleHold() }
         }
     }
 
@@ -63,11 +69,30 @@ final class Hotkeys {
         unregister(name)
         guard let removed = registrations.removeValue(forKey: name) else { return }
         names[removed.number] = nil
-        if !isPaused, removed.overridesSystem { SystemShortcuts.hold(held) }
+        if removed.overridesSystem { scheduleHold() }
+    }
+
+    /// Which registration, if any, holds a shortcut.
+    func owner(of shortcut: Shortcut) -> String? {
+        registrations.first { $0.value.shortcut == shortcut }?.key
     }
 
     /// The shortcuts to take from macOS.
-    private var held: [Shortcut] { registrations.values.filter(\.overridesSystem).map(\.shortcut) }
+    private var held: [Shortcut] {
+        isPaused ? [] : registrations.values.filter(\.overridesSystem).map(\.shortcut)
+    }
+
+    /// Reading the system's table takes the window server a while, and a
+    /// settings change rebinds many shortcuts at once: the table is brought
+    /// in line once, after them all.
+    private func scheduleHold() {
+        guard !holdScheduled else { return }
+        holdScheduled = true
+        DispatchQueue.main.async { [self] in
+            holdScheduled = false
+            SystemShortcuts.hold(held)
+        }
+    }
 
     private func register(_ name: String) {
         guard var registration = registrations[name], registration.reference == nil else { return }
@@ -107,7 +132,12 @@ final class Hotkeys {
     private func dispatch(_ id: EventHotKeyID, pressed: Bool) -> Bool {
         guard id.signature == signature, let name = names[id.id], let registration = registrations[name]
         else { return false }
-        if pressed { registration.press() } else { registration.release?() }
+        if pressed {
+            MusicGuard.shared.userActed()
+            registration.press()
+        } else {
+            registration.release?()
+        }
         return true
     }
 }
@@ -141,15 +171,17 @@ enum SystemShortcuts {
     static func hold(_ shortcuts: [Shortcut]) {
         let wanted = Set(shortcuts)
         var matching: Set<Int32> = []
-        for id in Int32(0)..<512 {
-            var character: UInt32 = 0, keyCode: UInt32 = 0, flags: UInt32 = 0
-            guard CGSGetSymbolicHotKeyValue(id, &character, &keyCode, &flags) == .success, keyCode < 0xFFFF
-            else { continue }
-            let key = UInt16(keyCode)
-            let inherent = functionFlagged.contains(key)
-            // An entry that needs fn held is a different combination.
-            guard (flags & functionFlag != 0) == inherent, !inherent || id < firstTilingEntry else { continue }
-            if wanted.contains(Shortcut(key: key, NSEvent.ModifierFlags(rawValue: UInt(flags)))) { matching.insert(id) }
+        if !wanted.isEmpty {
+            for id in Int32(0)..<512 {
+                var character: UInt32 = 0, keyCode: UInt32 = 0, flags: UInt32 = 0
+                guard CGSGetSymbolicHotKeyValue(id, &character, &keyCode, &flags) == .success, keyCode < 0xFFFF
+                else { continue }
+                let key = UInt16(keyCode)
+                let inherent = functionFlagged.contains(key)
+                // An entry that needs fn held is a different combination.
+                guard (flags & functionFlag != 0) == inherent, !inherent || id < firstTilingEntry else { continue }
+                if wanted.contains(Shortcut(key: key, NSEvent.ModifierFlags(rawValue: UInt(flags)))) { matching.insert(id) }
+            }
         }
         let stale = held.subtracting(matching)
         let fresh = matching.subtracting(held).filter { CGSIsSymbolicHotKeyEnabled($0) }

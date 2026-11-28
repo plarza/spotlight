@@ -2,52 +2,6 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-/// A settings row that shows a shortcut and records a new one when clicked.
-struct ShortcutField: View {
-    let title: String
-    /// The switcher is driven by holding a modifier, so it must have one.
-    var needsModifier = false
-
-    @AppStorage private var stored: String
-    @StateObject private var recorder = ShortcutRecorder()
-
-    init(_ title: String, key: String, needsModifier: Bool = false) {
-        self.title = title
-        self.needsModifier = needsModifier
-        _stored = AppStorage(wrappedValue: "", key)
-    }
-
-    var body: some View {
-        LabeledContent(title) {
-            HStack(spacing: 6) {
-                Button {
-                    recorder.isRecording ? recorder.stop() : recorder.start(needsModifier: needsModifier) { stored = $0?.rawValue ?? "" }
-                } label: {
-                    Text(label)
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(recorder.isRecording || shortcut == nil ? .secondary : .primary)
-                        .frame(minWidth: 86)
-                }
-                .buttonStyle(.glass)
-                if shortcut != nil, !recorder.isRecording {
-                    Button { stored = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.tertiary)
-                        .help("Remove shortcut")
-                }
-            }
-        }
-        .onDisappear { recorder.stop() }
-    }
-
-    private var shortcut: Shortcut? { Shortcut(rawValue: stored) }
-
-    private var label: String {
-        if recorder.isRecording { return "Type shortcut…" }
-        return shortcut?.description ?? "None"
-    }
-}
-
 /// Listens for the next key combination. Its tap sits where keys enter the
 /// system, so combinations macOS would otherwise act on (⌘Tab, ⌃←) can be
 /// recorded too.
@@ -59,6 +13,9 @@ final class ShortcutRecorder: ObservableObject {
     private var observer: NSObjectProtocol?
     private var needsModifier = false
     private var onRecord: (Shortcut?) -> Void = { _ in }
+    /// Called when recording ends without a shortcut: ⎋, or the window
+    /// losing the keyboard.
+    var onCancel: (() -> Void)?
 
     func start(needsModifier: Bool, onRecord: @escaping (Shortcut?) -> Void) {
         guard !isRecording else { return }
@@ -82,7 +39,13 @@ final class ShortcutRecorder: ObservableObject {
         }
         observer = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.stop() }
+        ) { [weak self] _ in self?.cancel() }
+    }
+
+    private func cancel() {
+        guard isRecording else { return }
+        stop()
+        onCancel?()
     }
 
     func stop() {
@@ -99,7 +62,7 @@ final class ShortcutRecorder: ObservableObject {
     private func typed(_ key: UInt16, _ flags: NSEvent.ModifierFlags) {
         guard isRecording else { return }
         let shortcut = Shortcut(key: key, flags)
-        if Int(key) == kVK_Escape, shortcut.modifiers.isEmpty { return stop() }
+        if Int(key) == kVK_Escape, shortcut.modifiers.isEmpty { return cancel() }
         if Int(key) == kVK_Delete, shortcut.modifiers.isEmpty {
             onRecord(nil)
             return stop()
