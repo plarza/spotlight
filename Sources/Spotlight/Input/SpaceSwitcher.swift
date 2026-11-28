@@ -49,6 +49,8 @@ final class SpaceSwitcher: Feature {
     private var ownEventsDue = 0
     /// A real swipe in progress. Input thread only.
     private var tracking = false
+    /// When the swipe being tracked was last heard from. Input thread only.
+    private var lastSwipeEvent = Date.distantPast
     private var fired = false
 
     func start() {
@@ -74,7 +76,7 @@ final class SpaceSwitcher: Feature {
                 tracking = false
                 // Every trackpad touch passes through here: off the main
                 // thread, so a busy moment in Spotlight never holds it up.
-                tap = EventTap([], rawTypes: [UInt32(Event.gesture), UInt32(Event.dockControl)], offMain: true) {
+                tap = EventTap([], rawTypes: [UInt32(Event.gesture), UInt32(Event.dockControl)], thread: "gestures") {
                     [weak self] _, event in
                     self?.intercept(event) ?? event
                 }
@@ -261,6 +263,9 @@ final class SpaceSwitcher: Feature {
         // app's synthetic gesture and none of our business.
         guard event.getIntegerValueField(.eventSourceUnixProcessID) == 0 else { return event }
 
+        // A swipe whose end never came (the tap was switched off by the
+        // system for a moment, say) must not go on swallowing the trackpad.
+        if tracking, Date().timeIntervalSince(lastSwipeEvent) > 1 { tracking = false }
         if type == Event.gesture { return tracking ? nil : event }
         guard event.integer(Event.hidType) == Event.dockSwipe, event.integer(Event.motion) == Event.horizontal
         else { return event }
@@ -270,6 +275,7 @@ final class SpaceSwitcher: Feature {
             fired = true
             DispatchQueue.main.async { self.step(amount > 0 ? .right : .left) }
         }
+        lastSwipeEvent = Date()
         switch event.integer(Event.phase) {
         case Event.began:
             tracking = true

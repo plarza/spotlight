@@ -203,7 +203,7 @@ enum Settings {
         add(.flag("scroll", "Invert Mouse Scrolling", "The trackpad is left alone", .mouse, key: Pref.scroll, keywords: ["natural", "wheel"]))
         add(.flag("scroll.vertical", "Invert Vertically", "Up and down", .mouse, key: Pref.scrollVertical))
         add(.flag("scroll.horizontal", "Invert Horizontally", "Left and right", .mouse, key: Pref.scrollHorizontal))
-        add(.flag("acceleration", "Disable Mouse Acceleration", "Same speed, same distance; mice only", .mouse, key: Pref.mouseAcceleration))
+        add(.flag("acceleration", "Disable Mouse Acceleration", "Same distance at any speed, at your tracking speed; mice only", .mouse, key: Pref.mouseAcceleration))
 
         // Capture
         add(.flag("screenshot", "Area Screenshot", "Saved as WebP and copied", .capture, key: Pref.screenshot))

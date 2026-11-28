@@ -11,36 +11,53 @@ final class EventTap {
     private let loop: CFRunLoop
     private let handler: Handler
 
-    /// A thread for taps that change input as it flows: on the main thread
-    /// every event would wait for whatever the app is drawing.
-    private static let inputLoop: CFRunLoop = {
-        var loop: CFRunLoop?
-        let ready = DispatchSemaphore(value: 0)
-        let thread = Thread {
-            loop = CFRunLoopGetCurrent()
-            // A run loop with nothing in it returns at once.
-            RunLoop.current.add(Port(), forMode: .default)
-            ready.signal()
-            while true { RunLoop.current.run() }
+    /// Threads for taps that change input as it flows: on the main thread
+    /// every event would wait for whatever the app is drawing. One per kind
+    /// of input, so a click that takes a moment to look into never holds up
+    /// a scroll. Made once each and kept; an idle one costs nothing.
+    private static var loops: [String: CFRunLoop] = [:]
+    private static let loopsLock = NSLock()
+
+    private static func loop(named name: String) -> CFRunLoop {
+        loopsLock.withLock {
+            if let loop = loops[name] { return loop }
+            var loop: CFRunLoop?
+            let ready = DispatchSemaphore(value: 0)
+            let thread = Thread {
+                loop = CFRunLoopGetCurrent()
+                // A run loop with nothing in it returns at once.
+                RunLoop.current.add(Port(), forMode: .default)
+                ready.signal()
+                while true { RunLoop.current.run() }
+            }
+            thread.name = "input: " + name
+            thread.qualityOfService = .userInteractive
+            thread.start()
+            ready.wait()
+            loops[name] = loop!
+            return loop!
         }
-        thread.name = "input"
-        thread.qualityOfService = .userInteractive
-        thread.start()
-        ready.wait()
-        return loop!
-    }()
+    }
+
+    /// Whether events reach the handler. A tap switched off costs nothing:
+    /// the window server stops sending to it.
+    var isEnabled: Bool {
+        get { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+        set { if let port { CGEvent.tapEnable(tap: port, enable: newValue) } }
+    }
 
     /// - Parameters:
     ///   - listenOnly: a tap that only watches cannot hold up input.
     ///   - hardware: tap where events enter the system, ahead of macOS's own
     ///     shortcuts, rather than where they enter the login session.
-    ///   - offMain: run the handler on a thread of its own, not the main one.
+    ///   - thread: run the handler on the input thread of that name, not
+    ///     the main one.
     init?(
         _ types: [CGEventType], rawTypes: [UInt32] = [], listenOnly: Bool = false,
-        tail: Bool = false, hardware: Bool = false, offMain: Bool = false, handler: @escaping Handler
+        tail: Bool = false, hardware: Bool = false, thread: String? = nil, handler: @escaping Handler
     ) {
         self.handler = handler
-        loop = offMain ? Self.inputLoop : CFRunLoopGetMain()
+        loop = thread.map(Self.loop(named:)) ?? CFRunLoopGetMain()
         var mask: CGEventMask = 0
         for type in types { mask |= 1 << CGEventMask(type.rawValue) }
         for type in rawTypes { mask |= 1 << CGEventMask(type) }

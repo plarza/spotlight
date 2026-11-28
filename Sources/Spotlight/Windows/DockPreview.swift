@@ -11,6 +11,7 @@ final class DockPreview: Feature {
     private lazy var panel = OverlayPanel { DockPreviewView(model: model, previews: model.previews) }
 
     private var monitor: Any?
+    private var pointer: Int?
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
     private var lastLook = Date.distantPast
@@ -25,18 +26,14 @@ final class DockPreview: Feature {
     func start() {
         model.onPick = { [weak self] window in self?.pick(window) }
         model.onClose = { [weak self] window in self?.close(window) }
-        monitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] event in
-            guard let self else { return }
-            if event.type == .mouseMoved {
-                // Thirty looks a second is plenty.
-                guard Date().timeIntervalSince(self.lastLook) > 1.0 / 30 else { return }
-                self.look()
-            } else {
-                // A click anywhere else, the Dock included, ends the preview.
-                self.dismiss()
-            }
+        // Thirty looks a second at most, while the pointer moves.
+        pointer = PointerWatch.shared.add { [weak self] _ in
+            guard let self, Date().timeIntervalSince(self.lastLook) > 1.0 / 40 else { return }
+            self.look()
+        }
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            // A click anywhere else, the Dock included, ends the preview.
+            self?.dismiss()
         }
         let center = NSWorkspace.shared.notificationCenter
         observers = [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification].map {
@@ -48,6 +45,8 @@ final class DockPreview: Feature {
         dismiss()
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let pointer { PointerWatch.shared.remove(pointer) }
+        pointer = nil
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers = []
     }

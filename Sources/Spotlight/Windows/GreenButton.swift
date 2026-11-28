@@ -14,7 +14,7 @@ final class GreenButton: Feature {
     func start() {
         // Every click passes through here: off the main thread, so a busy
         // moment in Spotlight never holds one up.
-        tap = EventTap([.leftMouseDown, .leftMouseUp], offMain: true) { [weak self] type, event in
+        tap = EventTap([.leftMouseDown, .leftMouseUp], thread: "clicks") { [weak self] type, event in
             guard let self else { return event }
             return self.handle(type, event) ? nil : event
         }

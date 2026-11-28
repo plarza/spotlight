@@ -58,6 +58,8 @@ CFTypeRef _Nullable SPEventCopyHIDEvent(CGEventRef event) CF_RETURNS_RETAINED __
 uint32_t SPHIDEventGetType(CFTypeRef event) __asm("_IOHIDEventGetType");
 double SPHIDEventGetFloatValue(CFTypeRef event, uint32_t field) __asm("_IOHIDEventGetFloatValue");
 void SPHIDEventSetFloatValue(CFTypeRef event, uint32_t field, double value) __asm("_IOHIDEventSetFloatValue");
+/// The registry id of the device service the event came from.
+uint64_t SPHIDEventGetSenderID(CFTypeRef event) __asm("_IOHIDEventGetSenderID");
 
 // MARK: Dock
 

@@ -18,7 +18,8 @@ final class ScrollInverter: Feature {
 
     func start() {
         refresh()
-        tap = EventTap([.scrollWheel], tail: true, offMain: true) { [weak self] _, event in
+        devices.refresh()
+        tap = EventTap([.scrollWheel], tail: true, thread: "scroll") { [weak self] _, event in
             self?.invert(event)
             return event
         }
@@ -42,8 +43,8 @@ final class ScrollInverter: Feature {
     private static let hidScroll: UInt32 = 6 << 16
 
     private func invert(_ event: CGEvent) {
-        guard isWheel(event) else { return }
         let hid = SPEventCopyHIDEvent(event).flatMap { SPHIDEventGetType($0) == 6 ? $0 : nil }
+        guard isWheel(event, sender: hid.map(SPHIDEventGetSenderID)) else { return }
         let wanted = lock.withLock { axes }
         for (axis, enabled) in zip(Self.axes, [wanted.vertical, wanted.horizontal]) where enabled {
             // Read all three first: writing the line delta makes the system
@@ -61,17 +62,59 @@ final class ScrollInverter: Feature {
         }
     }
 
-    /// A wheel sends plain steps. A trackpad sends a continuous gesture with a
-    /// phase: began, changed, ended, then momentum.
-    private func isWheel(_ event: CGEvent) -> Bool {
-        guard event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0 else { return true }
-        if event.getIntegerValueField(.scrollWheelEventScrollPhase) != 0
-            || event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0 {
-            lastTouch = Date()
-            return false
+    /// A wheel sends plain steps. A trackpad (or a Magic Mouse) sends a
+    /// continuous gesture with a phase: began, changed, ended, then momentum.
+    /// Which device sent it settles it; the event's shape is the fallback.
+    private func isWheel(_ event: CGEvent, sender: UInt64?) -> Bool {
+        let phased = event.getIntegerValueField(.scrollWheelEventScrollPhase) != 0
+            || event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0
+        if phased { lastTouch = Date() }
+        switch sender.flatMap(devices.kind) {
+        case .wheel?: return !phased
+        case .touch?: return false
+        case nil: break
         }
+        guard event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0 else { return true }
+        if phased { return false }
         // Continuous but phaseless: a smooth-scrolling mouse, unless it is
         // the stray event between a gesture ending and its momentum starting.
         return Date().timeIntervalSince(lastTouch) > 1
+    }
+
+    private let devices = ScrollDevices()
+}
+
+/// Which connected devices scroll with a wheel and which with touch, by the
+/// registry id scroll events carry.
+final class ScrollDevices: @unchecked Sendable {
+    enum Kind { case wheel, touch }
+
+    private let lock = NSLock()
+    private var kinds: [UInt64: Kind] = [:]
+    private var lastRefresh = Date.distantPast
+    private let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+
+    /// The kind of device `sender` is; a device not seen before has the list
+    /// looked at again, at most once a second.
+    func kind(_ sender: UInt64) -> Kind? {
+        if let kind = lock.withLock({ kinds[sender] }) { return kind }
+        guard lock.withLock({ Date().timeIntervalSince(lastRefresh) > 1 }) else { return nil }
+        refresh()
+        return lock.withLock { kinds[sender] }
+    }
+
+    func refresh() {
+        var found: [UInt64: Kind] = [:]
+        for service in (IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient]) ?? [] {
+            guard IOHIDServiceClientConformsTo(service, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Mouse)) != 0,
+                  let id = (IOHIDServiceClientGetRegistryID(service) as? NSNumber)?.uint64Value else { continue }
+            let pointer = IOHIDServiceClientCopyProperty(service, "HIDPointerAccelerationType" as CFString) as? String
+            let scroll = IOHIDServiceClientCopyProperty(service, "HIDScrollAccelerationType" as CFString) as? String
+            found[id] = pointer == "HIDTrackpadAcceleration" || scroll == "HIDTrackpadScrollAcceleration" ? .touch : .wheel
+        }
+        lock.withLock {
+            kinds = found
+            lastRefresh = Date()
+        }
     }
 }

@@ -7,6 +7,7 @@ final class FocusFollowsMouse: Feature {
     let setting = Pref.focusFollowsMouse
 
     private var monitor: Any?
+    private var pointer: Int?
     private var observer: NSObjectProtocol?
     /// Fires once the pointer has rested for the delay. One timer, moved
     /// on every movement: nothing is made per mouse event.
@@ -19,15 +20,13 @@ final class FocusFollowsMouse: Feature {
         timer.tolerance = 0.02
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown]) { [weak self] event in
-            guard let self else { return }
-            if event.type == .mouseMoved {
-                self.timer?.fireDate = Date().addingTimeInterval(Pref.double(Pref.focusFollowsMouseDelay))
-            } else {
-                // A click may have moved the keyboard elsewhere: the window
-                // under the pointer is no longer known to have it.
-                self.last = nil
-            }
+        pointer = PointerWatch.shared.add { [weak self] _ in
+            self?.timer?.fireDate = Date().addingTimeInterval(Pref.double(Pref.focusFollowsMouseDelay))
+        }
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            // A click may have moved the keyboard elsewhere: the window
+            // under the pointer is no longer known to have it.
+            self?.last = nil
         }
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
@@ -36,6 +35,8 @@ final class FocusFollowsMouse: Feature {
 
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if let pointer { PointerWatch.shared.remove(pointer) }
+        pointer = nil
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         monitor = nil
         observer = nil

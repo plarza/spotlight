@@ -4,6 +4,12 @@ import Private
 
 /// Turns off pointer acceleration for mice, so the pointer travels the same
 /// distance for the same hand movement at any speed. Trackpads keep theirs.
+///
+/// It is done the way System Settings' own switch does it: the mouse is put
+/// on linear scaling, which keeps the tracking speed chosen in System
+/// Settings. (Setting the acceleration itself to -1, as was done before,
+/// also throws that speed away: the pointer moved at a raw one count per
+/// pixel, whatever the slider said.)
 final class MouseAcceleration: Feature {
     static let shared = MouseAcceleration()
     let setting = Pref.mouseAcceleration
@@ -70,18 +76,37 @@ final class MouseAcceleration: Feature {
         }
     }
 
+    private static let linearKey = "HIDUseLinearScalingMouseAcceleration"
+
     private func apply() {
         var changed = false
         for (id, mouse) in mice() {
-            let key = accelerationKey(for: mouse)
-            guard let current = number(mouse, key), current.doubleValue != -1 else { continue }
-            if originals[id]?[key] == nil {
-                originals[id, default: [:]][key] = current
+            // Acceleration switched off the old way, by a version that never
+            // got to put it back: back to the tracking speed in System Settings.
+            for key in ["HIDMouseAcceleration", "HIDPointerAcceleration"] where number(mouse, key)?.doubleValue == -1 {
+                IOHIDServiceClientSetProperty(mouse, key as CFString, NSNumber(value: Int(Self.systemSpeed * 65536)))
+            }
+            let current = number(mouse, Self.linearKey)?.boolValue ?? Self.systemLinear
+            if originals[id]?[Self.linearKey] == nil {
+                originals[id, default: [:]][Self.linearKey] = NSNumber(value: current)
                 changed = true
             }
-            IOHIDServiceClientSetProperty(mouse, key as CFString, NSNumber(value: -1))
+            if !current || number(mouse, Self.linearKey) == nil {
+                IOHIDServiceClientSetProperty(mouse, Self.linearKey as CFString, NSNumber(value: 1))
+            }
         }
         if changed { Pref.store.set(originals, forKey: Self.savedKey) }
+    }
+
+    /// The tracking speed set in System Settings, 0 to 3.
+    private static var systemSpeed: Double {
+        (CFPreferencesCopyAppValue("com.apple.mouse.scaling" as CFString, kCFPreferencesAnyApplication) as? NSNumber)?.doubleValue ?? 0.6875
+    }
+
+    /// Whether System Settings has pointer acceleration off for mice: what a
+    /// mouse goes back to when it has no setting of its own.
+    private static var systemLinear: Bool {
+        CFPreferencesCopyAppValue("com.apple.mouse.linear" as CFString, kCFPreferencesAnyApplication) as? Bool ?? false
     }
 
     private func restore() {
@@ -111,15 +136,6 @@ final class MouseAcceleration: Feature {
             mice[id.stringValue] = service
         }
         return mice
-    }
-
-    /// The property that holds this mouse's acceleration. -1 switches it off.
-    private func accelerationKey(for mouse: IOHIDServiceClient) -> String {
-        if let type = string(mouse, "HIDPointerAccelerationType"),
-           type == "HIDMouseAcceleration" || type == "HIDPointerAcceleration" {
-            return type
-        }
-        return number(mouse, "HIDPointerAcceleration") != nil ? "HIDPointerAcceleration" : "HIDMouseAcceleration"
     }
 
     private func string(_ service: IOHIDServiceClient, _ key: String) -> String? {
