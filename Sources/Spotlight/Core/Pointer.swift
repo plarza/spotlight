@@ -45,6 +45,9 @@ final class PointerWatch {
             self?.woke()
             return event
         }
+        // Without permission to watch input there is no tap: the pointer is
+        // read on the timer all along (only while something listens).
+        if tap == nil { woke() }
     }
 
     /// The first movement after a rest.
@@ -69,7 +72,7 @@ final class PointerWatch {
         }
         // Stopped for a tenth of a second: back to waiting for movement.
         still += 1
-        guard still >= 3 else { return }
+        guard still >= 3, tap != nil else { return }
         timer?.invalidate()
         timer = nil
         tap?.isEnabled = true

@@ -34,9 +34,10 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 }
 
 /// Tells a view where the pointer moved over it (from its top left), and
-/// nothing else: clicks and scrolls go through. An AppKit tracking area,
-/// which follows the pointer whether or not Spotlight is the active app (it
-/// never is).
+/// nothing else: clicks and scrolls go through. It follows the pointer
+/// through `PointerWatch`, thirty times a second at most, whether or not
+/// Spotlight is the active app (it never is): a tracking area would be told
+/// of every report a fast mouse makes, thousands a second.
 struct PointerMoves: NSViewRepresentable {
     let moved: (CGPoint) -> Void
 
@@ -46,17 +47,21 @@ struct PointerMoves: NSViewRepresentable {
 
     final class Tracker: NSView {
         var moved: (CGPoint) -> Void = { _ in }
+        private var token: Int?
         override var isFlipped: Bool { true }
 
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(
-                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let token { PointerWatch.shared.remove(token) }
+            token = nil
+            guard window != nil else { return }
+            token = PointerWatch.shared.add { [weak self] screen in
+                guard let self, let window = self.window, window.isVisible else { return }
+                let point = self.convert(window.convertPoint(fromScreen: screen), from: nil)
+                if self.bounds.contains(point) { self.moved(point) }
+            }
         }
 
-        override func mouseEntered(with event: NSEvent) { moved(convert(event.locationInWindow, from: nil)) }
-        override func mouseMoved(with event: NSEvent) { moved(convert(event.locationInWindow, from: nil)) }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
