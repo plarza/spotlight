@@ -92,7 +92,8 @@ exits: the real search, end to end, without the window. `Spotlight --bench`
 times the search, the file index and the drawing, and reports the memory and
 CPU they took; run it on two builds to see what a change did. It reads your
 settings, history and file index and writes none of them. `--bench --render
-<folder>` saves pictures of the launcher's screens, drawn off screen.
+<folder>` saves pictures of the launcher's screens, drawn off screen;
+`--bench --ocr <picture>` times reading the text in a picture.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
 emoji list and CLDR's English keywords; see the script for the sources.
