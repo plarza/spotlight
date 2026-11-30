@@ -25,13 +25,13 @@ import CoreServices
     @ObservationIgnored private var rescan: Task<Void, Never>?
     @ObservationIgnored private var started = false
 
-    static let defaultScopes = [
+    nonisolated static let defaultScopes = [
         "/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
         "/System/Library/CoreServices/Applications", "~/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications",
     ]
 
     var scopes: [String] {
-        let custom = Pref.strings(Pref.launcherAppScopes)
+        let custom = Pref.launcherAppScopes.value
         return (Self.defaultScopes + custom).map(\.expandingTilde)
     }
 
@@ -157,7 +157,7 @@ import CoreServices
             // Spotlight is never the active app, and macOS may not let a
             // background app hand activation on: make sure it comes forward.
             guard let app = app ?? running else { return }
-            DispatchQueue.main.async { WindowActions.activate(app, window: nil) }
+            Task { @MainActor in WindowActions.activate(app, window: nil) }
         }
     }
 }
@@ -180,7 +180,7 @@ enum RunningApps {
         if observers.isEmpty {
             let center = NSWorkspace.shared.notificationCenter
             observers = [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification].map {
-                center.addObserver(forName: $0, object: nil, queue: .main) { _ in byPath = nil }
+                center.observe($0) { _ in byPath = nil }
             }
         }
         var found: [String: NSRunningApplication] = [:]

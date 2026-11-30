@@ -22,9 +22,7 @@ final class MusicGuard: Feature {
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] _ in
             self?.lastInput = Date()
         }
-        observer = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
+        observer = NSWorkspace.shared.notificationCenter.observe(NSWorkspace.didLaunchApplicationNotification) { [weak self] note in
             guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   Self.music.contains(app.bundleIdentifier ?? "") else { return }
             // Asked for: a click or key press a moment ago.

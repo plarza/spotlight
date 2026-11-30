@@ -10,27 +10,24 @@ final class FocusFollowsMouse: Feature {
     private var pointer: Int?
     private var observer: NSObjectProtocol?
     /// Fires once the pointer has rested for the delay. One timer, moved
-    /// on every movement: nothing is made per mouse event.
+    /// on every movement: nothing is made per mouse event. It repeats (once
+    /// a lifetime), since a one-shot timer is spent once it fires and moving
+    /// it then does nothing.
     private var timer: Timer?
     /// The window last given focus, so resting on it again does nothing.
     private var last: CGWindowID?
 
     func start() {
-        let timer = Timer(fire: .distantFuture, interval: 0, repeats: false) { [weak self] _ in self?.settle() }
-        timer.tolerance = 0.02
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        timer = .onMain(at: .distantFuture, every: 1e9, tolerance: 0.02) { [weak self] in self?.settle() }
         pointer = PointerWatch.shared.add { [weak self] _ in
-            self?.timer?.fireDate = Date().addingTimeInterval(Pref.double(Pref.focusFollowsMouseDelay))
+            self?.timer?.fireDate = Date().addingTimeInterval(Pref.focusFollowsMouseDelay.value)
         }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             // A click may have moved the keyboard elsewhere: the window
             // under the pointer is no longer known to have it.
             self?.last = nil
         }
-        observer = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.last = nil }
+        observer = NSWorkspace.shared.notificationCenter.observe(NSWorkspace.activeSpaceDidChangeNotification) { [weak self] _ in self?.last = nil }
     }
 
     func stop() {
@@ -62,18 +59,18 @@ final class FocusFollowsMouse: Feature {
               let app = NSRunningApplication(processIdentifier: target.pid), app.activationPolicy == .regular
         else { return }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let raise = Pref.bool(Pref.focusFollowsMouseRaise)
+        let raise = Pref.focusFollowsMouseRaise.value
         // Asking the app in front waits on it: never on the main thread.
         WindowActions.async { [weak self] in
             let focused = front.flatMap { AXUIElement.application($0).element(kAXFocusedWindowAttribute) }
             // Already there, or the app in front is in the middle of a sheet
             // or dialog that should not lose the keyboard.
             if focused?.windowID == target.id {
-                DispatchQueue.main.async { self?.last = target.id }
+                Task { @MainActor in self?.last = target.id }
                 return
             }
             if focused?.subrole == kAXSystemDialogSubrole || focused?.value(kAXModalAttribute) == true { return }
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 // The pointer may have moved on, or a panel opened, meanwhile.
                 guard let self, !Overlay.isPresenting else { return }
                 self.last = target.id

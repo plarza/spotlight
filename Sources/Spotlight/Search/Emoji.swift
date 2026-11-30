@@ -15,7 +15,7 @@ enum EmojiCatalog {
 
         /// In the skin tone chosen in Settings.
         var preferred: String {
-            let tone = Pref.int(Pref.emojiSkinTone)
+            let tone = Pref.emojiSkinTone.value
             return tone > 0 && toned.count == 5 ? toned[tone - 1] : character
         }
     }

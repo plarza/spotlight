@@ -198,7 +198,7 @@ struct CloseButton: View {
     }
 }
 
-extension CGImage {
+nonisolated extension CGImage {
     /// A copy no larger than `edge` on its longer side, so a panel full of
     /// previews does not hold full-resolution window images.
     func fitted(to edge: Int) -> CGImage {

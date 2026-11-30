@@ -2,10 +2,10 @@ import AppKit
 import Private
 
 /// Bringing windows forward and closing them, for windows anywhere.
-enum WindowActions {
+nonisolated enum WindowActions {
     /// Brings one window to the front and gives it the keyboard, travelling to
     /// its Space first if need be.
-    static func focus(_ window: AppWindow) {
+    @MainActor static func focus(_ window: AppWindow) {
         // The history learns of the switch now, not from the app's focus
         // reports, which pass through its previous window first.
         WindowWatcher.shared.expect(window.id, pid: window.pid)
@@ -21,7 +21,7 @@ enum WindowActions {
     private static let queue = DispatchQueue(label: "window actions", qos: .userInteractive)
 
     /// Brings an app forward: its most recent window if it has one.
-    static func activate(_ app: NSRunningApplication, window: AppWindow?) {
+    @MainActor static func activate(_ app: NSRunningApplication, window: AppWindow?) {
         if let window {
             focus(window)
         } else {
@@ -40,17 +40,20 @@ enum WindowActions {
     }
 
     /// Runs accessibility work off the main thread, in order.
-    static func async(_ work: @escaping () -> Void) { queue.async(execute: work) }
+    static func async(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
 
     /// Clicks a window's close button, so the app gets to ask about unsaved
     /// changes as it would for a real click.
-    static func close(_ window: AppWindow) {
+    @MainActor static func close(_ window: AppWindow) {
         guard let element = window.element ?? AXUIElement.window(window.id, pid: window.pid) else { return }
         let press = { _ = element.element(kAXCloseButtonAttribute)?.perform(kAXPressAction) }
         if element.isFullScreen {
             // A full-screen window's close button is disabled.
             element.set("AXFullScreen", kCFBooleanFalse)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: press)
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                press()
+            }
         } else {
             press()
         }

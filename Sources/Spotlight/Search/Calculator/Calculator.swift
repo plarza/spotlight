@@ -84,7 +84,7 @@ enum Calculator {
             return nil
         }
         if needsRates || (target == nil && best != nil) {
-            guard Pref.bool(Pref.calculatorRates) else { return nil }
+            guard Pref.calculatorRates.value else { return nil }
             Rates.shared.refreshIfNeeded()
             return Result(value: "…", question: original, plain: "", label: "Fetching exchange rates", isPending: true)
         }

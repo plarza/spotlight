@@ -1,8 +1,9 @@
 import AppKit
 import Private
+import Synchronization
 
 /// One display's Spaces, in Mission Control order.
-struct DisplaySpaces {
+nonisolated struct DisplaySpaces: Sendable {
     let display: String
     let spaces: [UInt64]
     let current: UInt64
@@ -11,7 +12,7 @@ struct DisplaySpaces {
 }
 
 /// What the window server knows about a window.
-struct ServerWindow {
+nonisolated struct ServerWindow: Sendable {
     let id: CGWindowID
     let pid: pid_t
     /// Top-left-origin screen coordinates.
@@ -20,7 +21,7 @@ struct ServerWindow {
     let title: String?
 }
 
-enum WindowServer {
+nonisolated enum WindowServer {
     static let connection = CGSMainConnectionID()
 
     // MARK: Spaces
@@ -44,7 +45,7 @@ enum WindowServer {
 
     /// The Spaces of the display under the pointer, which is the display a
     /// Space-switching gesture acts on.
-    static func pointerDisplay() -> DisplaySpaces? {
+    @MainActor static func pointerDisplay() -> DisplaySpaces? {
         let all = displays()
         guard let screen = NSScreen.containing(NSEvent.mouseLocation),
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
@@ -127,7 +128,7 @@ enum WindowServer {
 }
 
 /// A window as Spotlight shows it: in the switcher and in the Dock preview.
-struct AppWindow: Identifiable {
+nonisolated struct AppWindow: Identifiable, Sendable {
     let id: CGWindowID
     let pid: pid_t
     let title: String
@@ -138,7 +139,7 @@ struct AppWindow: Identifiable {
     let element: AXUIElement?
 }
 
-enum AppWindows {
+nonisolated enum AppWindows {
     /// What accessibility says about one of an app's windows.
     private struct Listed {
         let element: AXUIElement
@@ -149,8 +150,7 @@ enum AppWindows {
     /// Windows on Spaces that are not showing, which an app does not list,
     /// as found by asking for its elements one by one. A window id is never
     /// reused while the window server runs, so a verdict holds for good.
-    private static let lock = NSLock()
-    private static var offSpace: [CGWindowID: AXUIElement?] = [:]
+    private static let offSpace = Mutex<[CGWindowID: AXUIElement?]>([:])
 
     /// The app's real windows on every Space, most recently used first.
     ///
@@ -178,10 +178,10 @@ enum AppWindows {
             guard let space = spaces.first, visible.isDisjoint(with: spaces) else { continue }
             hidden.append((window, space))
         }
-        let unknown = lock.withLock { hidden.map(\.0.id).filter { offSpace[$0] == nil } }
+        let unknown = offSpace.withLock { offSpace in hidden.map(\.0.id).filter { offSpace[$0] == nil } }
         if !unknown.isEmpty {
             let found = AXUIElement.windowsByElement(pid)
-            lock.withLock {
+            offSpace.withLock { offSpace in
                 for id in unknown {
                     // Not found: a helper, unless the search ran out of time.
                     if let element = found.windows[id] {
@@ -192,7 +192,7 @@ enum AppWindows {
                 }
             }
         }
-        let verdicts = lock.withLock { offSpace }
+        let verdicts = offSpace.withLock { $0 }
         var hiddenByID: [CGWindowID: UInt64] = [:]
         for (window, space) in hidden { hiddenByID[window.id] = space }
 
@@ -217,16 +217,25 @@ enum AppWindows {
         return windows
     }
 
+    /// The list, off the main thread: asking an app waits on it.
+    @concurrent static func listed(_ pid: pid_t, from server: [ServerWindow]? = nil) async -> [AppWindow] { list(pid, from: server) }
+
+    /// Every app's windows, from one look at the window server.
+    @concurrent static func listed(_ pids: [pid_t]) async -> [pid_t: [AppWindow]] {
+        let (server, visible) = (WindowServer.windows(), WindowServer.visibleSpaces())
+        return Dictionary(uniqueKeysWithValues: pids.map { ($0, list($0, from: server, visible: visible)) })
+    }
+
     /// Whether the app still has a window open anywhere, judged cautiously:
     /// anything that might be a window counts. Used before quitting an app.
-    static func hasAny(_ pid: pid_t) -> Bool {
+    @concurrent static func anyOpen(_ pid: pid_t) async -> Bool {
         let server = WindowServer.windows().filter { $0.pid == pid }
         guard !server.isEmpty else { return false }
         if server.contains(where: \.isOnScreen) { return true }
         let app = AXUIElement.application(pid)
         if app.windows.contains(where: { $0.isMinimized || $0.isRealWindow }) { return true }
         let visible = WindowServer.visibleSpaces()
-        let verdicts = lock.withLock { offSpace }
+        let verdicts = offSpace.withLock { $0 }
         return server.contains { window in
             let spaces = WindowServer.spaces(of: window.id)
             guard !spaces.isEmpty, visible.isDisjoint(with: spaces) else { return false }
@@ -246,86 +255,68 @@ enum AppWindows {
 @Observable final class LivePreviews {
     private(set) var images: [CGWindowID: CGImage] = [:]
 
-    /// The last picture of each window. Main thread only.
+    /// The last picture of each window.
     private static var cache: [CGWindowID: CGImage] = [:]
-    private static let queue = DispatchQueue(label: "previews", qos: .userInitiated)
-    /// Each panel's capture loop runs until its number moves on.
-    private let run = Run()
+    @ObservationIgnored private var loop: Task<Void, Never>?
 
     /// The longest side a preview is kept at: a card's picture at 2×.
-    static let size = 400
+    nonisolated static let size = 400
 
     /// Starts capturing `windows` over and over until `stop()`.
     func start(_ windows: [CGWindowID]) {
-        let generation = run.next()
+        loop?.cancel()
         images = Self.cache.filter { windows.contains($0.key) }
         guard Permissions.screenRecording, !windows.isEmpty else { return }
-        let run = self.run
-        Self.queue.async { [weak self] in
+        loop = Task { [weak self] in
             var first = true
-            while run.current == generation {
-                let started = Date()
-                let fresh = Self.capture(windows)
-                DispatchQueue.main.async {
-                    guard let self, run.current == generation else { return }
-                    for (window, image) in fresh { Self.cache[window] = image }
-                    self.images.merge(fresh) { $1 }
-                }
+            while !Task.isCancelled {
+                let started = ContinuousClock.now
+                let fresh = await Self.capture(windows)
+                guard let self, !Task.isCancelled else { return }
+                Self.store(fresh)
+                self.images.merge(fresh) { $1 }
                 // Then a pass at most four times a second.
-                let rest = (first ? 0 : 0.25) - Date().timeIntervalSince(started)
+                if !first { try? await Task.sleep(until: started + .milliseconds(250)) }
                 first = false
-                if rest > 0 { Thread.sleep(forTimeInterval: rest) }
             }
         }
     }
 
-    func stop() { run.next() }
+    func stop() {
+        loop?.cancel()
+        loop = nil
+    }
 
     /// Pictures each app's front window for later, without showing it
     /// anywhere.
     static func remember(_ pids: [pid_t]) {
         guard Permissions.screenRecording, !pids.isEmpty else { return }
-        queue.async {
-            let server = WindowServer.windows(onScreenOnly: true)
-            store(capture(pids.compactMap { pid in server.first { $0.pid == pid }?.id }))
-        }
+        let server = WindowServer.windows(onScreenOnly: true)
+        remember(windows: pids.compactMap { pid in server.first { $0.pid == pid }?.id })
     }
 
     /// Pictures the given windows for later.
     static func remember(windows: [CGWindowID]) {
         guard Permissions.screenRecording, !windows.isEmpty else { return }
-        queue.async { store(capture(windows)) }
+        Task { store(await capture(windows)) }
     }
 
     private static func store(_ fresh: [CGWindowID: CGImage]) {
-        DispatchQueue.main.async {
-            for (window, image) in fresh { cache[window] = image }
-            // Pictures of windows that have since closed go.
-            if cache.count > 120 {
-                let open = Set(WindowServer.windows().map(\.id))
-                cache = cache.filter { open.contains($0.key) }
-            }
+        for (window, image) in fresh { cache[window] = image }
+        // Pictures of windows that have since closed go.
+        if cache.count > 120 {
+            let open = Set(WindowServer.windows().map(\.id))
+            cache = cache.filter { open.contains($0.key) }
         }
     }
 
     /// Every window at once: each capture mostly waits on the window server.
-    private static func capture(_ windows: [CGWindowID]) -> [CGWindowID: CGImage] {
-        var images = [CGImage?](repeating: nil, count: windows.count)
-        let lock = NSLock()
-        DispatchQueue.concurrentPerform(iterations: windows.count) { index in
-            let image = WindowServer.capture(windows[index])?.fitted(to: size)
-            lock.withLock { images[index] = image }
+    @concurrent private nonisolated static func capture(_ windows: [CGWindowID]) async -> [CGWindowID: CGImage] {
+        await withTaskGroup { group in
+            for window in windows { group.addTask { (window, WindowServer.capture(window)?.fitted(to: size)) } }
+            var images: [CGWindowID: CGImage] = [:]
+            for await (window, image) in group { images[window] = image }
+            return images
         }
-        var result: [CGWindowID: CGImage] = [:]
-        for (window, image) in zip(windows, images) { result[window] = image }
-        return result
-    }
-
-    /// A counter shared with the capture loop.
-    private final class Run: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value = 0
-        var current: Int { lock.withLock { value } }
-        @discardableResult func next() -> Int { lock.withLock { value += 1; return value } }
     }
 }

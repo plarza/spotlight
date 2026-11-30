@@ -173,7 +173,7 @@ enum Dock {
 
     /// Turns auto-hide back on if a previous run died while holding the Dock.
     static func recover() {
-        guard Pref.bool(heldKey) else { return }
+        guard Pref.store.bool(forKey: heldKey) else { return }
         CoreDockSetAutoHideEnabled(true)
         Pref.store.removeObject(forKey: heldKey)
     }

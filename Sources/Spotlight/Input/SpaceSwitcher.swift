@@ -1,4 +1,5 @@
 import AppKit
+import Synchronization
 
 /// Changes Spaces with no slide animation.
 ///
@@ -11,10 +12,10 @@ final class SpaceSwitcher: Feature {
     static let shared = SpaceSwitcher()
     let setting = Pref.spaces
 
-    private enum Direction { case left, right }
+    private nonisolated enum Direction: Sendable { case left, right }
 
     // Window-server event types and gesture fields, none of them public.
-    private enum Event {
+    private nonisolated enum Event {
         static let type: UInt32 = 55
         static let gesture: Int64 = 29
         static let dockControl: Int64 = 30
@@ -40,23 +41,19 @@ final class SpaceSwitcher: Feature {
     /// Where each display will be once the swipes already posted have landed.
     /// The window server reports stale Spaces while they are in flight.
     private var predicted: [String: Int] = [:]
-    /// The swipe bookkeeping below is shared between the main thread, which
-    /// posts swipes, and the input thread, where the tap sees them come back.
-    private let lock = NSLock()
-    private var lastSwipe = Date.distantPast
-    private var inFlight: Bool { lock.withLock { Date().timeIntervalSince(lastSwipe) < 1 } }
-    /// Our own events come back through the tap; this many are still due.
-    private var ownEventsDue = 0
-    /// A real swipe in progress. Input thread only.
-    private var tracking = false
-    /// When the swipe being tracked was last heard from. Input thread only.
-    private var lastSwipeEvent = Date.distantPast
-    private var fired = false
+    /// Shared between the main thread, which posts swipes, and the input
+    /// thread, where the tap sees them come back: when the last was posted,
+    /// and how many of our own events are still due back through the tap.
+    private nonisolated let posted = Mutex((last: Date.distantPast, due: 0))
+    private var inFlight: Bool { posted.withLock { Date().timeIntervalSince($0.last) < 1 } }
+    /// A real swipe in progress, when it was last heard from, and whether it
+    /// has switched yet. Input thread only.
+    nonisolated(unsafe) private var tracking = false
+    nonisolated(unsafe) private var lastSwipeEvent = Date.distantPast
+    nonisolated(unsafe) private var fired = false
 
     func start() {
-        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        spaceObserver = NSWorkspace.shared.notificationCenter.observe(NSWorkspace.activeSpaceDidChangeNotification) { [weak self] _ in
             // The Dock reports every hop of our own swipes; only trust it
             // once they have settled.
             if self?.inFlight == false { self?.predicted.removeAll() }
@@ -71,7 +68,7 @@ final class SpaceSwitcher: Feature {
     }
 
     func refresh() {
-        if Pref.bool(Pref.spacesSwipe) {
+        if Pref.spacesSwipe.value {
             if tap == nil {
                 tracking = false
                 // Every trackpad touch passes through here: off the main
@@ -117,17 +114,15 @@ final class SpaceSwitcher: Feature {
         guard let display = WindowServer.pointerDisplay(), let index = display.spaces.firstIndex(of: space),
               go(to: index)
         else { return false }
-        let deadline = Date().addingTimeInterval(0.7)
-        func wait() {
-            if WindowServer.visibleSpaces().contains(space) || Date() > deadline {
-                // One more beat: the Space reports as current slightly before
-                // its windows can take focus.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: then)
-            } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02, execute: wait)
-            }
+        Task {
+            // The window server says nothing when a Space arrives: asked.
+            let deadline = Date().addingTimeInterval(0.7)
+            while !WindowServer.visibleSpaces().contains(space), Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+            // One more beat: the Space reports as current slightly before
+            // its windows can take focus.
+            try? await Task.sleep(for: .milliseconds(50))
+            then()
         }
-        wait()
         return true
     }
 
@@ -157,7 +152,7 @@ final class SpaceSwitcher: Feature {
     /// One instant swipe: began, changed, ended. Mission Control stops
     /// responding if the middle one is left out.
     private func swipe(_ direction: Direction) {
-        lock.withLock { lastSwipe = Date() }
+        posted.withLock { $0.last = Date() }
         // Right is negative, and the Dock reads the sign through the natural
         // scrolling setting, so it flips again when that is off. Read once
         // per swipe: it is a trip to the preferences daemon.
@@ -190,7 +185,7 @@ final class SpaceSwitcher: Feature {
         // The Dock ignores the swipe unless a plain gesture event follows it.
         guard let swipe = withHIDPayload(event), let companion = CGEvent(source: nil) else { return }
         companion.set(Event.type, Event.gesture)
-        if tap != nil { lock.withLock { ownEventsDue += 2 } }
+        if tap != nil { posted.withLock { $0.due += 2 } }
         swipe.post(tap: .cgSessionEventTap)
         companion.post(tap: .cgSessionEventTap)
     }
@@ -199,7 +194,7 @@ final class SpaceSwitcher: Feature {
     /// trackpad would have produced. They ride in the serialised event as one
     /// extra tagged field, which the public API cannot set: so serialise,
     /// append, and read the event back.
-    private func withHIDPayload(_ event: CGEvent) -> CGEvent? {
+    private nonisolated func withHIDPayload(_ event: CGEvent) -> CGEvent? {
         guard var data = event.data as Data?, data.count >= 4, data.prefix(4) == Data([0, 0, 0, 2]) else { return nil }
         let phase = event.integer(Event.phase)
         let velocityX = event.double(Event.velocityX), velocityY = event.double(Event.velocityY)
@@ -247,15 +242,15 @@ final class SpaceSwitcher: Feature {
 
     // MARK: Trackpad swipes
 
-    private func intercept(_ event: CGEvent) -> CGEvent? {
+    private nonisolated func intercept(_ event: CGEvent) -> CGEvent? {
         let type = event.integer(Event.type)
         guard type == Event.dockControl || type == Event.gesture else { return event }
 
-        let own = lock.withLock { () -> Bool in
+        let own = posted.withLock { posted -> Bool in
             // A count left over after the burst would let real swipes through.
-            if ownEventsDue > 0, Date().timeIntervalSince(lastSwipe) >= 1 { ownEventsDue = 0 }
-            guard ownEventsDue > 0 else { return false }
-            ownEventsDue -= 1
+            if posted.due > 0, Date().timeIntervalSince(posted.last) >= 1 { posted.due = 0 }
+            guard posted.due > 0 else { return false }
+            posted.due -= 1
             return true
         }
         if own { return event }
@@ -273,7 +268,7 @@ final class SpaceSwitcher: Feature {
         func fire(_ amount: Double) {
             guard !fired, amount != 0 else { return }
             fired = true
-            DispatchQueue.main.async { self.step(amount > 0 ? .right : .left) }
+            Task { @MainActor in self.step(amount > 0 ? .right : .left) }
         }
         lastSwipeEvent = Date()
         switch event.integer(Event.phase) {

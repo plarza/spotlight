@@ -12,14 +12,14 @@ struct Command: Identifiable {
     var keywords: [String] = []
     var defaultShortcut: Shortcut?
     /// The setting that must be on for the command to exist.
-    var setting: String?
+    var setting: Pref.Key<Bool>?
     var needsAccessibility = true
     /// A command that toggles shows its state in its title.
     var state: (() -> Bool)?
     let run: () -> Void
 
     var isAvailable: Bool {
-        (setting.map(Pref.bool) ?? true) && (!needsAccessibility || Permissions.shared.accessibility)
+        (setting?.value ?? true) && (!needsAccessibility || Permissions.shared.accessibility)
     }
 
     /// The shortcut as set, or the default; nil when there is none.
@@ -58,7 +58,7 @@ enum Commands {
             let run = command.run
             Hotkeys.shared.set(name, shortcut, press: run)
         }
-        if Pref.bool(Pref.launcher), Permissions.shared.accessibility {
+        if Pref.launcher.value, Permissions.shared.accessibility {
             for (path, raw) in AppShortcuts.all {
                 guard let shortcut = Shortcut(rawValue: raw) else { continue }
                 let name = "app." + path

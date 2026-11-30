@@ -19,8 +19,8 @@ final class DockPreview: Feature {
     /// The app whose windows are showing, and where its icon is.
     private var shown: (pid: pid_t, tile: CGRect)?
     /// The icon the pointer is resting on, waiting out the delay.
-    private var pending: (pid: pid_t, work: DispatchWorkItem)?
-    private var hide: DispatchWorkItem?
+    private var pending: (pid: pid_t, task: Task<Void, Never>)?
+    private var hide: Task<Void, Never>?
     private var pointerReachedPanel = false
 
     func start() {
@@ -37,7 +37,7 @@ final class DockPreview: Feature {
         }
         let center = NSWorkspace.shared.notificationCenter
         observers = [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification].map {
-            center.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in self?.dismiss() }
+            center.observe($0) { [weak self] _ in self?.dismiss() }
         }
     }
 
@@ -68,11 +68,12 @@ final class DockPreview: Feature {
             if shown?.pid == pid { return stay() }
             guard pending?.pid != pid else { return }
             cancelPending()
-            let work = DispatchWorkItem { [weak self] in self?.open(pid, tile: tile.frame) }
-            pending = (pid, work)
             // Moving along the Dock with a preview open switches quickly.
-            let delay = shown == nil ? Pref.double(Pref.dockPreviewDelay) : 0.1
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            let delay = shown == nil ? Pref.dockPreviewDelay.value : 0.1
+            pending = (pid, Task { [weak self] in
+                guard (try? await Task.sleep(for: .seconds(delay))) != nil else { return }
+                self?.open(pid, tile: tile.frame)
+            })
             watch()
         } else {
             cancelPending()
@@ -91,13 +92,14 @@ final class DockPreview: Feature {
 
     private func leave() {
         guard hide == nil else { return }
-        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
-        hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        hide = Task { [weak self] in
+            guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            self?.dismiss()
+        }
     }
 
     private func cancelPending() {
-        pending?.work.cancel()
+        pending?.task.cancel()
         pending = nil
     }
 
@@ -105,9 +107,7 @@ final class DockPreview: Feature {
     /// timer: moves over Spotlight's own panel never reach the global monitor.
     private func watch() {
         guard timer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.look() }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        timer = .onMain(every: 1.0 / 30) { [weak self] in self?.look() }
     }
 
     private func stopWatching() {
@@ -119,13 +119,11 @@ final class DockPreview: Feature {
 
     private func open(_ pid: pid_t, tile: CGRect) {
         pending = nil
-        DispatchQueue.global(qos: .userInitiated).async {
-            let windows = AppWindows.list(pid)
-            DispatchQueue.main.async {
-                // The pointer may have moved on while the windows were listed.
-                guard Dock.tile(at: NSEvent.mouseLocation.flipped)?.app?.processIdentifier == pid else { return }
-                self.show(windows, pid: pid, tile: tile)
-            }
+        Task {
+            let windows = await AppWindows.listed(pid)
+            // The pointer may have moved on while the windows were listed.
+            guard Dock.tile(at: NSEvent.mouseLocation.flipped)?.app?.processIdentifier == pid else { return }
+            show(windows, pid: pid, tile: tile)
         }
     }
 
@@ -163,7 +161,7 @@ final class DockPreview: Feature {
         origin.y = min(max(origin.y, bounds.minY - Grid.margin + 8), bounds.maxY + Grid.margin - 8 - size.height)
         panel.show(NSRect(origin: origin, size: size))
         model.previews.start(windows.map(\.id))
-        if Pref.bool(Pref.dockPreviewKeepDock) { Dock.hold() }
+        if Pref.dockPreviewKeepDock.value { Dock.hold() }
         watch()
     }
 
@@ -198,7 +196,10 @@ final class DockPreview: Feature {
         dismiss()
         // The Dock goes back to auto-hiding first: a window brought forward
         // while the Dock is pinned open gets squeezed to make room for it.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { WindowActions.focus(window) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            WindowActions.focus(window)
+        }
     }
 
     private func close(_ window: AppWindow) {
@@ -207,13 +208,11 @@ final class DockPreview: Feature {
         model.windows.removeAll { $0.id == window.id }
         // The app may refuse (unsaved changes): look again once it has had
         // time to answer, and show what is really there.
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            // Listing asks the app: off the main thread.
-            let windows = AppWindows.list(pid)
-            DispatchQueue.main.async {
-                guard let self, let shown = self.shown, shown.pid == pid else { return }
-                self.show(windows, pid: pid, tile: shown.tile)
-            }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            let windows = await AppWindows.listed(pid)
+            guard let self, let shown = self.shown, shown.pid == pid else { return }
+            self.show(windows, pid: pid, tile: shown.tile)
         }
         if model.windows.isEmpty { panel.orderOut(nil) }
     }

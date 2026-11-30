@@ -41,10 +41,10 @@ final class PointerWatch {
 
     private func begin() {
         last = NSEvent.mouseLocation
-        tap = EventTap([.mouseMoved], listenOnly: true) { [weak self] _, event in
+        tap = EventTap([.mouseMoved], listenOnly: true, main: { [weak self] _, event in
             self?.woke()
             return event
-        }
+        })
         // Without permission to watch input there is no tap: the pointer is
         // read on the timer all along (only while something listens).
         if tap == nil { woke() }
@@ -57,10 +57,7 @@ final class PointerWatch {
         tap?.isEnabled = false
         still = 0
         read()
-        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.read() }
-        timer.tolerance = 0.005
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        timer = .onMain(every: 1.0 / 30, tolerance: 0.005) { [weak self] in self?.read() }
     }
 
     private func read() {

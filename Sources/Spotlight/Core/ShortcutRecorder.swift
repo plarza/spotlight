@@ -24,12 +24,10 @@ final class ShortcutRecorder {
         isRecording = true
         // Spotlight's own shortcuts would otherwise fire instead of recording.
         Hotkeys.shared.isPaused = true
-        tap = EventTap([.keyDown], hardware: true) { [weak self] _, event in
-            let key = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
-            let flags = NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue))
-            DispatchQueue.main.async { self?.typed(key, flags) }
+        tap = EventTap([.keyDown], hardware: true, main: { [weak self] _, event in
+            self?.typed(UInt16(event.getIntegerValueField(.keyboardEventKeycode)), NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue)))
             return nil
-        }
+        })
         if tap == nil {
             // Without Accessibility, only keys that reach the window are seen.
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -37,9 +35,7 @@ final class ShortcutRecorder {
                 return nil
             }
         }
-        observer = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.cancel() }
+        observer = NotificationCenter.default.observe(NSWindow.didResignKeyNotification) { [weak self] _ in self?.cancel() }
     }
 
     private func cancel() {

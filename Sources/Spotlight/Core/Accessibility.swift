@@ -2,7 +2,12 @@ import AppKit
 import ApplicationServices
 import Private
 
-extension AXUIElement {
+/// An element is a reference into the app it belongs to, and any thread may
+/// ask it things: accessibility work is done off the main thread, since a
+/// busy app can take its timeout to answer.
+extension AXUIElement: @retroactive @unchecked Sendable {}
+
+nonisolated extension AXUIElement {
     /// An app's accessibility element. The timeout keeps a hung app from
     /// stalling Spotlight.
     static func application(_ pid: pid_t, timeout: Float = 0.3) -> AXUIElement {

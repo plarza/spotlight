@@ -88,7 +88,7 @@ final class Hotkeys {
     private func scheduleHold() {
         guard !holdScheduled else { return }
         holdScheduled = true
-        DispatchQueue.main.async { [self] in
+        Task { @MainActor [self] in
             holdScheduled = false
             SystemShortcuts.hold(held)
         }

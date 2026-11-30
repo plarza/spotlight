@@ -16,7 +16,7 @@ final class ClipboardScreen: Screen {
     init(query: String = "") { initialQuery = query }
 
     func results(for query: String, filter: String?) -> [ResultSection] {
-        guard Pref.bool(Pref.clipboard) else {
+        guard Pref.clipboard.value else {
             return [ResultSection(title: nil, items: [Items.note("Clipboard history is off in Settings", symbol: "doc.on.clipboard")])]
         }
         // Read here, so a new clip searches again.
@@ -27,7 +27,7 @@ final class ClipboardScreen: Screen {
 
     /// Searching the text of every clip is done off the main thread.
     func later(for query: String, filter: String?) async -> [ResultSection]? {
-        guard Pref.bool(Pref.clipboard), !query.trimmed.isEmpty else { return nil }
+        guard Pref.clipboard.value, !query.trimmed.isEmpty else { return nil }
         let found = await ClipboardHistory.shared.search(query)
         guard !Task.isCancelled else { return nil }
         shown = sections(found, query: query, filter: filter)
@@ -64,7 +64,7 @@ final class EmojiScreen: Screen {
     func results(for query: String, filter: String?) -> [ResultSection] {
         let group = filter.flatMap { chip in EmojiCatalog.groups.first { $0.hasPrefix(chip) } }
         let tone = LauncherAction("Change Skin Tone", symbol: "hand.raised", key: .command(kVK_ANSI_T)) {
-            Pref.store.set((Pref.int(Pref.emojiSkinTone) + 1) % 6, forKey: Pref.emojiSkinTone)
+            Pref.emojiSkinTone.value = (Pref.emojiSkinTone.value + 1) % 6
             return .refresh
         }
         func items(_ list: [EmojiCatalog.Emoji]) -> [Item] {

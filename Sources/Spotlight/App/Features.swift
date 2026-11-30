@@ -5,7 +5,7 @@ import AppKit
 /// off holds nothing: no tap, no timer, no index, no memory.
 protocol Feature: AnyObject {
     /// The setting that turns it on.
-    var setting: String { get }
+    var setting: Pref.Key<Bool> { get }
     var needsAccessibility: Bool { get }
     func start()
     func stop()
@@ -36,16 +36,14 @@ final class Features {
     /// Brings every feature in line with the settings, now and whenever a
     /// setting or permission changes.
     func begin() {
-        observer = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.sync() }
+        observer = NotificationCenter.default.observe(UserDefaults.didChangeNotification) { [weak self] _ in self?.sync() }
         sync()
     }
 
     /// The settings that matter: every one with a default, and shortcuts.
     private func snapshot() -> NSDictionary {
         var values: [String: Any] = [:]
-        for key in Pref.defaults.keys { values[key] = Pref.store.object(forKey: key) ?? NSNull() }
+        for key in Pref.all.map(\.key) { values[key] = Pref.store.object(forKey: key) ?? NSNull() }
         for command in Commands.all {
             let key = Pref.shortcutKey(command.id)
             values[key] = Pref.store.object(forKey: key) ?? NSNull()
@@ -59,11 +57,11 @@ final class Features {
         let settings = snapshot()
         let accessibility = Permissions.shared.accessibility
         if let last, last.settings == settings, last.accessibility == accessibility { return }
-        let menuBarChanged = last.map { ($0.settings[Pref.showMenuBarIcon] as? Bool) != (settings[Pref.showMenuBarIcon] as? Bool) } ?? false
+        let menuBarChanged = last.map { ($0.settings[Pref.showMenuBarIcon.key] as? Bool) != (settings[Pref.showMenuBarIcon.key] as? Bool) } ?? false
         last = (settings, accessibility)
         for feature in all {
             let id = ObjectIdentifier(feature)
-            let wanted = Pref.bool(feature.setting) && (!feature.needsAccessibility || accessibility)
+            let wanted = feature.setting.value && (!feature.needsAccessibility || accessibility)
             if wanted, !running.contains(id) {
                 running.insert(id)
                 feature.start()

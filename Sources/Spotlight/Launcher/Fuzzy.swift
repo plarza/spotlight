@@ -6,7 +6,7 @@ import Foundation
 /// start of a word in it ("code" in "Visual Studio Code"), the initials
 /// ("vsc"), anywhere in it, and finally the letters in order with gaps
 /// ("sfri" in "Safari"), which counts for less the more scattered they are.
-enum Fuzzy {
+nonisolated enum Fuzzy {
     /// A name prepared once for matching many times.
     struct Name {
         let text: String

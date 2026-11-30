@@ -9,7 +9,7 @@ final class GreenButton: Feature {
 
     private var tap: EventTap?
     /// The window whose green button is being pressed. Input thread only.
-    private var pressed: (window: AXUIElement, at: CGPoint)?
+    nonisolated(unsafe) private var pressed: (window: AXUIElement, at: CGPoint)?
 
     func start() {
         // Every click passes through here: off the main thread, so a busy
@@ -25,7 +25,7 @@ final class GreenButton: Feature {
     }
 
     /// Returns true to swallow the event.
-    private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    private nonisolated func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         let point = event.location
         if type == .leftMouseDown {
             pressed = nil
@@ -38,14 +38,14 @@ final class GreenButton: Feature {
         guard let press = pressed else { return false }
         pressed = nil
         if hypot(point.x - press.at.x, point.y - press.at.y) < 8 {
-            DispatchQueue.main.async { self.toggle(press.window) }
+            Task { @MainActor in WindowManager.toggleMaximize(press.window) }
         }
         return true
     }
 
     /// The window whose green button is under `point`, unless the window is
     /// already full screen (where the button leaves full screen, as it should).
-    private func greenButtonWindow(at point: CGPoint) -> AXUIElement? {
+    private nonisolated func greenButtonWindow(at point: CGPoint) -> AXUIElement? {
         // Cheap first: is the pointer in the top-left corner of a window,
         // where the traffic lights live? Only then ask the app.
         guard let hit = WindowServer.window(at: point),
@@ -59,6 +59,4 @@ final class GreenButton: Feature {
         else { return nil }
         return window
     }
-
-    private func toggle(_ window: AXUIElement) { WindowManager.toggleMaximize(window) }
 }

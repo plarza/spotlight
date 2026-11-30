@@ -29,7 +29,7 @@ enum Items {
                     running.forceTerminate(); return .refresh },
             ]
         }
-        if Pref.bool(Pref.uninstaller), Uninstaller.canUninstall(app.path) {
+        if Pref.uninstaller.value, Uninstaller.canUninstall(app.path) {
             actions.append(LauncherAction("Uninstall…", symbol: "trash", key: .command(kVK_Delete), destructive: true) {
                 .push(UninstallScreen(app: app)) })
         }
@@ -43,10 +43,10 @@ enum Items {
 
     private static func restart(_ app: NSRunningApplication, _ url: URL) {
         app.terminate()
-        DispatchQueue.global(qos: .userInitiated).async {
-            for _ in 0..<50 where !app.isTerminated { Thread.sleep(forTimeInterval: 0.1) }
+        Task {
+            for _ in 0..<50 where !app.isTerminated { try? await Task.sleep(for: .milliseconds(100)) }
             guard app.isTerminated else { return }
-            DispatchQueue.main.async { NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) }
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
     }
 

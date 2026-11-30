@@ -84,9 +84,9 @@ final class RootScreen: Screen {
     /// letter) and clips, off the main thread; then everything again.
     func later(for raw: String, filter: String?) async -> [ResultSection]? {
         let query = raw.trimmed
-        let words = Pref.bool(Pref.dictionary) ? [Definitions.intent(query) ?? (Self.isWord(query) ? query : nil)].compactMap { $0 } : []
+        let words = Pref.dictionary.value ? [Definitions.intent(query) ?? (Self.isWord(query) ? query : nil)].compactMap { $0 } : []
         let files = filesWanted(query)
-        let clips = Pref.bool(Pref.clipboard) ? Intents.stripped(query, prefixes: Self.clipPrefixes, suffixes: []) : nil
+        let clips = Pref.clipboard.value ? Intents.stripped(query, prefixes: Self.clipPrefixes, suffixes: []) : nil
         let unknown = words.filter { Definitions.known($0) == nil }
         guard !unknown.isEmpty || files != nil || clips != nil else { return nil }
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
@@ -115,12 +115,12 @@ final class RootScreen: Screen {
     /// plain search that is not an answer or a path (a few, before the
     /// fallbacks).
     private func filesWanted(_ query: String) -> (text: String, limit: Int, first: Bool)? {
-        guard Pref.bool(Pref.files), case .ready = FileIndex.shared.state else { return nil }
+        guard Pref.files.value, case .ready = FileIndex.shared.state else { return nil }
         if let files = Intents.stripped(query, prefixes: ["file ", "files ", "find ", "folder "], suffixes: []), !files.isEmpty {
             return (files, 12, true)
         }
-        guard Pref.bool(Pref.filesInLauncher), query.count >= 3, !query.hasPrefix("/"), !query.hasPrefix("~"),
-              (Pref.bool(Pref.calculator) ? Calculator.evaluate(query) : nil) == nil, ColorValue.parse(query) == nil,
+        guard Pref.filesInLauncher.value, query.count >= 3, !query.hasPrefix("/"), !query.hasPrefix("~"),
+              (Pref.calculator.value ? Calculator.evaluate(query) : nil) == nil, ColorValue.parse(query) == nil,
               Definitions.intent(query).flatMap({ Definitions.known($0) ?? nil }) == nil else { return nil }
         return (query, 5, false)
     }
@@ -134,10 +134,10 @@ final class RootScreen: Screen {
         let lower = query.lowercased()
 
         // Answers worked out from the text.
-        if Pref.bool(Pref.calculator), let result = Calculator.evaluate(query) { answers.append(Items.calculation(result)) }
+        if Pref.calculator.value, let result = Calculator.evaluate(query) { answers.append(Items.calculation(result)) }
         if let color = ColorValue.parse(query) { answers.append(Items.color(color)) }
         var definedWord: String?
-        if Pref.bool(Pref.dictionary), let word = Definitions.intent(query) {
+        if Pref.dictionary.value, let word = Definitions.intent(query) {
             definedWord = word
             // Looked up off the main thread: known once `later` has.
             if case let entry?? = Definitions.known(word) {
@@ -153,7 +153,7 @@ final class RootScreen: Screen {
         if query.hasPrefix("/") || query.hasPrefix("~") { intents += Intents.paths(query) }
 
         // Emoji and clipboard by asking: ":smile", "emoji heart", "clip invoice".
-        if Pref.bool(Pref.emoji), let words = Intents.stripped(query, prefixes: [":", "emoji ", "emojis "], suffixes: [" emoji"]),
+        if Pref.emoji.value, let words = Intents.stripped(query, prefixes: [":", "emoji ", "emojis "], suffixes: [" emoji"]),
            !words.isEmpty {
             let found = EmojiCatalog.search(words, limit: 8).map(Items.emoji)
             if !found.isEmpty {
@@ -228,12 +228,12 @@ final class RootScreen: Screen {
             NSWorkspace.shared.open(engine.url(query))
             return .close
         }], learns: false))
-        if Pref.bool(Pref.dictionary), definedWord == nil, Self.isWord(query), case let entry?? = Definitions.known(query) {
+        if Pref.dictionary.value, definedWord == nil, Self.isWord(query), case let entry?? = Definitions.known(query) {
             items.insert(Item(id: "fallback:define", title: "Define “\(entry.word)”", subtitle: entry.summary, icon: .file(Items.Apps.dictionary),
                               actions: [LauncherAction("Show Definition", symbol: "character.book.closed") {
                 .push(DefinitionScreen(word: query)) }], learns: false), at: hasMatches ? 1 : 0)
         }
-        if Pref.bool(Pref.files) {
+        if Pref.files.value {
             items.append(Item(id: "fallback:files", title: "Search Files for “\(query)”", subtitle: "Files",
                               icon: .file(Items.Apps.finder), actions: [LauncherAction("Search Files", symbol: "doc.text.magnifyingglass") {
                 .push(FilesScreen(query: query)) }], learns: false))
@@ -253,7 +253,7 @@ final class RootScreen: Screen {
             favorites.append(item)
         }
         var sections = [ResultSection(title: "Favorites", items: favorites)]
-        if Pref.bool(Pref.launcherShowRecent) {
+        if Pref.launcherShowRecent.value {
             let favored = Set(memory.state.favorites)
             let recent = memory.mostUsed(12).filter { !favored.contains($0) }.compactMap { byID[$0]?.make() }.prefix(6)
             sections.append(ResultSection(title: "Suggestions", items: Array(recent)))
@@ -329,12 +329,12 @@ enum Intents {
         guard let (verb, kind) = verbs.first(where: { lower.hasPrefix($0.0) }) else { return [] }
         let name = String(text.dropFirst(verb.count)).trimmed
         guard !name.isEmpty else {
-            if kind == "uninstall", Pref.bool(Pref.uninstaller) {
+            if kind == "uninstall", Pref.uninstaller.value {
                 return [Items.note("Type the app to uninstall", symbol: "trash")]
             }
             return []
         }
-        if kind == "uninstall", !Pref.bool(Pref.uninstaller) { return [] }
+        if kind == "uninstall", !Pref.uninstaller.value { return [] }
         let query = Fuzzy.Query(name)
         let candidates = apps.filter { kind == "uninstall" || kind == "reveal" || RunningApps.isRunning($0.path) }
         let scored = candidates.map { app in (app, app.names.map { Fuzzy.score(query, $0) }.max() ?? 0) }
@@ -401,7 +401,7 @@ enum Intents {
 enum SearchEngine: String, CaseIterable {
     case google, duckduckgo, kagi, bing, perplexity
 
-    static var current: SearchEngine { SearchEngine(rawValue: Pref.string(Pref.launcherSearchEngine)) ?? .google }
+    static var current: SearchEngine { SearchEngine(rawValue: Pref.launcherSearchEngine.value) ?? .google }
 
     var name: String {
         switch self {

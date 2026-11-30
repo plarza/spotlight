@@ -41,7 +41,7 @@ final class MouseAcceleration: Feature {
         // macOS restores its own setting when the Mac wakes.
         let center = NSWorkspace.shared.notificationCenter
         observers = [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification].map {
-            center.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in self?.applySoon() }
+            center.observe($0) { [weak self] _ in self?.applySoon() }
         }
         applySoon()
     }
@@ -69,7 +69,8 @@ final class MouseAcceleration: Feature {
     /// appears, so the change is made more than once.
     private func applySoon() {
         for delay in [0, 0.5, 1.5, 3] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
                 guard let self, self.manager != nil else { return }
                 self.apply()
             }

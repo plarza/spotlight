@@ -73,7 +73,7 @@ final class Capture {
 
     private func save(_ image: CGImage) {
         // Quality above 100 means lossless.
-        let quality = Float(Pref.double(Pref.screenshotQuality))
+        let quality = Float(Pref.screenshotQuality.value)
         let url = Self.destination()
         Task {
             guard let data = await Self.write(image, lossless: quality > 100, quality: quality, to: url) else { return NSSound.beep() }

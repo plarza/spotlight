@@ -78,16 +78,12 @@ import Synchronization
         guard Permissions.hasFullDiskAccess else {
             state = .needsAccess
             // Granted in System Settings: noticed within a few seconds.
-            let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, Permissions.hasFullDiskAccess else { return }
-                    self.accessTimer?.invalidate()
-                    self.accessTimer = nil
-                    self.start()
-                }
+            accessTimer = .onMain(every: 3) { [weak self] in
+                guard let self, Permissions.hasFullDiskAccess else { return }
+                self.accessTimer?.invalidate()
+                self.accessTimer = nil
+                self.start()
             }
-            RunLoop.main.add(timer, forMode: .common)
-            accessTimer = timer
             return
         }
         Task {
@@ -117,21 +113,21 @@ import Synchronization
 
     func refresh() {
         // Scopes or ignored folders may have changed.
-        let signature = (Pref.strings(Pref.filesScopes) + ["|"] + Pref.strings(Pref.filesIgnored)).joined(separator: "\u{1}")
+        let signature = (Pref.filesScopes.value + ["|"] + Pref.filesIgnored.value).joined(separator: "\u{1}")
         if signature != lastSignature, lastSignature != nil, running { rebuild() }
         lastSignature = signature
     }
 
     // MARK: Building
 
-    private nonisolated static var scopes: [String] { Pref.strings(Pref.filesScopes).map(\.expandingTilde) }
+    private nonisolated static var scopes: [String] { Pref.filesScopes.value.map(\.expandingTilde) }
 
     /// Rebuilds the whole index in the background, at the lowest priority:
     /// macOS slows its disk reads so nothing you are doing waits on it.
     func rebuild() {
         guard !building, running, Permissions.hasFullDiskAccess else { return }
         building = true
-        let (scopes, ignored) = (Self.scopes, Pref.strings(Pref.filesIgnored))
+        let (scopes, ignored) = (Self.scopes, Pref.filesIgnored.value)
         Task {
             let total = await Self.build(scopes: scopes, ignored: ignored) { found in
                 Task { @MainActor in
@@ -373,7 +369,7 @@ import Synchronization
 
     /// For `--bench`: builds an index of `scopes` into `file`.
     nonisolated static func buildForBench(scopes: [String], to file: URL) -> Int {
-        walk(scopes: scopes, ignored: Pref.strings(Pref.filesIgnored), to: file) { _ in }
+        walk(scopes: scopes, ignored: Pref.filesIgnored.value, to: file) { _ in }
     }
 
     /// For `--bench`: the index as it is on disk, without watching or
@@ -406,7 +402,7 @@ import Synchronization
 
     /// On the FSEvents queue.
     private nonisolated func heard(_ paths: [String], flags: [FSEventStreamEventFlags]) {
-        let ignore = Ignore(Pref.strings(Pref.filesIgnored))
+        let ignore = Ignore(Pref.filesIgnored.value)
         var rescan = false
         let overflow = index.withLock { index in
         for (path, flag) in zip(paths, flags) {

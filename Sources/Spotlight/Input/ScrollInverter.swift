@@ -1,5 +1,6 @@
 import AppKit
 import Private
+import Synchronization
 
 /// Reverses the scroll direction of a mouse wheel and leaves the trackpad
 /// alone, so each can scroll the way that suits it.
@@ -10,11 +11,10 @@ final class ScrollInverter: Feature {
     private var tap: EventTap?
     /// When a trackpad (or Magic Mouse) gesture was last seen. Input thread
     /// only.
-    private var lastTouch = Date.distantPast
+    nonisolated(unsafe) private var lastTouch = Date.distantPast
     /// Which axes to reverse, set on the main thread and read on the input
     /// thread.
-    private let lock = NSLock()
-    private var axes = (vertical: true, horizontal: true)
+    private nonisolated let axes = Mutex((vertical: true, horizontal: true))
 
     func start() {
         refresh()
@@ -28,11 +28,11 @@ final class ScrollInverter: Feature {
     func stop() { tap = nil }
 
     func refresh() {
-        let axes = (Pref.bool(Pref.scrollVertical), Pref.bool(Pref.scrollHorizontal))
-        lock.withLock { self.axes = axes }
+        let wanted = (Pref.scrollVertical.value, Pref.scrollHorizontal.value)
+        axes.withLock { $0 = wanted }
     }
 
-    private static let axes: [(line: CGEventField, fixed: CGEventField, point: CGEventField, hid: UInt32)] = [
+    private nonisolated static let fields: [(line: CGEventField, fixed: CGEventField, point: CGEventField, hid: UInt32)] = [
         (.scrollWheelEventDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventPointDeltaAxis1,
          hidScroll | 1),
         (.scrollWheelEventDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventPointDeltaAxis2,
@@ -40,13 +40,13 @@ final class ScrollInverter: Feature {
     ]
     /// The scroll event's fields in a hardware event: its type, 6, then the
     /// axis (0 for x, 1 for y).
-    private static let hidScroll: UInt32 = 6 << 16
+    private nonisolated static let hidScroll: UInt32 = 6 << 16
 
-    private func invert(_ event: CGEvent) {
+    private nonisolated func invert(_ event: CGEvent) {
         let hid = SPEventCopyHIDEvent(event).flatMap { SPHIDEventGetType($0) == 6 ? $0 : nil }
         guard isWheel(event, sender: hid.map(SPHIDEventGetSenderID)) else { return }
-        let wanted = lock.withLock { axes }
-        for (axis, enabled) in zip(Self.axes, [wanted.vertical, wanted.horizontal]) where enabled {
+        let wanted = axes.withLock { $0 }
+        for (axis, enabled) in zip(Self.fields, [wanted.vertical, wanted.horizontal]) where enabled {
             // Read all three first: writing the line delta makes the system
             // recompute the other two from it, losing the acceleration.
             let line = event.getIntegerValueField(axis.line)
@@ -65,7 +65,7 @@ final class ScrollInverter: Feature {
     /// A wheel sends plain steps. A trackpad (or a Magic Mouse) sends a
     /// continuous gesture with a phase: began, changed, ended, then momentum.
     /// Which device sent it settles it; the event's shape is the fallback.
-    private func isWheel(_ event: CGEvent, sender: UInt64?) -> Bool {
+    private nonisolated func isWheel(_ event: CGEvent, sender: UInt64?) -> Bool {
         let phased = event.getIntegerValueField(.scrollWheelEventScrollPhase) != 0
             || event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0
         if phased { lastTouch = Date() }
@@ -81,12 +81,12 @@ final class ScrollInverter: Feature {
         return Date().timeIntervalSince(lastTouch) > 1
     }
 
-    private let devices = ScrollDevices()
+    private nonisolated let devices = ScrollDevices()
 }
 
 /// Which connected devices scroll with a wheel and which with touch, by the
 /// registry id scroll events carry.
-final class ScrollDevices: @unchecked Sendable {
+nonisolated final class ScrollDevices: @unchecked Sendable {
     enum Kind { case wheel, touch }
 
     private let lock = NSLock()

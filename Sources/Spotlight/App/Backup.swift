@@ -41,7 +41,7 @@ enum Backup {
     /// The keys a backup carries: every setting with a default, every
     /// shortcut, the per-app shortcuts.
     private static func isSetting(_ key: String) -> Bool {
-        Pref.defaults[key] != nil || key.hasPrefix("shortcut.") || key == "launcher.appShortcuts"
+        Pref.all.contains { $0.key == key } || key.hasPrefix("shortcut.") || key == "launcher.appShortcuts"
     }
 
     /// Writes every setting to a file in Downloads. Returns the file.

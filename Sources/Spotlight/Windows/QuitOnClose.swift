@@ -13,7 +13,7 @@ final class QuitOnClose: Feature {
     private static let never: Set<String> = ["com.apple.finder"]
 
     private var watcher: Int?
-    private var checks: [pid_t: DispatchWorkItem] = [:]
+    private var checks: [pid_t: Task<Void, Never>] = [:]
 
     func start() {
         watcher = WindowWatcher.shared.start { [weak self] event in
@@ -35,36 +35,30 @@ final class QuitOnClose: Feature {
 
     private func check(_ pid: pid_t, after delay: TimeInterval, confirming: Bool) {
         checks[pid]?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
-                  app.activationPolicy == .regular,
+        // Cancelled by a window opening, or by the next check.
+        checks[pid] = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(delay))) != nil, let self,
+                  let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated, app.activationPolicy == .regular,
                   // A hidden app's windows are all off screen: no verdict.
                   !app.isHidden, !self.isException(app),
                   // A splash screen closing is not the last window closing.
-                  Date().timeIntervalSince(app.launchDate ?? .distantPast) > 10
+                  Date().timeIntervalSince(app.launchDate ?? .distantPast) > 10,
+                  // Counting asks the app; never on the main thread.
+                  await !AppWindows.anyOpen(pid), !Task.isCancelled
             else { return }
-            // Counting asks the app; never on the main thread.
-            DispatchQueue.global(qos: .userInitiated).async {
-                guard !AppWindows.hasAny(pid) else { return }
-                DispatchQueue.main.async {
-                    guard self.checks[pid] != nil else { return }
-                    if confirming {
-                        self.checks[pid] = nil
-                        app.terminate()
-                    } else {
-                        // Look twice: a window going full screen, or being
-                        // replaced by another, is gone for a moment too.
-                        self.check(pid, after: 1.5, confirming: true)
-                    }
-                }
+            if confirming {
+                self.checks[pid] = nil
+                app.terminate()
+            } else {
+                // Look twice: a window going full screen, or being replaced
+                // by another, is gone for a moment too.
+                self.check(pid, after: 1.5, confirming: true)
             }
         }
-        checks[pid] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func isException(_ app: NSRunningApplication) -> Bool {
         guard let id = app.bundleIdentifier else { return true }
-        return Self.never.contains(id) || Pref.strings(Pref.quitOnCloseExceptions).contains(id)
+        return Self.never.contains(id) || Pref.quitOnCloseExceptions.value.contains(id)
     }
 }

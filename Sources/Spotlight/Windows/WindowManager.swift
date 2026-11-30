@@ -5,8 +5,8 @@ import Carbon.HIToolbox
 /// other displays. The green button and these commands share one memory of
 /// where each window was before Spotlight moved it, so Restore always goes
 /// back to the window as you left it.
-enum WindowManager {
-    enum Placement: String, CaseIterable {
+nonisolated enum WindowManager {
+    enum Placement: String, CaseIterable, Sendable {
         case leftHalf, rightHalf, topHalf, bottomHalf
         case topLeft, topRight, bottomLeft, bottomRight
         case firstThird, centerThird, lastThird, firstTwoThirds, lastTwoThirds
@@ -138,47 +138,63 @@ enum WindowManager {
         }
     }
 
-    static let commands: [Command] = Placement.allCases.map { placement in
+    @MainActor static let commands: [Command] = Placement.allCases.map { placement in
         Command(
             id: "window." + placement.rawValue, title: placement.title, group: "Window", symbol: placement.symbol,
             keywords: placement.keywords + ["window"], defaultShortcut: placement.defaultShortcut,
             setting: Pref.windowManagement, run: { place(placement) })
     }
 
-    // MARK: State, on the window actions queue
+    // MARK: State, only ever touched on the window actions queue
 
     /// Where each window was before Spotlight first moved it.
-    private static var original: [CGWindowID: CGRect] = [:]
+    nonisolated(unsafe) private static var original: [CGWindowID: CGRect] = [:]
     /// The last placement, to cycle sizes on a repeat press.
-    private static var last: (window: CGWindowID, placement: Placement, step: Int, frame: CGRect)?
+    nonisolated(unsafe) private static var last: (window: CGWindowID, placement: Placement, step: Int, frame: CGRect)?
+
+    /// A display, as the window server places windows on it (top left
+    /// origin), less the room for the gap between windows.
+    private struct Display: Sendable {
+        let frame: CGRect
+        let area: CGRect
+    }
+
+    /// The displays, left to right, as they are now.
+    @MainActor private static func displays() -> [Display] {
+        let gap = CGFloat(Pref.windowGap.value)
+        return NSScreen.screens.sorted { $0.frame.minX < $1.frame.minX }
+            .map { Display(frame: $0.frame.flipped, area: $0.visibleFrame.flipped.insetBy(dx: gap, dy: gap)) }
+    }
 
     /// Places the window in front.
-    static func place(_ placement: Placement) {
+    @MainActor static func place(_ placement: Placement) {
+        let (displays, gap) = (displays(), CGFloat(Pref.windowGap.value))
         WindowActions.async {
-            guard let window = WindowActions.focusedWindow() else { return NSSound.beep() }
-            place(window, placement)
+            guard let window = WindowActions.focusedWindow() else {
+                Task { @MainActor in NSSound.beep() }
+                return
+            }
+            place(window, placement, displays: displays, gap: gap)
         }
     }
 
     /// The green button: fill the screen, or go back if already filled.
-    static func toggleMaximize(_ window: AXUIElement) {
+    @MainActor static func toggleMaximize(_ window: AXUIElement) {
+        let (displays, gap) = (displays(), CGFloat(Pref.windowGap.value))
         WindowActions.async {
-            guard let frame = window.frame, let screen = screen(for: frame) else { return }
-            if frame.isClose(to: area(of: screen)), let id = window.windowID, original[id] != nil {
-                place(window, .restore)
-            } else {
-                place(window, .maximize)
-            }
+            guard let frame = window.frame, let display = display(for: frame, in: displays) else { return }
+            let filled = frame.isClose(to: display.area) && window.windowID.map { original[$0] != nil } == true
+            place(window, filled ? .restore : .maximize, displays: displays, gap: gap)
         }
     }
 
-    private static func place(_ window: AXUIElement, _ placement: Placement) {
+    private static func place(_ window: AXUIElement, _ placement: Placement, displays: [Display], gap: CGFloat) {
         guard let id = window.windowID, let frame = window.frame else { return }
         if placement == .fullScreen {
             window.set("AXFullScreen", (!window.isFullScreen) as CFBoolean)
             return
         }
-        guard !window.isFullScreen, let screen = screen(for: frame) else { return }
+        guard !window.isFullScreen, let display = display(for: frame, in: displays) else { return }
 
         // The same placement again on the same window, still where it was
         // put, moves on to the next size: ½ → ⅔ → ⅓.
@@ -186,7 +202,8 @@ enum WindowManager {
         if let last, last.window == id, last.placement == placement, frame.isClose(to: last.frame) {
             step = last.step + 1
         }
-        guard let target = self.target(placement, frame: frame, screen: screen, step: step, window: id) else { return }
+        guard let target = self.target(placement, frame: frame, on: display, of: displays, gap: gap, step: step, window: id)
+        else { return }
         if placement == .restore {
             original[id] = nil
             self.last = nil
@@ -212,19 +229,13 @@ enum WindowManager {
     // MARK: Geometry (window-server coordinates: top left origin)
 
     /// The display a window is mostly on.
-    private static func screen(for frame: CGRect) -> NSScreen? {
-        NSScreen.screens.max { $0.frame.flipped.intersection(frame).area < $1.frame.flipped.intersection(frame).area }
+    private static func display(for frame: CGRect, in displays: [Display]) -> Display? {
+        displays.max { $0.frame.intersection(frame).area < $1.frame.intersection(frame).area }
     }
 
-    /// The part of a display a window may use, less the gap around it.
-    private static func area(of screen: NSScreen) -> CGRect {
-        let gap = CGFloat(Pref.double(Pref.windowGap))
-        return screen.visibleFrame.flipped.insetBy(dx: gap, dy: gap)
-    }
-
-    private static func target(_ placement: Placement, frame: CGRect, screen: NSScreen, step: Int, window: CGWindowID) -> CGRect? {
-        let area = area(of: screen)
-        let gap = CGFloat(Pref.double(Pref.windowGap))
+    private static func target(_ placement: Placement, frame: CGRect, on display: Display, of displays: [Display], gap: CGFloat,
+                               step: Int, window: CGWindowID) -> CGRect? {
+        let area = display.area
         // ½, then ⅔, then ⅓ of the width or height.
         let cycle: [CGFloat] = [1.0 / 2, 2.0 / 3, 1.0 / 3]
         let share = cycle[step % cycle.count]
@@ -267,10 +278,8 @@ enum WindowManager {
             grown = grown.intersection(area)
             return grown.isNull ? nil : grown
         case .nextDisplay, .previousDisplay:
-            let screens = NSScreen.screens.sorted { $0.frame.minX < $1.frame.minX }
-            guard screens.count > 1, let index = screens.firstIndex(of: screen) else { return nil }
-            let other = screens[(index + (placement == .nextDisplay ? 1 : screens.count - 1)) % screens.count]
-            let to = self.area(of: other)
+            guard displays.count > 1, let index = displays.firstIndex(where: { $0.frame == display.frame }) else { return nil }
+            let to = displays[(index + (placement == .nextDisplay ? 1 : displays.count - 1)) % displays.count].area
             // The same place and share of the display, on the other one.
             let x = (frame.minX - area.minX) / area.width, y = (frame.minY - area.minY) / area.height
             let w = min(frame.width / area.width, 1), h = min(frame.height / area.height, 1)
@@ -281,7 +290,7 @@ enum WindowManager {
     }
 }
 
-extension CGRect {
+nonisolated extension CGRect {
     var area: CGFloat { isNull ? 0 : width * height }
 
     func isClose(to other: CGRect, within tolerance: CGFloat = 4) -> Bool {

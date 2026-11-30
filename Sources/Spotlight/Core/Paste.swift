@@ -8,7 +8,8 @@ enum Paste {
     /// clipboard for you to paste.
     static func paste(after delay: TimeInterval = 0.05) {
         guard Permissions.shared.accessibility else { return Toast.show("Copied: press ⌘V to paste", symbol: "doc.on.clipboard") }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        Task { 
+            try? await Task.sleep(for: .seconds(delay))
             let source = CGEventSource(stateID: .combinedSessionState)
             // Modifiers still held from the shortcut would turn ⌘V into ⌥⌘V.
             source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitSystemDefinedEvents],

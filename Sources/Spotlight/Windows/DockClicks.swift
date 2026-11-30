@@ -13,10 +13,10 @@ final class DockClicks: Feature {
     private var pressed: (app: NSRunningApplication, at: CGPoint, time: Date)?
 
     func start() {
-        tap = EventTap([.leftMouseDown, .leftMouseUp], listenOnly: true) { [weak self] type, event in
+        tap = EventTap([.leftMouseDown, .leftMouseUp], listenOnly: true, main: { [weak self] type, event in
             self?.handle(type, event)
             return event
-        }
+        })
     }
 
     func stop() {
@@ -41,7 +41,10 @@ final class DockClicks: Feature {
             // A long press opened the Dock menu; a drag moved the icon.
             guard Date().timeIntervalSince(press.time) < 0.4, hypot(point.x - press.at.x, point.y - press.at.y) < 6
             else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { press.app.hide() }
+            Task {
+                try? await Task.sleep(for: .milliseconds(80))
+                press.app.hide()
+            }
         }
     }
 }

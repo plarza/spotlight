@@ -117,11 +117,12 @@ nonisolated enum Definitions {
     private static let sectionTitles = ["ORIGIN", "PHRASES", "PHRASAL VERBS", "DERIVATIVES", "USAGE", "NOTE", "SYNONYMS"]
     /// A part of speech at the start or after a full stop: where a new
     /// part of the entry begins.
-    private static let partOfSpeech = try! Regex("(?:^|[.)\\]] )(" + partsOfSpeech.joined(separator: "|") + ")(?= )", as: (Substring, Substring).self)
-    /// A numbered sense: " 1 ", " 2 " before its text.
-    private static let sense = /(?:^| )(\d{1,2}) (?=[\[(a-zA-Z])/
+    nonisolated(unsafe) private static let partOfSpeech = try! Regex("(?:^|[.)\\]] )(" + partsOfSpeech.joined(separator: "|") + ")(?= )", as: (Substring, Substring).self)
+    /// A numbered sense: " 1 ", " 2 " before its text. Regex is not marked
+    /// Sendable, but matching does not change it.
+    nonisolated(unsafe) private static let sense = /(?:^| )(\d{1,2}) (?=[\[(a-zA-Z])/
     /// The labels a sense starts with: "[mass noun]".
-    private static let labels = /^(\[[^\]]*\]\s*)+/
+    nonisolated(unsafe) private static let labels = /^(\[[^\]]*\]\s*)+/
 
     private static func parse(_ raw: String, word: String) -> Entry {
         var text = raw

@@ -27,7 +27,7 @@ import Foundation
     /// Fetches if what is held is old. Only when money is asked about, and
     /// only if allowed in Settings.
     func refreshIfNeeded() {
-        guard isStale, !fetching, Date() >= retryAt, Pref.bool(Pref.calculatorRates) else { return }
+        guard isStale, !fetching, Date() >= retryAt, Pref.calculatorRates.value else { return }
         fetching = true
         Task {
             // Done last: a search waiting on the rates sees them first.
@@ -43,7 +43,7 @@ import Foundation
         }
     }
 
-    static let crypto: [String: String] = [
+    nonisolated static let crypto: [String: String] = [
         "BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana", "DOGE": "dogecoin", "LTC": "litecoin", "XRP": "ripple",
         "ADA": "cardano", "BNB": "binancecoin", "DOT": "polkadot", "AVAX": "avalanche-2", "USDT": "tether",
         "USDC": "usd-coin", "TRX": "tron", "TON": "the-open-network", "LINK": "chainlink", "XMR": "monero",

@@ -6,7 +6,7 @@ import SwiftUI
 enum Toast {
     private static var panel: OverlayPanel?
     private static let model = ToastModel()
-    private static var hide: DispatchWorkItem?
+    private static var hide: Task<Void, Never>?
 
     /// - Parameter duration: how long it stays; the next toast replaces it
     ///   sooner.
@@ -22,9 +22,10 @@ enum Toast {
         panel.ignoresMouseEvents = true
         panel.show(NSRect(x: frame.midX - size.width / 2, y: frame.minY + 60, width: size.width, height: size.height))
         hide?.cancel()
-        let work = DispatchWorkItem { panel.orderOut(nil) }
-        hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        hide = Task {
+            guard (try? await Task.sleep(for: .seconds(duration))) != nil else { return }
+            panel.orderOut(nil)
+        }
     }
 }
 

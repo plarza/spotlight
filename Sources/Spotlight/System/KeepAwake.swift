@@ -23,7 +23,7 @@ import IOKit.pwr_mgt
     /// Starts keeping awake, replacing any earlier request.
     func start(until end: Date?) {
         stop(quietly: true)
-        let type = (Pref.bool(Pref.keepAwakeDisplay) ? kIOPMAssertionTypePreventUserIdleDisplaySleep
+        let type = (Pref.keepAwakeDisplay.value ? kIOPMAssertionTypePreventUserIdleDisplaySleep
                     : kIOPMAssertionTypePreventUserIdleSystemSleep) as CFString
         guard IOPMAssertionCreateWithName(type, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                           "Spotlight Keep Awake" as CFString, &assertion) == kIOReturnSuccess
@@ -31,9 +31,7 @@ import IOKit.pwr_mgt
         isOn = true
         until = end
         if let end {
-            let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in self?.stop() }
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
+            timer = .onMain(at: end) { [weak self] in self?.stop() }
         }
         Toast.show(Self.describe(end), symbol: "cup.and.saucer.fill")
     }

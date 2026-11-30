@@ -1,11 +1,12 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 import PackageDescription
 
 let package = Package(
     name: "Spotlight",
     platforms: [.macOS("27.0")],
     dependencies: [
-        // libwebp, compiled into the app: ImageIO on macOS cannot encode WebP.
+        // libwebp, compiled into the app: ImageIO on macOS 27 still cannot
+        // encode WebP (CGImageDestinationCopyTypeIdentifiers lists no webp).
         .package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", exact: "1.6.0")
     ],
     targets: [
@@ -16,7 +17,15 @@ let package = Package(
             name: "Spotlight",
             dependencies: ["Private", .product(name: "libwebp", package: "libwebp-Xcode")],
             path: "Sources/Spotlight",
-            swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals")],
+            swiftSettings: [
+                // Panels, menus and settings: the main actor, unless marked.
+                // What runs elsewhere (the index build, OCR, previews, the
+                // window watcher, input taps) is marked nonisolated.
+                .defaultIsolation(MainActor.self),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+                .enableUpcomingFeature("MemberImportVisibility"),
+            ],
             linkerSettings: [
                 .unsafeFlags(["-F", "/System/Library/PrivateFrameworks"]),
                 .linkedFramework("SkyLight"),
@@ -25,5 +34,6 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
             ]
         ),
-    ]
+    ],
+    swiftLanguageModes: [.v6]
 )

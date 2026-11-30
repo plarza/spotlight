@@ -50,8 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Open at login is on by default, from the first run as an installed app.
-        if Bundle.main.bundlePath.hasPrefix("/Applications/"), !Pref.bool(Pref.launchAtLoginSet) {
-            Pref.store.set(true, forKey: Pref.launchAtLoginSet)
+        if Bundle.main.bundlePath.hasPrefix("/Applications/"), !Pref.launchAtLoginSet.value {
+            Pref.launchAtLoginSet.value = true
             try? SMAppService.mainApp.register()
         }
 
@@ -73,13 +73,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Settings open by themselves when there is something to allow, or
         // when asked for: `Spotlight --settings`.
         if !AXIsProcessTrusted() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Launcher.shared.openSettings(.permissions) }
+            Task { try? await Task.sleep(for: .seconds(0.4)); Launcher.shared.openSettings(.permissions) }
         } else if CommandLine.arguments.contains("--settings") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Launcher.shared.openSettings() }
+            Task { try? await Task.sleep(for: .seconds(0.4)); Launcher.shared.openSettings() }
         }
         if let index = CommandLine.arguments.firstIndex(of: "--launcher") {
             let query = CommandLine.arguments.indices.contains(index + 1) ? CommandLine.arguments[index + 1] : ""
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Launcher.shared.open(query: query) }
+            Task { try? await Task.sleep(for: .seconds(0.5)); Launcher.shared.open(query: query) }
         }
     }
 
@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The icon opens the launcher; everything is found from there.
     func updateStatusItem() {
-        if Pref.bool(Pref.showMenuBarIcon) {
+        if Pref.showMenuBarIcon.value {
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
                 item.button?.target = self
@@ -119,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openLauncher() {
-        if Pref.bool(Pref.launcher) { Launcher.shared.toggle() } else { Launcher.shared.openSettings() }
+        if Pref.launcher.value { Launcher.shared.toggle() } else { Launcher.shared.openSettings() }
     }
 
     private func updateIcon() {
@@ -128,11 +128,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// A menu item that runs a closure.
-final class ClosureMenuItem: NSMenuItem {
-    private let run: () -> Void
+extension NotificationCenter {
+    /// Calls `handler` for each `name` posted. Observers on the main queue
+    /// are called on the main thread, which Swift cannot tell from the type.
+    func observe(_ name: Notification.Name, object: Any? = nil,
+                 _ handler: @escaping @MainActor (Notification) -> Void) -> NSObjectProtocol {
+        addObserver(forName: name, object: object, queue: .main) { note in
+            nonisolated(unsafe) let note = note
+            MainActor.assumeIsolated { handler(note) }
+        }
+    }
+}
 
-    init(title: String, action: @escaping () -> Void) {
+extension Timer {
+    /// A timer on the main run loop, in every mode (menus and drags too),
+    /// firing at `date`, then every `interval` if one is given.
+    static func onMain(at date: Date? = nil, every interval: TimeInterval = 0, tolerance: TimeInterval = 0,
+                       _ block: @escaping @MainActor () -> Void) -> Timer {
+        let timer = Timer(fire: date ?? Date().addingTimeInterval(interval), interval: interval, repeats: interval > 0) { _ in
+            MainActor.assumeIsolated { block() }
+        }
+        timer.tolerance = tolerance
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+}
+
+/// A menu item that runs a closure. AppKit sees menu items from any thread;
+/// it picks them on the main one.
+nonisolated final class ClosureMenuItem: NSMenuItem {
+    private let run: @MainActor () -> Void
+
+    init(title: String, action: @escaping @MainActor () -> Void) {
         run = action
         super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
@@ -140,7 +167,10 @@ final class ClosureMenuItem: NSMenuItem {
 
     required init(coder: NSCoder) { fatalError() }
 
-    @objc private func fire() { run() }
+    @objc private func fire() {
+        let run = self.run
+        MainActor.assumeIsolated { run() }
+    }
 }
 
 /// Prints what the launcher shows for each search, then exits: the real

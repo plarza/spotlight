@@ -119,7 +119,7 @@ final class Launcher: Feature {
     private func fit() {
         guard panel.isVisible else { return }
         // If a change of layout took the keyboard from the field, give it back.
-        DispatchQueue.main.async { [weak self] in
+        Task { [weak self] in
             guard let self, self.panel.isVisible, !self.model.isRecordingShortcut else { return }
             if !(self.panel.firstResponder is NSText) { self.panel.focusField() }
         }
@@ -191,9 +191,7 @@ final class Launcher: Feature {
             return self.model.handle(event) ? nil : event
         }
         // A click anywhere else closes it, as macOS's Spotlight does.
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
-        ) { [weak self] _ in
+        resignObserver = NotificationCenter.default.observe(NSWindow.didResignKeyNotification, object: panel) { [weak self] _ in
             guard let self, !self.model.isRecordingShortcut, NSApp.modalWindow == nil else { return }
             self.close()
         }

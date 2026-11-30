@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 
 /// A key plus modifiers. Stored as "<modifier flags>:<key code>"; an empty
 /// string is "no shortcut".
-struct Shortcut: Equatable, Hashable, RawRepresentable {
+nonisolated struct Shortcut: Equatable, Hashable, RawRepresentable, Sendable {
     static let modifierMask: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
 
     var keyCode: UInt16

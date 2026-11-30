@@ -65,7 +65,7 @@ final class AppSwitcher: Feature {
         }
         let center = NSWorkspace.shared.notificationCenter
         observers = [
-            center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
+            center.observe(NSWorkspace.didActivateApplicationNotification) {
                 [weak self] note in
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 self?.recent.removeAll { $0 == app.processIdentifier }
@@ -74,12 +74,12 @@ final class AppSwitcher: Feature {
                 self?.list([app], session: nil)
             },
             // The app being left is pictured as it was, for the next ⌘Tab.
-            center.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main) {
+            center.observe(NSWorkspace.didDeactivateApplicationNotification) {
                 note in
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 LivePreviews.remember([app.processIdentifier])
             },
-            center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) {
+            center.observe(NSWorkspace.didTerminateApplicationNotification) {
                 [weak self] note in
                 guard let self,
                       let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -90,7 +90,7 @@ final class AppSwitcher: Feature {
                 if self.isOpen, self.isReady { self.update() }
             },
             // Windows on the Space just left are now listed differently.
-            center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) {
+            center.observe(NSWorkspace.activeSpaceDidChangeNotification) {
                 [weak self] _ in
                 guard let self else { return }
                 self.list(self.regularApps(), session: nil)
@@ -98,18 +98,11 @@ final class AppSwitcher: Feature {
         ]
         _ = panel  // Built now: the first render of a SwiftUI panel is slow.
         // Learn every app's windows, and picture them, before the first ⌘Tab.
-        let apps = regularApps()
-        DispatchQueue.global(qos: .utility).async {
-            let server = WindowServer.windows()
-            let visible = WindowServer.visibleSpaces()
-            var lists: [pid_t: [AppWindow]] = [:]
-            for app in apps {
-                lists[app.processIdentifier] = AppWindows.list(app.processIdentifier, from: server, visible: visible)
-            }
-            DispatchQueue.main.async {
-                self.known.merge(lists) { current, _ in current }
-                LivePreviews.remember(windows: lists.values.flatMap { $0.map(\.id) })
-            }
+        let pids = regularApps().map(\.processIdentifier)
+        Task {
+            let lists = await AppWindows.listed(pids)
+            known.merge(lists) { current, _ in current }
+            LivePreviews.remember(windows: lists.values.flatMap { $0.map(\.id) })
         }
         refresh()
     }
@@ -159,11 +152,7 @@ final class AppSwitcher: Feature {
         if isOpen { move(step, wrap: true) } else { open(step) }
         // Holding Tab keeps moving, as in the system switcher.
         repeatTimer?.invalidate()
-        let timer = Timer(fire: Date().addingTimeInterval(0.4), interval: 0.09, repeats: true) { [weak self] _ in
-            self?.move(step, wrap: false)
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        repeatTimer = timer
+        repeatTimer = .onMain(at: Date().addingTimeInterval(0.4), every: 0.09) { [weak self] in self?.move(step, wrap: false) }
     }
 
     private func move(_ step: Int, wrap: Bool) {
@@ -194,11 +183,9 @@ final class AppSwitcher: Feature {
         // Letting go of the modifiers picks the selection. Polled rather than
         // observed: it needs no permission and works during secure input.
         let held = shortcut.cgFlags.subtracting(.maskShift)
-        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+        modifierTimer = .onMain(every: 1.0 / 120) { [weak self] in
             if !CGEventSource.flagsState(.combinedSessionState).contains(held) { self?.commit() }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        modifierTimer = timer
 
         session += 1
         apps = regularApps()
@@ -215,7 +202,8 @@ final class AppSwitcher: Feature {
             // Something is not known yet (an app just launched): give the apps
             // a moment to answer, then go with what there is.
             let opened = session
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(0.15))
                 guard let self, self.session == opened else { return }
                 self.ready()
             }
@@ -241,12 +229,8 @@ final class AppSwitcher: Feature {
     /// own: a busy app holds up only its own cards.
     private func list(_ apps: [NSRunningApplication], session: Int?) {
         let server = session == nil ? nil : self.server
-        for app in apps {
-            let pid = app.processIdentifier
-            DispatchQueue.global(qos: .userInteractive).async {
-                let windows = AppWindows.list(pid, from: server)
-                DispatchQueue.main.async { self.heard(pid, windows, session: session) }
-            }
+        for pid in apps.map(\.processIdentifier) {
+            Task { heard(pid, await AppWindows.listed(pid, from: server), session: session) }
         }
     }
 

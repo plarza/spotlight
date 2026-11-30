@@ -27,9 +27,9 @@ struct Setting {
     /// Its own picture, if not its section's: a shortcut shows its command's.
     var icon: ItemIcon?
 
-    static func flag(_ id: String, _ title: String, _ detail: String, _ section: SettingsSection, key: String, keywords: [String] = []) -> Setting {
+    static func flag(_ id: String, _ title: String, _ detail: String, _ section: SettingsSection, key: Pref.Key<Bool>, keywords: [String] = []) -> Setting {
         Setting(id: id, title: title, detail: detail, section: section,
-                kind: .toggle(get: { Pref.bool(key) }, set: { Pref.store.set($0, forKey: key) }), keywords: keywords)
+                kind: .toggle(get: { key.value }, set: { key.value = $0 }), keywords: keywords)
     }
 
     static func keys(_ command: String, _ title: String? = nil, _ section: SettingsSection) -> Setting? {
@@ -101,7 +101,7 @@ enum Settings {
         add(.keys("launcher.open", "Launcher", .launcher))
         add(.flag("launcher.recent", "Suggest What You Use Most", "Under the bar when you press ↓", .launcher, key: Pref.launcherShowRecent))
         add(S(id: "launcher.engine", title: "Search the Web With", detail: "Where “Search the web” goes", section: .launcher,
-              kind: .choice(key: Pref.launcherSearchEngine, options: SearchEngine.allCases.map { ($0.name, AnyHashable($0.rawValue)) }),
+              kind: .choice(key: Pref.launcherSearchEngine.key, options: SearchEngine.allCases.map { ($0.name, AnyHashable($0.rawValue)) }),
               keywords: ["google", "duckduckgo", "kagi", "engine"]))
         add(.flag("launcher.uninstaller", "Uninstaller", "“uninstall zoom” removes an app with its leftovers", .launcher, key: Pref.uninstaller))
         add(S(id: "launcher.aliases", title: "Aliases", detail: "Short names that find an entry first", section: .launcher,
@@ -119,15 +119,15 @@ enum Settings {
         add(.flag("clipboard", "Clipboard History", "Keeps what you copy; never passwords", .clipboard, key: Pref.clipboard))
         add(.keys("launcher.clipboard", "Clipboard History", .clipboard))
         add(S(id: "clipboard.limit", title: "Keep Up To", detail: "Pinned items are always kept", section: .clipboard,
-              kind: .choice(key: Pref.clipboardLimit, options: [100, 250, 500, 1000, 2500, 5000].map { ("\($0) items", AnyHashable($0)) })))
+              kind: .choice(key: Pref.clipboardLimit.key, options: [100, 250, 500, 1000, 2500, 5000].map { ("\($0) items", AnyHashable($0)) })))
         add(S(id: "clipboard.days", title: "Keep For", detail: "Older items go", section: .clipboard,
-              kind: .choice(key: Pref.clipboardDays, options: [("1 day", 1), ("1 week", 7), ("1 month", 30), ("3 months", 90), ("1 year", 365),
+              kind: .choice(key: Pref.clipboardDays.key, options: [("1 day", 1), ("1 week", 7), ("1 month", 30), ("3 months", 90), ("1 year", 365),
                                                                 ("Forever", 0)].map { ($0.0, AnyHashable($0.1)) })))
         add(.flag("clipboard.ocr", "Find Pictures by Their Text", "Read on this Mac in the background", .clipboard, key: Pref.clipboardRecognizeText,
                   keywords: ["ocr"]))
         add(S(id: "clipboard.ignored", title: "Never Keep From", detail: "Apps whose copies are not kept", section: .clipboard,
-              kind: .list(summary: { count(Pref.strings(Pref.clipboardIgnoredApps).count, "app") },
-                          screen: { AppListScreen(key: Pref.clipboardIgnoredApps, title: "Never Keep From") })))
+              kind: .list(summary: { count(Pref.clipboardIgnoredApps.value.count, "app") },
+                          screen: { AppListScreen(Pref.clipboardIgnoredApps, title: "Never Keep From") })))
         add(S(id: "clipboard.clear", title: "Clear Clipboard History", detail: "Pinned items stay", section: .clipboard,
               kind: .action(summary: { "" }, run: {
                   ClipboardHistory.shared.clear()
@@ -140,11 +140,11 @@ enum Settings {
         add(.keys("launcher.files", "Search Files", .files))
         add(.flag("files.launcher", "Show Files in the Launcher", "From three letters typed", .files, key: Pref.filesInLauncher))
         add(S(id: "files.scopes", title: "Search In", detail: "Folders the index covers", section: .files,
-              kind: .list(summary: { count(Pref.strings(Pref.filesScopes).count, "folder") },
-                          screen: { FolderListScreen(key: Pref.filesScopes, title: "Search In") })))
+              kind: .list(summary: { count(Pref.filesScopes.value.count, "folder") },
+                          screen: { FolderListScreen(Pref.filesScopes, title: "Search In") })))
         add(S(id: "files.ignored", title: "Skip", detail: "Folder names or paths left out", section: .files,
-              kind: .list(summary: { count(Pref.strings(Pref.filesIgnored).count, "folder") },
-                          screen: { StringListScreen(key: Pref.filesIgnored, title: "Skip", placeholder: "A folder name or ~/path") })))
+              kind: .list(summary: { count(Pref.filesIgnored.value.count, "folder") },
+                          screen: { StringListScreen(Pref.filesIgnored, title: "Skip", placeholder: "A folder name or ~/path") })))
         add(S(id: "files.rebuild", title: "Rebuild the Index", detail: "Done by itself twice a day", section: .files,
               kind: .action(summary: { indexStatus }, run: {
                   FileIndex.shared.rebuild()
@@ -162,7 +162,7 @@ enum Settings {
         add(.flag("emoji", "Emoji & Symbols", "Search emoji by name or feeling", .emoji, key: Pref.emoji))
         add(.keys("launcher.emoji", "Emoji & Symbols", .emoji))
         add(S(id: "emoji.tone", title: "Skin Tone", detail: "For emoji that take one", section: .emoji,
-              kind: .choice(key: Pref.emojiSkinTone, options: ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"].enumerated().map { ($1, AnyHashable($0)) })))
+              kind: .choice(key: Pref.emojiSkinTone.key, options: ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"].enumerated().map { ($1, AnyHashable($0)) })))
 
         // Window switcher
         add(.flag("switcher", "Window Switcher", "Every window on every Space, most recent first", .switcher, key: Pref.switcher,
@@ -173,24 +173,24 @@ enum Settings {
         // Windows
         add(.flag("quitOnClose", "Quit on Close", "Closing an app's last window quits it", .windows, key: Pref.quitOnClose))
         add(S(id: "quitOnClose.exceptions", title: "Keep Running", detail: "Apps that do not quit on close", section: .windows,
-              kind: .list(summary: { count(Pref.strings(Pref.quitOnCloseExceptions).count, "app") },
-                          screen: { AppListScreen(key: Pref.quitOnCloseExceptions, title: "Keep Running") })))
+              kind: .list(summary: { count(Pref.quitOnCloseExceptions.value.count, "app") },
+                          screen: { AppListScreen(Pref.quitOnCloseExceptions, title: "Keep Running") })))
         add(.flag("greenButton", "Green-Button Maximize", "Fills the screen instead of going full screen", .windows, key: Pref.greenButton))
         add(.flag("focus", "Focus Follows Mouse", "The window under the pointer gets the keyboard", .windows, key: Pref.focusFollowsMouse))
         add(S(id: "focus.delay", title: "Focus After", detail: "How long the pointer rests first", section: .windows,
-              kind: .choice(key: Pref.focusFollowsMouseDelay, options: [0.05, 0.1, 0.15, 0.25, 0.4, 0.6].map { ("\(Int($0 * 1000)) ms", AnyHashable($0)) })))
+              kind: .choice(key: Pref.focusFollowsMouseDelay.key, options: [0.05, 0.1, 0.15, 0.25, 0.4, 0.6].map { ("\(Int($0 * 1000)) ms", AnyHashable($0)) })))
         add(.flag("focus.raise", "Bring Focused Windows Forward", "Raise the window as well", .windows, key: Pref.focusFollowsMouseRaise))
 
         // Window layout
         add(.flag("layout", "Window Layout", "Halves, thirds, quarters, maximize, displays", .layout, key: Pref.windowManagement))
         add(S(id: "layout.gap", title: "Gap Between Windows", detail: "Room around placed windows", section: .layout,
-              kind: .choice(key: Pref.windowGap, options: [0.0, 4, 8, 12, 16, 24].map { ("\(Int($0)) pt", AnyHashable($0)) })))
+              kind: .choice(key: Pref.windowGap.key, options: [0.0, 4, 8, 12, 16, 24].map { ("\(Int($0)) pt", AnyHashable($0)) })))
         for command in WindowManager.commands { add(.keys(command.id, nil, .layout)) }
 
         // Dock
         add(.flag("dockPreview", "Dock Preview", "Hover an icon to see its windows", .dock, key: Pref.dockPreview))
         add(S(id: "dockPreview.delay", title: "Show Preview After", detail: "How long you hover first", section: .dock,
-              kind: .choice(key: Pref.dockPreviewDelay, options: [0.1, 0.25, 0.4, 0.6, 1.0].map { ("\(Int($0 * 1000)) ms", AnyHashable($0)) })))
+              kind: .choice(key: Pref.dockPreviewDelay.key, options: [0.1, 0.25, 0.4, 0.6, 1.0].map { ("\(Int($0 * 1000)) ms", AnyHashable($0)) })))
         add(.flag("dockPreview.keep", "Keep the Dock Out While Previewing", "An auto-hiding Dock stays", .dock, key: Pref.dockPreviewKeepDock))
         add(.flag("dockClicks", "Click to Hide", "Clicking the app in front hides it", .dock, key: Pref.dockClicks))
 
@@ -209,13 +209,13 @@ enum Settings {
         add(.flag("screenshot", "Area Screenshot", "Saved as WebP and copied", .capture, key: Pref.screenshot))
         add(.keys("capture.screenshot", "Area Screenshot", .capture))
         add(S(id: "screenshot.quality", title: "Screenshot Quality", detail: "WebP compression", section: .capture,
-              kind: .choice(key: Pref.screenshotQuality, options: [("Lossless", AnyHashable(101.0))] + [95.0, 90, 80, 70].map { ("\(Int($0))%", AnyHashable($0)) })))
+              kind: .choice(key: Pref.screenshotQuality.key, options: [("Lossless", AnyHashable(101.0))] + [95.0, 90, 80, 70].map { ("\(Int($0))%", AnyHashable($0)) })))
         add(.flag("captureText", "Capture Text", "Copies the text in an area of the screen", .capture, key: Pref.captureText, keywords: ["ocr"]))
         add(.keys("capture.text", "Capture Text", .capture))
         add(.flag("colorPicker", "Color Picker", "Copies any color on screen", .capture, key: Pref.colorPicker))
         add(.keys("capture.color", "Pick Color", .capture))
         add(S(id: "colorPicker.format", title: "Copy Colors As", detail: "The way picked colors are written", section: .capture,
-              kind: .choice(key: Pref.colorFormat, options: [("#FF5733", "hex"), ("rgb(255, 87, 51)", "rgb"), ("hsl(11, 100%, 60%)", "hsl")]
+              kind: .choice(key: Pref.colorFormat.key, options: [("#FF5733", "hex"), ("rgb(255, 87, 51)", "rgb"), ("hsl(11, 100%, 60%)", "hsl")]
                 .map { ($0.0, AnyHashable($0.1)) })))
 
         // Keep awake
@@ -422,37 +422,120 @@ final class ChoiceScreen: Screen {
     }
 }
 
-/// Apps by bundle identifier, stored under a key.
-final class AppListScreen: Screen {
+/// Strings kept in a setting, edited where they are: what is typed offers
+/// additions, ↩ on an entry removes it.
+class ListScreen: Screen {
     let title: String
-    let symbol = "app.badge"
-    private let key: String
+    let placeholder: String
+    let symbol: String
+    let list: Pref.Key<[String]>
 
-    init(key: String, title: String) {
-        self.key = key
+    init(_ list: Pref.Key<[String]>, title: String, placeholder: String? = nil, symbol: String) {
+        self.list = list
         self.title = title
+        self.placeholder = placeholder ?? title
+        self.symbol = symbol
     }
 
-    func results(for query: String, filter: String?) -> [ResultSection] {
-        let key = self.key
-        let ids = Pref.strings(key)
-        let add = Item(id: "applist:add", title: "Add an App…", icon: .symbol("plus"), actions: [LauncherAction("Add", symbol: "plus") {
-            .push(AppPickerScreen { id in
-                let now = Pref.strings(key)
-                if !now.contains(id) { Pref.store.set(now + [id], forKey: key) }
-            })
-        }], learns: false)
-        let rows = ids.map { id -> Item in
-            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
-            let name = url.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id
-            return Item(id: "applist:" + id, title: name, subtitle: id, icon: url.map { .file($0.path) } ?? .symbol("app"),
-                        actions: [LauncherAction("Remove", symbol: "minus.circle", destructive: true) {
-                            Pref.store.set(Pref.strings(key).filter { $0 != id }, forKey: key)
-                            return .refresh
-                        }], learns: false)
-        }
-        return [ResultSection(title: nil, items: [add]), ResultSection(title: rows.isEmpty ? nil : "↩ removes", items: rows)]
+    /// Rows that add something, for what is typed.
+    func adding(_ typed: String) -> [Item] { [] }
+
+    /// An entry as a row; its action is added.
+    func row(_ value: String) -> Item { Item(id: "list:" + value, title: value, icon: .symbol("folder.badge.minus"), actions: []) }
+
+    /// Whether an entry is listed while `typed` is typed.
+    func lists(_ value: String, _ typed: String) -> Bool { true }
+
+    final func add(_ value: String) {
+        if !list.value.contains(value) { list.value += [value] }
     }
+
+    final func results(for query: String, filter: String?) -> [ResultSection] {
+        let typed = query.trimmed
+        let list = self.list
+        let rows = list.value.filter { lists($0, typed) }.map { value in
+            var item = row(value)
+            item.learns = false
+            item.actions = [LauncherAction("Remove", symbol: "minus.circle", destructive: true) {
+                list.value.removeAll { $0 == value }
+                return .refresh
+            }]
+            return item
+        }
+        return [ResultSection(title: nil, items: adding(typed)), ResultSection(title: rows.isEmpty ? nil : "↩ removes", items: rows)]
+    }
+}
+
+/// Apps, by bundle identifier.
+final class AppListScreen: ListScreen {
+    init(_ list: Pref.Key<[String]>, title: String) { super.init(list, title: title, symbol: "app.badge") }
+
+    override func adding(_ typed: String) -> [Item] {
+        [Item(id: "applist:add", title: "Add an App…", icon: .symbol("plus"), actions: [LauncherAction("Add", symbol: "plus") { [weak self] in
+            .push(AppPickerScreen { id in self?.add(id) })
+        }], learns: false)]
+    }
+
+    override func row(_ id: String) -> Item {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+        let name = url.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id
+        return Item(id: "applist:" + id, title: name, subtitle: id, icon: url.map { .file($0.path) } ?? .symbol("app"), actions: [])
+    }
+}
+
+/// Folders, stored with the home folder as ~.
+final class FolderListScreen: ListScreen {
+    init(_ list: Pref.Key<[String]>, title: String) {
+        super.init(list, title: title, placeholder: "Type a folder to add, like ~/Projects", symbol: "folder")
+    }
+
+    /// Folders matching what is typed, as a path.
+    override func adding(_ typed: String) -> [Item] {
+        guard !typed.isEmpty else { return [] }
+        let expanded = typed.hasPrefix("/") || typed.hasPrefix("~") ? typed.expandingTilde : ("~/" + typed).expandingTilde
+        let folder = typed.hasSuffix("/") ? expanded : (expanded as NSString).deletingLastPathComponent
+        let prefix = typed.hasSuffix("/") ? "" : (expanded as NSString).lastPathComponent.lowercased()
+        var candidates: [String] = []
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDirectory), isDirectory.boolValue { candidates.append(expanded) }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where !name.hasPrefix(".")
+            && (prefix.isEmpty || name.lowercased().hasPrefix(prefix)) {
+            let path = (folder as NSString).appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue, path != expanded {
+                candidates.append(path)
+            }
+        }
+        return candidates.prefix(8).map { path in
+            let short = path.abbreviatingTilde
+            return Item(id: "folder:add:" + path, title: "Add \(short)", icon: .file(path), actions: [
+                LauncherAction("Add", symbol: "plus") { [weak self] in
+                    self?.add(short)
+                    return .query("")
+                },
+                LauncherAction("Go Into", symbol: "arrow.right", key: Shortcut(key: UInt16(kVK_Tab), [])) { .query(short + "/") },
+            ], learns: false)
+        }
+    }
+
+    override func row(_ folder: String) -> Item { Item(id: "folder:" + folder, title: folder, icon: .file(folder.expandingTilde), actions: []) }
+}
+
+/// Short strings: what is typed is added as it is.
+final class StringListScreen: ListScreen {
+    init(_ list: Pref.Key<[String]>, title: String, placeholder: String) {
+        super.init(list, title: title, placeholder: placeholder, symbol: "list.bullet")
+    }
+
+    override func adding(_ typed: String) -> [Item] {
+        guard !typed.isEmpty, !list.value.contains(typed) else { return [] }
+        return [Item(id: "string:add", title: "Add “\(typed)”", icon: .symbol("plus"), actions: [LauncherAction("Add", symbol: "plus") {
+            [weak self] in
+            self?.add(typed)
+            return .query("")
+        }], learns: false)]
+    }
+
+    override func lists(_ value: String, _ typed: String) -> Bool { typed.isEmpty || value.localizedCaseInsensitiveContains(typed) }
 }
 
 /// Choose an app from those installed.
@@ -483,95 +566,6 @@ final class AppPickerScreen: Screen {
                      return .refresh
                  }], learns: false)
         })]
-    }
-}
-
-/// Folders, stored with the home folder as ~.
-final class FolderListScreen: Screen {
-    let title: String
-    var placeholder: String { "Type a folder to add, like ~/Projects" }
-    let symbol = "folder"
-    private let key: String
-
-    init(key: String, title: String) {
-        self.key = key
-        self.title = title
-    }
-
-    func results(for query: String, filter: String?) -> [ResultSection] {
-        let key = self.key
-        var adding: [Item] = []
-        let typed = query.trimmed
-        if !typed.isEmpty {
-            // Folders matching what is typed, as a path.
-            let expanded = typed.hasPrefix("/") || typed.hasPrefix("~") ? typed.expandingTilde : ("~/" + typed).expandingTilde
-            let folder = typed.hasSuffix("/") ? expanded : (expanded as NSString).deletingLastPathComponent
-            let prefix = typed.hasSuffix("/") ? "" : (expanded as NSString).lastPathComponent.lowercased()
-            var candidates: [String] = []
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDirectory), isDirectory.boolValue { candidates.append(expanded) }
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where !name.hasPrefix(".")
-                && (prefix.isEmpty || name.lowercased().hasPrefix(prefix)) {
-                let path = (folder as NSString).appendingPathComponent(name)
-                if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue, path != expanded {
-                    candidates.append(path)
-                }
-            }
-            adding = candidates.prefix(8).map { path in
-                let short = path.abbreviatingTilde
-                return Item(id: "folder:add:" + path, title: "Add \(short)", icon: .file(path), actions: [
-                    LauncherAction("Add", symbol: "plus") {
-                        let now = Pref.strings(key)
-                        if !now.contains(short) { Pref.store.set(now + [short], forKey: key) }
-                        return .query("")
-                    },
-                    LauncherAction("Go Into", symbol: "arrow.right", key: Shortcut(key: UInt16(kVK_Tab), [])) { .query(short + "/") },
-                ], learns: false)
-            }
-        }
-        let rows = Pref.strings(key).map { folder in
-            Item(id: "folder:" + folder, title: folder, icon: .file(folder.expandingTilde),
-                 actions: [LauncherAction("Remove", symbol: "minus.circle", destructive: true) {
-                     Pref.store.set(Pref.strings(key).filter { $0 != folder }, forKey: key)
-                     return .refresh
-                 }], learns: false)
-        }
-        return [ResultSection(title: nil, items: adding), ResultSection(title: rows.isEmpty ? nil : "↩ removes", items: rows)]
-    }
-}
-
-/// Short strings, stored under a key.
-final class StringListScreen: Screen {
-    let title: String
-    let placeholder: String
-    let symbol = "list.bullet"
-    private let key: String
-
-    init(key: String, title: String, placeholder: String) {
-        self.key = key
-        self.title = title
-        self.placeholder = placeholder
-    }
-
-    func results(for query: String, filter: String?) -> [ResultSection] {
-        let key = self.key
-        let typed = query.trimmed
-        let now = Pref.strings(key)
-        var adding: [Item] = []
-        if !typed.isEmpty, !now.contains(typed) {
-            adding.append(Item(id: "string:add", title: "Add “\(typed)”", icon: .symbol("plus"), actions: [LauncherAction("Add", symbol: "plus") {
-                Pref.store.set(Pref.strings(key) + [typed], forKey: key)
-                return .query("")
-            }], learns: false))
-        }
-        let rows = now.filter { typed.isEmpty || $0.localizedCaseInsensitiveContains(typed) }.map { value in
-            Item(id: "string:" + value, title: value, icon: .symbol("folder.badge.minus"),
-                 actions: [LauncherAction("Remove", symbol: "minus.circle", destructive: true) {
-                     Pref.store.set(Pref.strings(key).filter { $0 != value }, forKey: key)
-                     return .refresh
-                 }], learns: false)
-        }
-        return [ResultSection(title: nil, items: adding), ResultSection(title: rows.isEmpty ? nil : "↩ removes", items: rows)]
     }
 }
 

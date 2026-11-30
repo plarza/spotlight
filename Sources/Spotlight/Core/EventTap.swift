@@ -1,27 +1,18 @@
 import CoreGraphics
 import Foundation
+import Synchronization
 
-/// A session event tap. The handler returns the event to let it through
-/// (possibly changed), or nil to swallow it.
-final class EventTap {
-    typealias Handler = (CGEventType, CGEvent) -> CGEvent?
+/// Threads that run a run loop and nothing else, for event taps and
+/// accessibility observers: on the main thread every event would wait for
+/// whatever the app is drawing. Made once each and kept; an idle one costs
+/// nothing.
+nonisolated enum RunLoops {
+    private static let loops = Mutex<[String: CFRunLoop]>([:])
 
-    private var port: CFMachPort?
-    private var source: CFRunLoopSource?
-    private let loop: CFRunLoop
-    private let handler: Handler
-
-    /// Threads for taps that change input as it flows: on the main thread
-    /// every event would wait for whatever the app is drawing. One per kind
-    /// of input, so a click that takes a moment to look into never holds up
-    /// a scroll. Made once each and kept; an idle one costs nothing.
-    private static var loops: [String: CFRunLoop] = [:]
-    private static let loopsLock = NSLock()
-
-    private static func loop(named name: String) -> CFRunLoop {
-        loopsLock.withLock {
+    static func named(_ name: String, qos: QualityOfService = .userInteractive) -> CFRunLoop {
+        loops.withLock { loops in
             if let loop = loops[name] { return loop }
-            var loop: CFRunLoop?
+            nonisolated(unsafe) var loop: CFRunLoop?
             let ready = DispatchSemaphore(value: 0)
             let thread = Thread {
                 loop = CFRunLoopGetCurrent()
@@ -30,14 +21,26 @@ final class EventTap {
                 ready.signal()
                 while true { RunLoop.current.run() }
             }
-            thread.name = "input: " + name
-            thread.qualityOfService = .userInteractive
+            thread.name = name
+            thread.qualityOfService = qos
             thread.start()
             ready.wait()
             loops[name] = loop!
             return loop!
         }
     }
+}
+
+/// A session event tap. The handler returns the event to let it through
+/// (possibly changed), or nil to swallow it. It runs on the tap's thread:
+/// the main one, or an input thread of its own.
+nonisolated final class EventTap: @unchecked Sendable {
+    typealias Handler = @Sendable (CGEventType, CGEvent) -> CGEvent?
+
+    private var port: CFMachPort?
+    private var source: CFRunLoopSource?
+    private let loop: CFRunLoop
+    private let handler: Handler
 
     /// Whether events reach the handler. A tap switched off costs nothing:
     /// the window server stops sending to it.
@@ -57,7 +60,7 @@ final class EventTap {
         tail: Bool = false, hardware: Bool = false, thread: String? = nil, handler: @escaping Handler
     ) {
         self.handler = handler
-        loop = thread.map(Self.loop(named:)) ?? CFRunLoopGetMain()
+        loop = thread.map { RunLoops.named("input: " + $0) } ?? CFRunLoopGetMain()
         var mask: CGEventMask = 0
         for type in types { mask |= 1 << CGEventMask(type.rawValue) }
         for type in rawTypes { mask |= 1 << CGEventMask(type) }
@@ -81,6 +84,17 @@ final class EventTap {
         CGEvent.tapEnable(tap: port, enable: true)
     }
 
+    /// A tap on the main thread, its handler on the main actor.
+    convenience init?(_ types: [CGEventType], listenOnly: Bool = false, hardware: Bool = false,
+                      main handler: @escaping @MainActor (CGEventType, CGEvent) -> CGEvent?) {
+        self.init(types, listenOnly: listenOnly, hardware: hardware) { type, event in
+            nonisolated(unsafe) let event = event
+            nonisolated(unsafe) var result: CGEvent?
+            MainActor.assumeIsolated { result = handler(type, event) }
+            return result
+        }
+    }
+
     deinit {
         guard let port, let source else { return }
         let loop = self.loop
@@ -102,7 +116,7 @@ final class EventTap {
     }
 }
 
-extension CGEvent {
+nonisolated extension CGEvent {
     /// Fields the public headers do not name.
     func integer(_ field: UInt32) -> Int64 { getIntegerValueField(CGEventField(rawValue: field)!) }
     func double(_ field: UInt32) -> Double { getDoubleValueField(CGEventField(rawValue: field)!) }

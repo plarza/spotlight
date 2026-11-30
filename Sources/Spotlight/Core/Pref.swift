@@ -1,126 +1,110 @@
 import Foundation
 
-/// Every setting Spotlight stores, with its default. Shortcuts are not here:
-/// each command's shortcut lives under `Pref.shortcutKey(command id)`.
-enum Pref {
+/// Every setting Spotlight stores, each with what it is until changed.
+/// Shortcuts are not here: each command's shortcut lives under
+/// `Pref.shortcutKey(command id)`.
+nonisolated enum Pref {
+    /// A setting's key in the defaults, and its value until changed.
+    struct Key<Value: Sendable>: Registered {
+        let key: String
+        let initial: Value
+
+        init(_ key: String, _ initial: Value) {
+            self.key = key
+            self.initial = initial
+        }
+
+        var value: Value {
+            get { store.object(forKey: key) as? Value ?? initial }
+            nonmutating set { store.set(newValue, forKey: key) }
+        }
+
+        var initialObject: Any { initial }
+    }
+
+    protocol Registered: Sendable {
+        var key: String { get }
+        var initialObject: Any { get }
+    }
+
     // Launcher
-    static let launcher = "launcher.enabled"
-    static let launcherShowRecent = "launcher.showRecent"
-    static let launcherSearchEngine = "launcher.searchEngine"
-    static let launcherAppScopes = "launcher.appScopes"
+    static let launcher = Key("launcher.enabled", true)
+    static let launcherShowRecent = Key("launcher.showRecent", true)
+    static let launcherSearchEngine = Key("launcher.searchEngine", "google")
+    static let launcherAppScopes = Key("launcher.appScopes", [String]())
 
     // Search tools
-    static let clipboard = "clipboard.enabled"
-    static let clipboardLimit = "clipboard.limit"
-    static let clipboardDays = "clipboard.days"
-    static let clipboardIgnoredApps = "clipboard.ignoredApps"
-    static let clipboardRecognizeText = "clipboard.recognizeText"
-    static let calculator = "calculator.enabled"
-    static let calculatorRates = "calculator.rates"
-    static let dictionary = "dictionary.enabled"
-    static let emoji = "emoji.enabled"
-    static let emojiSkinTone = "emoji.skinTone"
-    static let files = "files.enabled"
-    static let filesScopes = "files.scopes"
-    static let filesIgnored = "files.ignored"
-    static let filesInLauncher = "files.inLauncher"
-    static let uninstaller = "uninstaller.enabled"
+    static let clipboard = Key("clipboard.enabled", true)
+    static let clipboardLimit = Key("clipboard.limit", 1000)
+    static let clipboardDays = Key("clipboard.days", 30)
+    static let clipboardIgnoredApps = Key("clipboard.ignoredApps", [String]())
+    static let clipboardRecognizeText = Key("clipboard.recognizeText", true)
+    static let calculator = Key("calculator.enabled", true)
+    static let calculatorRates = Key("calculator.rates", true)
+    static let dictionary = Key("dictionary.enabled", true)
+    static let emoji = Key("emoji.enabled", true)
+    static let emojiSkinTone = Key("emoji.skinTone", 0)
+    static let files = Key("files.enabled", true)
+    static let filesScopes = Key("files.scopes", ["~", "/Applications"])
+    static let filesIgnored = Key("files.ignored", ["~/Library", "~/go/pkg", "node_modules", ".build", "DerivedData", "Pods",
+                                                    "__pycache__", "target", "venv", "site-packages", "bower_components", ".gradle"])
+    static let filesInLauncher = Key("files.inLauncher", true)
+    static let uninstaller = Key("uninstaller.enabled", true)
 
     // Spaces
-    static let spaces = "spaces.enabled"
-    static let spacesSwipe = "spaces.swipe"
+    static let spaces = Key("spaces.enabled", true)
+    static let spacesSwipe = Key("spaces.swipe", true)
 
     // Windows
-    static let switcher = "switcher.enabled"
-    static let dockPreview = "dockPreview.enabled"
-    static let dockPreviewDelay = "dockPreview.delay"
-    static let dockPreviewKeepDock = "dockPreview.keepDockVisible"
-    static let dockClicks = "dockClicks.enabled"
-    static let quitOnClose = "quitOnClose.enabled"
-    static let quitOnCloseExceptions = "quitOnClose.exceptions"
-    static let windowManagement = "windows.enabled"
-    static let windowGap = "windows.gap"
-    static let greenButton = "greenButton.enabled"
-    static let focusFollowsMouse = "focusFollowsMouse.enabled"
-    static let focusFollowsMouseDelay = "focusFollowsMouse.delay"
-    static let focusFollowsMouseRaise = "focusFollowsMouse.raise"
+    static let switcher = Key("switcher.enabled", true)
+    static let dockPreview = Key("dockPreview.enabled", true)
+    static let dockPreviewDelay = Key("dockPreview.delay", 0.25)
+    static let dockPreviewKeepDock = Key("dockPreview.keepDockVisible", true)
+    static let dockClicks = Key("dockClicks.enabled", true)
+    static let quitOnClose = Key("quitOnClose.enabled", true)
+    static let quitOnCloseExceptions = Key("quitOnClose.exceptions", [String]())
+    static let windowManagement = Key("windows.enabled", true)
+    static let windowGap = Key("windows.gap", 0.0)
+    static let greenButton = Key("greenButton.enabled", true)
+    static let focusFollowsMouse = Key("focusFollowsMouse.enabled", true)
+    static let focusFollowsMouseDelay = Key("focusFollowsMouse.delay", 0.15)
+    static let focusFollowsMouseRaise = Key("focusFollowsMouse.raise", false)
 
     // Mouse
-    static let scroll = "scroll.enabled"
-    static let scrollVertical = "scroll.vertical"
-    static let scrollHorizontal = "scroll.horizontal"
-    static let mouseAcceleration = "mouseAcceleration.enabled"
+    static let scroll = Key("scroll.enabled", true)
+    static let scrollVertical = Key("scroll.vertical", true)
+    static let scrollHorizontal = Key("scroll.horizontal", true)
+    static let mouseAcceleration = Key("mouseAcceleration.enabled", true)
 
     // Capture
-    static let screenshot = "screenshot.enabled"
-    static let screenshotQuality = "screenshot.quality"
-    static let captureText = "captureText.enabled"
-    static let colorPicker = "colorPicker.enabled"
-    static let colorFormat = "colorPicker.format"
+    static let screenshot = Key("screenshot.enabled", true)
+    static let screenshotQuality = Key("screenshot.quality", 101.0)
+    static let captureText = Key("captureText.enabled", true)
+    static let colorPicker = Key("colorPicker.enabled", true)
+    static let colorFormat = Key("colorPicker.format", "hex")
 
     // Keep awake
-    static let keepAwakeDisplay = "keepAwake.display"
-    static let blockMusic = "music.block"
+    static let keepAwakeDisplay = Key("keepAwake.display", true)
+    static let blockMusic = Key("music.block", true)
 
-    static let launchAtLoginSet = "general.launchAtLoginSet"
-    static let showMenuBarIcon = "general.menuBarIcon"
+    static let launchAtLoginSet = Key("general.launchAtLoginSet", false)
+    static let showMenuBarIcon = Key("general.menuBarIcon", true)
 
     static func shortcutKey(_ command: String) -> String { "shortcut.\(command)" }
 
-    static let defaults: [String: Any] = [
-        launcher: true,
-        launcherShowRecent: true,
-        launcherSearchEngine: "google",
-        launcherAppScopes: [String](),
-        clipboard: true,
-        clipboardLimit: 1000,
-        clipboardDays: 30,
-        clipboardIgnoredApps: [String](),
-        clipboardRecognizeText: true,
-        calculator: true,
-        calculatorRates: true,
-        dictionary: true,
-        emoji: true,
-        emojiSkinTone: 0,
-        files: true,
-        filesScopes: ["~", "/Applications"],
-        filesIgnored: ["~/Library", "~/go/pkg", "node_modules", ".build", "DerivedData", "Pods", "__pycache__", "target", "venv",
-                       "site-packages", "bower_components", ".gradle"],
-        filesInLauncher: true,
-        uninstaller: true,
-        spaces: true,
-        spacesSwipe: true,
-        switcher: true,
-        dockPreview: true,
-        dockPreviewDelay: 0.25,
-        dockPreviewKeepDock: true,
-        dockClicks: true,
-        quitOnClose: true,
-        quitOnCloseExceptions: [String](),
-        windowManagement: true,
-        windowGap: 0.0,
-        greenButton: true,
-        focusFollowsMouse: true,
-        focusFollowsMouseDelay: 0.15,
-        focusFollowsMouseRaise: false,
-        scroll: true,
-        scrollVertical: true,
-        scrollHorizontal: true,
-        mouseAcceleration: true,
-        screenshot: true,
-        screenshotQuality: 101.0,
-        captureText: true,
-        colorPicker: true,
-        colorFormat: "hex",
-        keepAwakeDisplay: true,
-        blockMusic: true,
-        showMenuBarIcon: true,
+    /// Every setting with a default: registered at launch, carried by a
+    /// backup, and watched for changes.
+    static let all: [any Registered] = [
+        launcher, launcherShowRecent, launcherSearchEngine, launcherAppScopes, clipboard, clipboardLimit, clipboardDays, clipboardIgnoredApps,
+        clipboardRecognizeText, calculator, calculatorRates, dictionary, emoji, emojiSkinTone, files, filesScopes, filesIgnored,
+        filesInLauncher, uninstaller, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
+        quitOnClose, quitOnCloseExceptions, windowManagement, windowGap, greenButton, focusFollowsMouse, focusFollowsMouseDelay,
+        focusFollowsMouseRaise, scroll, scrollVertical, scrollHorizontal, mouseAcceleration, screenshot, screenshotQuality,
+        captureText, colorPicker, colorFormat, keepAwakeDisplay, blockMusic, showMenuBarIcon,
     ]
 
+    static var defaults: [String: Any] { Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0.initialObject) }) }
+
     static var store: UserDefaults { .standard }
-    static func bool(_ key: String) -> Bool { store.bool(forKey: key) }
-    static func double(_ key: String) -> Double { store.double(forKey: key) }
-    static func int(_ key: String) -> Int { store.integer(forKey: key) }
     static func string(_ key: String) -> String { store.string(forKey: key) ?? "" }
-    static func strings(_ key: String) -> [String] { store.stringArray(forKey: key) ?? [] }
 }

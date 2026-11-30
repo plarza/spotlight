@@ -62,10 +62,7 @@ import UniformTypeIdentifiers
         lastChange = NSPasteboard.general.changeCount
         // The pasteboard sends no notification; its change count is cheap to
         // read. Twice a second, with room for macOS to batch the wakeups.
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
-        timer.tolerance = 0.25
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        timer = .onMain(every: 0.5, tolerance: 0.25) { [weak self] in self?.poll() }
     }
 
     func stop() {
@@ -107,7 +104,7 @@ import UniformTypeIdentifiers
         // Passwords and other things that ask not to be kept.
         guard types.isDisjoint(with: Self.skippedTypes) else { return }
         let front = NSWorkspace.shared.frontmostApplication
-        if let id = front?.bundleIdentifier, Pref.strings(Pref.clipboardIgnoredApps).contains(id) { return }
+        if let id = front?.bundleIdentifier, Pref.clipboardIgnoredApps.value.contains(id) { return }
         let source = (front?.localizedName, front?.bundleURL?.path)
 
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
@@ -175,7 +172,7 @@ import UniformTypeIdentifiers
     /// listed; their text is read after, at low priority, unless it was read
     /// when the same picture was copied before.
     private func addImage(_ data: Data, source: (String?, String?)) {
-        let recognize = Pref.bool(Pref.clipboardRecognizeText)
+        let recognize = Pref.clipboardRecognizeText.value
         Task {
             guard let (name, picture, digest) = await Self.store(data, in: folder) else { return }
             add(kind: .image, text: nil, blob: name, size: (picture.width, picture.height), source: source, digest: digest)
@@ -211,8 +208,8 @@ import UniformTypeIdentifiers
 
     /// Keeps the history within its limits. Pinned clips stay.
     private func prune() {
-        let limit = max(10, Pref.int(Pref.clipboardLimit))
-        let days = Pref.int(Pref.clipboardDays)
+        let limit = max(10, Pref.clipboardLimit.value)
+        let days = Pref.clipboardDays.value
         let cutoff = days > 0 ? Date().addingTimeInterval(-Double(days) * 86400) : .distantPast
         var kept: [Clip] = []
         var removed: [Clip] = []
