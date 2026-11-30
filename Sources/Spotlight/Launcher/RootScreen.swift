@@ -100,6 +100,8 @@ final class RootScreen: Screen {
         _ = await defined
         let clipped = await found
         guard !Task.isCancelled else { return nil }
+        // A definition found meanwhile is an answer: no files under it.
+        if filesWanted(query) == nil { hits = nil }
         return sections(query, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) })
     }
 
@@ -212,7 +214,7 @@ final class RootScreen: Screen {
             guard score > 0 else { continue }
             // What you pick decides between close matches; it never lifts a
             // poor match over an exact one.
-            let lift = memory.boost(entry.id, query: text)
+            let lift = memory.boost(entry.id, typed: typed)
             score = score >= 1 ? score + lift * 0.2 : min(score + lift * 0.45, 0.99)
             scored.append((entry, score))
         }

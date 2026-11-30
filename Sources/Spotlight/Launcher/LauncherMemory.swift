@@ -66,11 +66,11 @@ final class LauncherMemory {
         changed()
     }
 
-    /// How much an entry's history lifts it, for a query (0 to about 1).
-    func boost(_ id: String, query: String) -> Double {
+    /// How much an entry's history lifts it, for what was typed, trimmed and
+    /// folded (0 to about 1).
+    func boost(_ id: String, typed: String) -> Double {
         guard let usage = state.usage[id] else { return 0 }
         var value = boost(usage)
-        let typed = query.trimmed.folded
         if !typed.isEmpty, let times = usage.words[typed] {
             // Picked for exactly this search before: the strongest signal.
             value += min(1, 0.35 + 0.15 * Double(times))

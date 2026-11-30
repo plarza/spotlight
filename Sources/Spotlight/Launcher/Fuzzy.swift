@@ -106,11 +106,12 @@ nonisolated enum Fuzzy {
 
     private static func scattered(_ q: [UInt16], _ name: Name) -> Double {
         let n = name.folded
-        var qi = 0, gaps = 0, last = -1, atWordStart = 0
-        let starts = Set(name.wordStarts)
+        var qi = 0, gaps = 0, last = -1, atWordStart = 0, word = 0
         for (index, unit) in n.enumerated() where qi < q.count && unit == q[qi] {
             if last >= 0, index != last + 1 { gaps += 1 }
-            if starts.contains(index) { atWordStart += 1 }
+            // Word starts are in order: walk them alongside.
+            while word < name.wordStarts.count, name.wordStarts[word] < index { word += 1 }
+            if word < name.wordStarts.count, name.wordStarts[word] == index { atWordStart += 1 }
             last = index
             qi += 1
         }
