@@ -102,12 +102,18 @@ nonisolated enum WindowActions {
     }
 
     private static func raise(_ id: CGWindowID, pid: pid_t, element: AXUIElement?, app: NSRunningApplication) {
-        front(pid, window: id)
         if let element {
+            front(pid, window: id)
             element.perform(kAXRaiseAction)
             element.set(kAXMainAttribute, kCFBooleanTrue)
         } else {
+            // No element to raise (the app turns accessibility away): made
+            // frontmost at that window alone, the app is in front with the
+            // window left behind the others. Activated the way an app is
+            // switched to, its windows come forward, then that one on top.
+            front(pid, window: 0)
             app.activate()
+            front(pid, window: id)
         }
     }
 

@@ -106,6 +106,18 @@ enum SwitcherCheck {
             if !ok { failed = true }
             log("\(ok ? "ok  " : "FAIL") \(app.localizedName ?? "\(pid)") turns accessibility away: "
                 + "\(onScreen.count) on screen, \(listed.count) listed")
+            // And switching to its window brings that window to the top, from
+            // behind one of the helper's.
+            guard let window = AppWindows.list(pid).first else { continue }
+            one.raise("A")
+            pause(0.5)
+            WindowActions.activate(app, window: window)
+            pause(1.0)
+            let top = WindowServer.windows(onScreenOnly: true).first?.id
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let switched = top == window.id && front == pid
+            if !switched { failed = true }
+            log("\(switched ? "ok  " : "FAIL") switch to \(app.localizedName ?? "\(pid)"): its window on top (top \(top ?? 0), want \(window.id), front \(front ?? 0), want \(pid))")
         }
         log(failed ? "FAIL" : "PASS")
         finish(failed ? 1 : 0)
