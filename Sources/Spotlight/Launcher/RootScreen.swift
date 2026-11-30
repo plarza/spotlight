@@ -221,7 +221,7 @@ final class RootScreen: Screen {
     private func fallbacks(_ query: String, definedWord: String?, hasMatches: Bool) -> [Item] {
         var items: [Item] = []
         let engine = SearchEngine.current
-        items.append(Item(id: "fallback:web", title: "Search \(engine.name) for “\(query)”", subtitle: "Web",
+        items.append(Item(id: "fallback:web", title: "Search \(engine.site.name) for “\(query)”", subtitle: "Web",
                           icon: .file(Items.Apps.browser), actions: [LauncherAction("Search", symbol: "globe") {
             NSWorkspace.shared.open(engine.url(query))
             return .close
@@ -401,28 +401,22 @@ enum SearchEngine: String, CaseIterable {
 
     static var current: SearchEngine { SearchEngine(rawValue: Pref.launcherSearchEngine.value) ?? .google }
 
-    var name: String {
+    /// Its name, and where its searches go.
+    var site: (name: String, search: String) {
         switch self {
-        case .google: return "Google"
-        case .duckduckgo: return "DuckDuckGo"
-        case .kagi: return "Kagi"
-        case .bing: return "Bing"
-        case .perplexity: return "Perplexity"
+        case .google: ("Google", "https://www.google.com/search")
+        case .duckduckgo: ("DuckDuckGo", "https://duckduckgo.com/")
+        case .kagi: ("Kagi", "https://kagi.com/search")
+        case .bing: ("Bing", "https://www.bing.com/search")
+        case .perplexity: ("Perplexity", "https://www.perplexity.ai/search")
         }
     }
 
     /// The search's address, the query as one form value: "c++ & co"
     /// reaches the engine as typed, `+` and `&` included.
     func url(_ query: String) -> URL {
-        let base = switch self {
-        case .google: "https://www.google.com/search"
-        case .duckduckgo: "https://duckduckgo.com/"
-        case .kagi: "https://kagi.com/search"
-        case .bing: "https://www.bing.com/search"
-        case .perplexity: "https://www.perplexity.ai/search"
-        }
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "+&=#")
-        return URL(string: base + "?q=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query))!
+        return URL(string: site.search + "?q=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query))!
     }
 }

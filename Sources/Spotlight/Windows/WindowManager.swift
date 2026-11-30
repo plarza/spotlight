@@ -13,135 +13,61 @@ nonisolated enum WindowManager {
         case maximize, almostMaximize, maximizeHeight, center, restore
         case larger, smaller, nextDisplay, previousDisplay, fullScreen
 
-        var title: String {
-            switch self {
-            case .leftHalf: return "Left Half"
-            case .rightHalf: return "Right Half"
-            case .topHalf: return "Top Half"
-            case .bottomHalf: return "Bottom Half"
-            case .topLeft: return "Top Left Quarter"
-            case .topRight: return "Top Right Quarter"
-            case .bottomLeft: return "Bottom Left Quarter"
-            case .bottomRight: return "Bottom Right Quarter"
-            case .firstThird: return "First Third"
-            case .centerThird: return "Center Third"
-            case .lastThird: return "Last Third"
-            case .firstTwoThirds: return "First Two Thirds"
-            case .lastTwoThirds: return "Last Two Thirds"
-            case .maximize: return "Maximize"
-            case .almostMaximize: return "Almost Maximize"
-            case .maximizeHeight: return "Maximize Height"
-            case .center: return "Center"
-            case .restore: return "Restore"
-            case .larger: return "Make Larger"
-            case .smaller: return "Make Smaller"
-            case .nextDisplay: return "Next Display"
-            case .previousDisplay: return "Previous Display"
-            case .fullScreen: return "Toggle Full Screen"
+        /// What a placement is called and drawn as, the words it answers
+        /// to, the part of the screen it fills (unit coordinates, top left
+        /// origin; nil when it is not one place) and its Rectangle-style
+        /// default key, held with ⌃⌥ and `extra`.
+        struct Spec {
+            let title: String, symbol: String, keywords: [String], glyph: CGRect?, key: Int?, extra: NSEvent.ModifierFlags
+
+            init(_ title: String, _ symbol: String, _ keywords: [String], _ glyph: CGRect?, _ key: Int?, _ extra: NSEvent.ModifierFlags = []) {
+                (self.title, self.symbol, self.keywords, self.glyph, self.key, self.extra) = (title, symbol, keywords, glyph, key, extra)
             }
         }
 
-        var symbol: String {
-            switch self {
-            case .leftHalf: return "rectangle.lefthalf.filled"
-            case .rightHalf: return "rectangle.righthalf.filled"
-            case .topHalf: return "rectangle.tophalf.filled"
-            case .bottomHalf: return "rectangle.bottomhalf.filled"
-            case .topLeft: return "rectangle.inset.topleft.filled"
-            case .topRight: return "rectangle.inset.topright.filled"
-            case .bottomLeft: return "rectangle.inset.bottomleft.filled"
-            case .bottomRight: return "rectangle.inset.bottomright.filled"
-            case .firstThird, .firstTwoThirds: return "rectangle.leadingthird.inset.filled"
-            case .centerThird: return "rectangle.center.inset.filled"
-            case .lastThird, .lastTwoThirds: return "rectangle.trailingthird.inset.filled"
-            case .maximize: return "rectangle.inset.filled"
-            case .almostMaximize: return "rectangle.center.inset.filled"
-            case .maximizeHeight: return "arrow.up.and.down.square"
-            case .center: return "rectangle.center.inset.filled"
-            case .restore: return "arrow.uturn.backward.square"
-            case .larger: return "plus.rectangle"
-            case .smaller: return "minus.rectangle"
-            case .nextDisplay: return "rectangle.righthalf.inset.filled.arrow.right"
-            case .previousDisplay: return "rectangle.lefthalf.inset.filled.arrow.left"
-            case .fullScreen: return "arrow.up.left.and.arrow.down.right"
-            }
-        }
-
-        var keywords: [String] {
-            switch self {
-            case .leftHalf, .rightHalf, .topHalf, .bottomHalf: return ["snap", "tile", "split", "half"]
-            case .topLeft, .topRight, .bottomLeft, .bottomRight: return ["corner", "quarter", "snap"]
-            case .firstThird, .centerThird, .lastThird, .firstTwoThirds, .lastTwoThirds: return ["third", "snap", "column"]
-            case .maximize, .almostMaximize, .maximizeHeight: return ["fill", "zoom", "big", "full"]
-            case .center: return ["middle"]
-            case .restore: return ["undo", "back", "original", "reset"]
-            case .larger: return ["grow", "bigger", "increase"]
-            case .smaller: return ["shrink", "decrease"]
-            case .nextDisplay, .previousDisplay: return ["monitor", "screen", "move"]
-            case .fullScreen: return ["fullscreen"]
-            }
-        }
-
-        /// The part of the screen it fills, for drawing it (unit coordinates,
-        /// top left origin). Nil for placements that are not one place.
-        var glyph: CGRect? {
+        var spec: Spec {
             let third = 1.0 / 3
+            let half = ["snap", "tile", "split", "half"], corner = ["corner", "quarter", "snap"], column = ["third", "snap", "column"]
+            let fill = ["fill", "zoom", "big", "full"], display = ["monitor", "screen", "move"]
+            func box(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> CGRect { CGRect(x: x, y: y, width: width, height: height) }
             switch self {
-            case .leftHalf: return CGRect(x: 0, y: 0, width: 0.5, height: 1)
-            case .rightHalf: return CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
-            case .topHalf: return CGRect(x: 0, y: 0, width: 1, height: 0.5)
-            case .bottomHalf: return CGRect(x: 0, y: 0.5, width: 1, height: 0.5)
-            case .topLeft: return CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
-            case .topRight: return CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5)
-            case .bottomLeft: return CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5)
-            case .bottomRight: return CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
-            case .firstThird: return CGRect(x: 0, y: 0, width: third, height: 1)
-            case .centerThird: return CGRect(x: third, y: 0, width: third, height: 1)
-            case .lastThird: return CGRect(x: 2 * third, y: 0, width: third, height: 1)
-            case .firstTwoThirds: return CGRect(x: 0, y: 0, width: 2 * third, height: 1)
-            case .lastTwoThirds: return CGRect(x: third, y: 0, width: 2 * third, height: 1)
-            case .maximize: return CGRect(x: 0, y: 0, width: 1, height: 1)
-            case .almostMaximize: return CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)
-            case .maximizeHeight: return CGRect(x: 0.3, y: 0, width: 0.4, height: 1)
-            case .center: return CGRect(x: 0.25, y: 0.2, width: 0.5, height: 0.6)
-            default: return nil
-            }
-        }
-
-        /// Rectangle-style defaults: ⌃⌥ with arrows and letters.
-        var defaultShortcut: Shortcut? {
-            let held: NSEvent.ModifierFlags = [.control, .option]
-            switch self {
-            case .leftHalf: return Shortcut(key: UInt16(kVK_LeftArrow), held)
-            case .rightHalf: return Shortcut(key: UInt16(kVK_RightArrow), held)
-            case .topHalf: return Shortcut(key: UInt16(kVK_UpArrow), held)
-            case .bottomHalf: return Shortcut(key: UInt16(kVK_DownArrow), held)
-            case .topLeft: return Shortcut(key: UInt16(kVK_ANSI_U), held)
-            case .topRight: return Shortcut(key: UInt16(kVK_ANSI_I), held)
-            case .bottomLeft: return Shortcut(key: UInt16(kVK_ANSI_J), held)
-            case .bottomRight: return Shortcut(key: UInt16(kVK_ANSI_K), held)
-            case .firstThird: return Shortcut(key: UInt16(kVK_ANSI_D), held)
-            case .centerThird: return Shortcut(key: UInt16(kVK_ANSI_F), held)
-            case .lastThird: return Shortcut(key: UInt16(kVK_ANSI_G), held)
-            case .firstTwoThirds: return Shortcut(key: UInt16(kVK_ANSI_E), held)
-            case .lastTwoThirds: return Shortcut(key: UInt16(kVK_ANSI_T), held)
-            case .maximize: return Shortcut(key: UInt16(kVK_Return), held)
-            case .center: return Shortcut(key: UInt16(kVK_ANSI_C), held)
-            case .restore: return Shortcut(key: UInt16(kVK_Delete), held)
-            case .larger: return Shortcut(key: UInt16(kVK_ANSI_Equal), held)
-            case .smaller: return Shortcut(key: UInt16(kVK_ANSI_Minus), held)
-            case .maximizeHeight: return Shortcut(key: UInt16(kVK_UpArrow), held.union(.shift))
-            case .nextDisplay: return Shortcut(key: UInt16(kVK_RightArrow), held.union(.command))
-            case .previousDisplay: return Shortcut(key: UInt16(kVK_LeftArrow), held.union(.command))
-            case .almostMaximize, .fullScreen: return nil
+            case .leftHalf: return Spec("Left Half", "rectangle.lefthalf.filled", half, box(0, 0, 0.5, 1), kVK_LeftArrow)
+            case .rightHalf: return Spec("Right Half", "rectangle.righthalf.filled", half, box(0.5, 0, 0.5, 1), kVK_RightArrow)
+            case .topHalf: return Spec("Top Half", "rectangle.tophalf.filled", half, box(0, 0, 1, 0.5), kVK_UpArrow)
+            case .bottomHalf: return Spec("Bottom Half", "rectangle.bottomhalf.filled", half, box(0, 0.5, 1, 0.5), kVK_DownArrow)
+            case .topLeft: return Spec("Top Left Quarter", "rectangle.inset.topleft.filled", corner, box(0, 0, 0.5, 0.5), kVK_ANSI_U)
+            case .topRight: return Spec("Top Right Quarter", "rectangle.inset.topright.filled", corner, box(0.5, 0, 0.5, 0.5), kVK_ANSI_I)
+            case .bottomLeft: return Spec("Bottom Left Quarter", "rectangle.inset.bottomleft.filled", corner, box(0, 0.5, 0.5, 0.5), kVK_ANSI_J)
+            case .bottomRight:
+                return Spec("Bottom Right Quarter", "rectangle.inset.bottomright.filled", corner, box(0.5, 0.5, 0.5, 0.5), kVK_ANSI_K)
+            case .firstThird: return Spec("First Third", "rectangle.leadingthird.inset.filled", column, box(0, 0, third, 1), kVK_ANSI_D)
+            case .centerThird: return Spec("Center Third", "rectangle.center.inset.filled", column, box(third, 0, third, 1), kVK_ANSI_F)
+            case .lastThird: return Spec("Last Third", "rectangle.trailingthird.inset.filled", column, box(2 * third, 0, third, 1), kVK_ANSI_G)
+            case .firstTwoThirds:
+                return Spec("First Two Thirds", "rectangle.leadingthird.inset.filled", column, box(0, 0, 2 * third, 1), kVK_ANSI_E)
+            case .lastTwoThirds:
+                return Spec("Last Two Thirds", "rectangle.trailingthird.inset.filled", column, box(third, 0, 2 * third, 1), kVK_ANSI_T)
+            case .maximize: return Spec("Maximize", "rectangle.inset.filled", fill, box(0, 0, 1, 1), kVK_Return)
+            case .almostMaximize: return Spec("Almost Maximize", "rectangle.center.inset.filled", fill, box(0.08, 0.08, 0.84, 0.84), nil)
+            case .maximizeHeight: return Spec("Maximize Height", "arrow.up.and.down.square", fill, box(0.3, 0, 0.4, 1), kVK_UpArrow, .shift)
+            case .center: return Spec("Center", "rectangle.center.inset.filled", ["middle"], box(0.25, 0.2, 0.5, 0.6), kVK_ANSI_C)
+            case .restore: return Spec("Restore", "arrow.uturn.backward.square", ["undo", "back", "original", "reset"], nil, kVK_Delete)
+            case .larger: return Spec("Make Larger", "plus.rectangle", ["grow", "bigger", "increase"], nil, kVK_ANSI_Equal)
+            case .smaller: return Spec("Make Smaller", "minus.rectangle", ["shrink", "decrease"], nil, kVK_ANSI_Minus)
+            case .nextDisplay:
+                return Spec("Next Display", "rectangle.righthalf.inset.filled.arrow.right", display, nil, kVK_RightArrow, .command)
+            case .previousDisplay:
+                return Spec("Previous Display", "rectangle.lefthalf.inset.filled.arrow.left", display, nil, kVK_LeftArrow, .command)
+            case .fullScreen: return Spec("Toggle Full Screen", "arrow.up.left.and.arrow.down.right", ["fullscreen"], nil, nil)
             }
         }
     }
 
     @MainActor static let commands: [Command] = Placement.allCases.map { placement in
-        Command(
-            id: "window." + placement.rawValue, title: placement.title, group: "Window", symbol: placement.symbol,
-            keywords: placement.keywords + ["window"], defaultShortcut: placement.defaultShortcut,
+        let spec = placement.spec
+        return Command(
+            id: "window." + placement.rawValue, title: spec.title, group: "Window", symbol: spec.symbol,
+            keywords: spec.keywords + ["window"], defaultShortcut: spec.key.map { Shortcut(key: UInt16($0), spec.extra.union([.control, .option])) },
             setting: Pref.windowManagement, run: { place(placement) })
     }
 

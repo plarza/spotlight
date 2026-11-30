@@ -159,7 +159,7 @@ enum Items {
     /// symbol in its group's colour.
     static func icon(_ command: Command) -> ItemIcon {
         let placement = command.id.hasPrefix("window.") ? WindowManager.Placement(rawValue: String(command.id.dropFirst(7))) : nil
-        return placement?.glyph.map(ItemIcon.layout) ?? .tile(command.symbol, tint(command.group))
+        return placement?.spec.glyph.map(ItemIcon.layout) ?? .tile(command.symbol, tint(command.group))
     }
 
     /// Each group of commands has a colour, the way macOS colours actions.

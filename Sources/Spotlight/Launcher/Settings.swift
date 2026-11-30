@@ -48,44 +48,29 @@ enum SettingsSection: String, CaseIterable {
     case mouse = "Mouse", capture = "Capture", awake = "Keep Awake", shortcuts = "Shortcuts", permissions = "Permissions"
     case general = "General"
 
-    var symbol: String {
+    /// Its symbol and colour, the way macOS colours settings.
+    var look: (symbol: String, tint: NSColor) {
         switch self {
-        case .launcher: return "magnifyingglass"
-        case .clipboard: return "doc.on.clipboard"
-        case .files: return "doc.text.magnifyingglass"
-        case .tools: return "function"
-        case .emoji: return "face.smiling"
-        case .switcher: return "square.on.square"
-        case .windows: return "macwindow"
-        case .layout: return "rectangle.split.2x1"
-        case .dock: return "dock.rectangle"
-        case .spaces: return "rectangle.split.3x1"
-        case .mouse: return "computermouse"
-        case .capture: return "camera.viewfinder"
-        case .awake: return "cup.and.saucer"
-        case .shortcuts: return "command"
-        case .permissions: return "lock.shield"
-        case .general: return "gearshape"
+        case .launcher: ("magnifyingglass", .systemBlue)
+        case .clipboard: ("doc.on.clipboard", .systemTeal)
+        case .files: ("doc.text.magnifyingglass", .systemBlue)
+        case .tools: ("function", .systemOrange)
+        case .emoji: ("face.smiling", .systemYellow)
+        case .switcher: ("square.on.square", .systemIndigo)
+        case .windows: ("macwindow", .systemIndigo)
+        case .layout: ("rectangle.split.2x1", .systemIndigo)
+        case .dock: ("dock.rectangle", .systemPurple)
+        case .spaces: ("rectangle.split.3x1", .systemPurple)
+        case .mouse: ("computermouse", .systemGray)
+        case .capture: ("camera.viewfinder", .systemPink)
+        case .awake: ("cup.and.saucer", .systemBrown)
+        case .shortcuts: ("command", .systemGray)
+        case .permissions: ("lock.shield", .systemGreen)
+        case .general: ("gearshape", .systemGray)
         }
     }
 
-    var tint: NSColor {
-        switch self {
-        case .launcher, .files: return .systemBlue
-        case .clipboard: return .systemTeal
-        case .tools: return .systemOrange
-        case .emoji: return .systemYellow
-        case .switcher, .windows, .layout: return .systemIndigo
-        case .dock, .spaces: return .systemPurple
-        case .mouse: return .systemGray
-        case .capture: return .systemPink
-        case .awake: return .systemBrown
-        case .shortcuts, .general: return .systemGray
-        case .permissions: return .systemGreen
-        }
-    }
-
-    var icon: ItemIcon { .tile(symbol, tint) }
+    var icon: ItemIcon { .tile(look.symbol, look.tint) }
 }
 
 enum Settings {
@@ -101,7 +86,7 @@ enum Settings {
         add(.keys("launcher.open", "Launcher", .launcher))
         add(.flag("launcher.recent", "Suggest What You Use Most", "Under the bar when you press ↓", .launcher, key: Pref.launcherShowRecent))
         add(S(id: "launcher.engine", title: "Search the Web With", detail: "Where “Search the web” goes", section: .launcher,
-              kind: .choice(key: Pref.launcherSearchEngine.key, options: SearchEngine.allCases.map { ($0.name, AnyHashable($0.rawValue)) }),
+              kind: .choice(key: Pref.launcherSearchEngine.key, options: SearchEngine.allCases.map { ($0.site.name, AnyHashable($0.rawValue)) }),
               keywords: ["google", "duckduckgo", "kagi", "engine"]))
         add(.flag("launcher.uninstaller", "Uninstaller", "“uninstall zoom” removes an app with its leftovers", .launcher, key: Pref.uninstaller))
         add(S(id: "launcher.aliases", title: "Aliases", detail: "Short names that find an entry first", section: .launcher,
@@ -375,7 +360,7 @@ final class SettingsScreen: Screen {
 final class SettingsSectionScreen: Screen {
     let section: SettingsSection
     var title: String { section.rawValue }
-    var symbol: String { section.symbol }
+    var symbol: String { section.look.symbol }
 
     init(section: SettingsSection) { self.section = section }
 
