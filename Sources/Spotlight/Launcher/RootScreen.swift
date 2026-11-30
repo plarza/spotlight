@@ -194,7 +194,7 @@ final class RootScreen: Screen {
             // What you pick decides between close matches; it never lifts a
             // poor match over an exact one.
             let lift = memory.boost(entry.id, query: text)
-            score = score >= 1 ? score + lift * 0.2 : min(score + lift * 0.45, 0.99)
+            score = score >= 1 ? score + lift * 0.2 : score + (0.99 - score) * lift / (lift + 0.3)
             scored.append((entry, score))
         }
         scored.sort { $0.1 > $1.1 }
