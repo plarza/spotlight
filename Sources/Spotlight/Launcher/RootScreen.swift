@@ -100,8 +100,6 @@ final class RootScreen: Screen {
         _ = await defined
         let clipped = await found
         guard !Task.isCancelled else { return nil }
-        // A definition found meanwhile is an answer: no files under it.
-        if filesWanted(query) == nil { hits = nil }
         return sections(query, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) })
     }
 
@@ -113,17 +111,15 @@ final class RootScreen: Screen {
         query.count >= 3 && query.allSatisfy(\.isLetter)
     }
 
-    /// The files to look for: asked for ("file readme", first), or a
-    /// plain search that is not an answer or a path (a few, before the
-    /// fallbacks).
+    /// The files to look for: asked for ("file readme", first), or for a
+    /// plain search that is not a path, a few, shown unless there is an
+    /// answer.
     private func filesWanted(_ query: String) -> (text: String, limit: Int, first: Bool)? {
         guard Pref.files.value, case .ready = FileIndex.shared.state else { return nil }
         if let files = Intents.stripped(query, prefixes: ["file ", "files ", "find ", "folder "], suffixes: []), !files.isEmpty {
             return (files, 12, true)
         }
-        guard Pref.filesInLauncher.value, query.count >= 3, !query.hasPrefix("/"), !query.hasPrefix("~"),
-              (Pref.calculator.value ? Calculator.evaluate(query) : nil) == nil, ColorValue.parse(query) == nil,
-              Definitions.intent(query).flatMap({ Definitions.known($0) ?? nil }) == nil else { return nil }
+        guard Pref.filesInLauncher.value, query.count >= 3, !query.hasPrefix("/"), !query.hasPrefix("~") else { return nil }
         return (query, 5, false)
     }
 
@@ -184,7 +180,7 @@ final class RootScreen: Screen {
         sections.append(ResultSection(title: "Use “\(query.count > 30 ? query.prefix(30) + "…" : query)” with…", items: fallbacks))
 
         // Files, from the index: first when asked for, else before the fallbacks.
-        if let (wanted, hits) = files {
+        if let (wanted, hits) = files, wanted.first || answers.isEmpty {
             let section = ResultSection(title: "Files", items: hits.map(Items.file) + [
                 Items.more("Search files for “\(wanted.text)”", symbol: "doc.text.magnifyingglass") { .push(FilesScreen(query: wanted.text)) }])
             sections.insert(section, at: wanted.first ? 0 : sections.count - 1)
