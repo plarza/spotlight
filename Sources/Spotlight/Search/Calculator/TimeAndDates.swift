@@ -130,7 +130,7 @@ enum TimeZones {
     private static func time(_ text: String) -> (Int, Int, String)? {
         if text.hasPrefix("noon") { return (12, 0, String(text.dropFirst(4))) }
         if text.hasPrefix("midnight") { return (0, 0, String(text.dropFirst(8))) }
-        guard let match = text.firstMatch(of: /^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|a|p)?(?=\s|$)/) else { return nil }
+        guard let match = text.firstMatch(of: Patterns.clock) else { return nil }
         guard var hour = Int(match.1) else { return nil }
         let minute = match.2.flatMap { Int($0) } ?? 0
         let meridiem = match.3.map(String.init)
@@ -155,12 +155,12 @@ enum DateMath {
             return Calculator.Result(value: now, question: "Unix time now", plain: now, label: "Date")
         }
         // A timestamp: ten digits of seconds, or thirteen of milliseconds.
-        if let match = lower.wholeMatch(of: /(?:unix\s+)?(\d{10}|\d{13})(?:\s+(?:to|in|as)\s+date)?/), let number = Double(match.1) {
+        if let match = lower.wholeMatch(of: Patterns.timestamp), let number = Double(match.1) {
             let date = Date(timeIntervalSince1970: match.1.count == 13 ? number / 1000 : number)
             return Calculator.Result(value: long(date, time: true), question: "\(match.1) =", plain: ISO8601DateFormatter().string(from: date), label: "Date")
         }
         // "days until christmas", "weeks since 1 jan 2020"
-        if let match = lower.wholeMatch(of: /(?:how many\s+)?(days|weeks|months|years|hours|minutes|time|how long)\s+(until|till|til|to|since|from|before)\s+(.+)/) {
+        if let match = lower.wholeMatch(of: Patterns.between) {
             guard let date = parseDate(String(match.3)) else { return nil }
             let unit = String(match.1)
             return between(Date(), date, unit: unit, question: text)
@@ -172,15 +172,15 @@ enum DateMath {
         }
         if let date = holiday(lower) { return describe(date, question: text) }
         // "today + 3 weeks", "in 3 days", "3 weeks from now", "90 days ago"
-        if let match = lower.wholeMatch(of: /(today|now|tomorrow|yesterday)\s*([+-])\s*(.+)/),
+        if let match = lower.wholeMatch(of: Patterns.offset),
            let base = parseDate(String(match.1)), let span = duration(String(match.3)) {
             let date = Calendar.current.date(byAdding: span.scaled(match.2 == "-" ? -1 : 1), to: base) ?? base
             return describe(date, question: text)
         }
-        if let match = lower.wholeMatch(of: /in\s+(.+)/), let span = duration(String(match.1)) {
+        if let match = lower.wholeMatch(of: Patterns.inSpan), let span = duration(String(match.1)) {
             return describe(Calendar.current.date(byAdding: span, to: Date()) ?? Date(), question: text, time: span.hour != nil || span.minute != nil)
         }
-        if let match = lower.wholeMatch(of: /(.+?)\s+(from now|from today|later|ago|before now|earlier)/), let span = duration(String(match.1)) {
+        if let match = lower.wholeMatch(of: Patterns.relative), let span = duration(String(match.1)) {
             let sign = ["ago", "before now", "earlier"].contains(String(match.2)) ? -1 : 1
             let date = Calendar.current.date(byAdding: span.scaled(sign), to: Date()) ?? Date()
             return describe(date, question: text, time: span.hour != nil || span.minute != nil)
@@ -250,7 +250,7 @@ enum DateMath {
     static func duration(_ text: String) -> DateComponents? {
         var components = DateComponents()
         var any = false
-        for match in text.matches(of: /(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w|fortnights?|months?|mos?|years?|yrs?|y)\b/) {
+        for match in text.matches(of: Patterns.span) {
             let words = ["a": 1.0, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10]
             guard let amount = Double(match.1) ?? words[String(match.1)] else { continue }
             let unit = String(match.2)
@@ -269,7 +269,7 @@ enum DateMath {
             }
         }
         // Everything typed must have been understood.
-        let leftover = text.replacing(/(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w|fortnights?|months?|mos?|years?|yrs?|y)\b/, with: "")
+        let leftover = text.replacing(Patterns.span, with: "")
             .replacingOccurrences(of: "and", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ,+"))
         return any && leftover.isEmpty ? components : nil
     }
@@ -333,4 +333,16 @@ private extension DateComponents {
         c.second = c.second.map { $0 * sign }
         return c
     }
+}
+
+/// The patterns the date and time answers read, made once: a regex literal is parsed again
+/// every time it is evaluated, and these run on every keystroke.
+private enum Patterns {
+    nonisolated(unsafe) static let clock = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|a|p)?(?=\s|$)/
+    nonisolated(unsafe) static let timestamp = /(?:unix\s+)?(\d{10}|\d{13})(?:\s+(?:to|in|as)\s+date)?/
+    nonisolated(unsafe) static let between = /(?:how many\s+)?(days|weeks|months|years|hours|minutes|time|how long)\s+(until|till|til|to|since|from|before)\s+(.+)/
+    nonisolated(unsafe) static let offset = /(today|now|tomorrow|yesterday)\s*([+-])\s*(.+)/
+    nonisolated(unsafe) static let inSpan = /in\s+(.+)/
+    nonisolated(unsafe) static let relative = /(.+?)\s+(from now|from today|later|ago|before now|earlier)/
+    nonisolated(unsafe) static let span = /(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w|fortnights?|months?|mos?|years?|yrs?|y)\b/
 }
