@@ -48,7 +48,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 
 | Feature | What it does |
 | --- | --- |
-| Window switcher | ⌘Tab through every window on every Space, most recently used first, with a live preview of each. Apps with no window come last. The ✕ on a card closes that window (or quits a windowless app). |
+| Window switcher | ⌘Tab through every window on every Space in the order Windows' Alt-Tab keeps: the window you are in, then the rest by when they were last brought to the front, with a live preview of each. Focus follows mouse moving the keyboard does not reorder it; a minimized window or a hidden app's go last. Apps with no window come last. The ✕ on a card closes that window (or quits a windowless app). |
 | Window management | Halves (press again for ⅔ and ⅓), quarters, thirds, maximize, center, other displays, restore: ⌃⌥ with arrows and letters, or from the launcher. |
 | Green-button maximize | The green button fills the screen instead of going full screen; it shares Restore's memory. |
 | Instant Space switching | Changes Spaces with no slide animation: by shortcut (⌃← ⌃→ ⌃1–9) and by trackpad swipe. |
@@ -96,6 +96,12 @@ CPU they took; run it on two builds to see what a change did. It reads your
 settings, history and file index and writes none of them. `--bench --render
 <folder>` saves pictures of the launcher's screens, drawn off screen;
 `--bench --ocr <picture>` times reading the text in a picture.
+
+`Tests/switcher.sh` checks the switcher's order end to end: it builds the
+app, which opens real windows in two helper apps, brings them forward,
+switches, minimizes and hides them, and checks after each step that ⌘Tab
+lists them as Windows' Alt-Tab would. It takes about 20 seconds, with the
+helper windows on screen.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
 emoji list and CLDR's English keywords; see the script for the sources.
