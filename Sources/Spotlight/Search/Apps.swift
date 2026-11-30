@@ -18,7 +18,9 @@ import CoreServices
         var id: String { "app:" + path }
     }
 
-    private(set) var apps: [App] = []
+    private(set) var apps: [App] = [] { didSet { generation += 1 } }
+    /// Counts the scans that changed the list.
+    @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private var stream: FSEventStreamRef?
     /// FSEvents delivers on a queue.
     @ObservationIgnored private let events = DispatchQueue(label: "apps", qos: .utility)

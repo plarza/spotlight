@@ -32,15 +32,21 @@ final class RootScreen: Screen {
         }
     }
 
-    /// Settings panes, settings and commands; apps are read from the
-    /// catalog as it is, so ones it finds while the launcher is open show.
+    /// Everything findable by name, with the apps as the catalog had them.
     private var entries: [Entry] = []
+    private var catalogGeneration = -1
 
-    /// Gathers what can be found besides apps: cheap, and done each time the
-    /// launcher opens, since what is available changes with the settings.
+    /// Gathers what can be found: cheap, and done each time the launcher
+    /// opens, since what is available changes with the settings, and again
+    /// when the catalog changes, so apps it finds while the launcher is open
+    /// (just after login) show.
     func prepare() {
         var entries: [Entry] = []
         let memory = LauncherMemory.shared
+        catalogGeneration = AppCatalog.shared.generation
+        for app in AppCatalog.shared.apps where !memory.isHidden(app.id) {
+            entries.append(Entry(id: app.id, names: app.names) { Items.app(app) })
+        }
         for pane in SettingsPanes.all where !memory.isHidden(pane.item) {
             entries.append(Entry(id: pane.item, names: [pane.name, Fuzzy.Name("Settings " + pane.name.text)]) { Items.pane(pane) })
         }
@@ -67,12 +73,12 @@ final class RootScreen: Screen {
         self.entries = entries
     }
 
-    /// Every app not hidden, then everything else.
+    /// The entries, made again if the catalog changed since.
     private var all: [Entry] {
-        if entries.isEmpty { prepare() }
-        let memory = LauncherMemory.shared
-        return AppCatalog.shared.apps.filter { !memory.isHidden($0.id) }.map { app in Entry(id: app.id, names: app.names) { Items.app(app) } }
-            + entries
+        // Read for observation: a scan that finds apps searches again.
+        _ = AppCatalog.shared.apps
+        if catalogGeneration != AppCatalog.shared.generation { prepare() }
+        return entries
     }
 
     // MARK: Results
