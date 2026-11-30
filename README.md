@@ -69,7 +69,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 
 ## Build
 
-Needs macOS 27 and Xcode 27.
+Needs macOS 27 and Xcode 27.2 (Swift 6.4).
 
 ```sh
 ./build.sh           # build/Spotlight.app
@@ -88,10 +88,13 @@ Settings live in the launcher: type "spotlight settings" or press ⌘, in it
 mouse", "gap") to change it where it is. The menu-bar icon
 opens the launcher. `Spotlight --settings` opens settings at launch. `Spotlight --query "5 mi in km"
 "define serendipity"` prints what the launcher shows for each search and
-exits: the real search, end to end, without the window. `Spotlight --bench`
-times the search, the file index and the drawing, and reports the memory and
-CPU they took; run it on two builds to see what a change did. It reads your
-settings, history and file index and writes none of them. `--bench --render
+exits: the real search, end to end, without the window, including what
+arrives later (files, definitions, rates). `Spotlight --bench` times the
+search, the file index (built from /Applications, /System/Applications and
+/System/Library/Frameworks, the same on every Mac) and the drawing, and
+reports the memory and CPU they took; run it on two builds to see what a
+change did. It reads your settings, history and file index and writes none
+of them. `--bench --render
 <folder>` saves pictures of the launcher's screens, drawn off screen;
 `--bench --ocr <picture>` times reading the text in a picture.
 
@@ -128,6 +131,17 @@ granted, and stops it when either changes. A feature that is off holds
 nothing. Anything a feature takes from the system (a system shortcut, the
 Dock's auto-hide, a mouse's acceleration) it gives back when it stops, and a
 note on disk lets the next launch give it back after a crash.
+
+A launcher screen gives its results at once, and fuller ones a moment later
+from work done off the main thread (files, definitions, clipboard text),
+cancelled as soon as you type on. Whatever the results were made from is
+observed: a clip copied, an app installed, rates arriving or the index
+growing search again while the launcher is open.
+
+Everything runs on the main actor unless it says otherwise, and the
+compiler checks it (Swift 6). What runs elsewhere is marked: the file index
+build and its searches, dictionary lookups, OCR, window previews, the
+window watcher, and the input taps, each on a thread of its own.
 
 One accessibility observer per app, on one thread, serves the switcher's
 history, its cards and quit on close.
