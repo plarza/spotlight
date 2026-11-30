@@ -13,15 +13,17 @@ what you type for what it means before matching names:
 | Type | Get |
 | --- | --- |
 | `12% of 80`, `2^10`, `sqrt(2)`, `80 + 20%` | the answer |
-| `5 ft 11 in in cm`, `100 f to c`, `60 mph`, `1 GB in MiB` | conversions; a lone measurement is shown in the other system |
+| `5 ft 11 in in cm`, `100 f to c`, `60 mph`, `300 kWh / 5 h` | conversions; a lone measurement is shown in the other system, and units that work out to another are named as it (60 kW) |
 | `€50`, `100 usd in yen`, `0.5 btc` | money and crypto at live rates; a lone amount in your currency |
 | `0xff in binary`, `255 in hex` | number bases |
 | `time in tokyo`, `3pm london in new york` | time zones |
-| `days until christmas`, `today + 3 weeks`, `1700000000` | dates and timestamps |
+| `days until christmas`, `today + 3 weeks`, `friday 5pm`, `1700000000` | dates and timestamps |
+| `100 usd to yen * 10`, `(christmas - today) in weeks`, `3pm london in tokyo + 2h`, `0xff in binary * 2` | any of these chained: every answer is a value the next operation takes, and what follows a conversion works on what it gave |
 | `define serendipity`, `ephemeral meaning`, `define serindipity` | the definition, spelling forgiven |
 | `#ff5733`, `rgb(10, 20, 30)` | the color in every notation |
 | `quit safari`, `force quit zoom`, `restart finder`, `uninstall spotify` | the app, acted on |
-| `awake 2h`, `awake until 5pm`, `awake off` | keep the Mac awake |
+| `quit slack, zoom and discord`, `quit all except safari`, `hide others` | several apps at once |
+| `awake 2h`, `awake 1h 30m`, `awake until 3pm tokyo`, `awake off` | keep the Mac awake |
 | `:heart`, `emoji party` | emoji inline |
 | `clip invoice` | clipboard history inline |
 | `file readme`, `spotlight readme` | files from the index |

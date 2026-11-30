@@ -115,6 +115,31 @@ enum Items {
                     actions: [LauncherAction(title, symbol: symbol, perform: action)], learns: false)
     }
 
+    /// One verb for several apps: "Quit Slack, Zoom and Discord".
+    static func appVerb(_ kind: String, _ apps: [AppCatalog.App]) -> Item? {
+        if apps.count == 1 { return appVerb(kind, apps[0]) }
+        let items = apps.compactMap { appVerb(kind, $0) }
+        guard !items.isEmpty, let first = items.first?.primary else { return nil }
+        let names = apps.filter { app in items.contains { $0.id.hasSuffix(":" + app.path) } }.map(\.name)
+        let verb: String
+        switch kind {
+        case "quit": verb = "Quit"
+        case "forceQuit": verb = "Force Quit"
+        case "restart": verb = "Restart"
+        case "hide": verb = "Hide"
+        default: return nil
+        }
+        let joined = names.count > 4 ? "\(names.count) Apps" : ListFormatter.localizedString(byJoining: names)
+        let title = "\(verb) \(joined)"
+        let actions = items.compactMap(\.primary)
+        return Item(id: "verb:\(kind):" + apps.map(\.path).joined(separator: "|"), title: title,
+                    subtitle: names.count > 4 ? names.joined(separator: ", ") : "\(names.count) apps",
+                    icon: .file(apps[0].path), actions: [LauncherAction(title, symbol: first.symbol) {
+            for action in actions { _ = action.perform() }
+            return .close
+        }], learns: false)
+    }
+
     // MARK: System Settings and commands
 
     static func pane(_ pane: SettingsPanes.Pane) -> Item {

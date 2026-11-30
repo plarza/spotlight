@@ -306,7 +306,9 @@ enum Intents {
     }
 
     /// "quit safari", "kill zoom", "restart finder", "hide slack",
-    /// "uninstall spotify", "reveal xcode".
+    /// "uninstall spotify", "reveal xcode". Quitting, hiding and restarting
+    /// take several apps at once ("quit slack, zoom and discord") or all of
+    /// them ("quit all", "quit everything except safari", "hide others").
     static func appVerbs(_ text: String, apps: [AppCatalog.App]) -> [Item] {
         let lower = text.lowercased()
         let verbs: [(String, String)] = [
@@ -324,11 +326,48 @@ enum Intents {
             return []
         }
         if kind == "uninstall", !Pref.bool(Pref.uninstaller) { return [] }
-        let query = Fuzzy.Query(name)
-        let candidates = apps.filter { kind == "uninstall" || kind == "reveal" || RunningApps.isRunning($0.path) }
-        let scored = candidates.map { app in (app, app.names.map { Fuzzy.score(query, $0) }.max() ?? 0) }
-            .filter { $0.1 >= 0.5 }.sorted { $0.1 > $1.1 }.prefix(3)
-        return scored.compactMap { app, _ in Items.appVerb(kind, app) }
+        let running = kind != "uninstall" && kind != "reveal"
+        let candidates = apps.filter { !running || RunningApps.isRunning($0.path) }
+        func matches(_ name: String) -> [(AppCatalog.App, Double)] {
+            let query = Fuzzy.Query(name)
+            return candidates.map { app in (app, app.names.map { Fuzzy.score(query, $0) }.max() ?? 0) }
+                .filter { $0.1 >= 0.5 }.sorted { $0.1 > $1.1 }
+        }
+        let single = matches(name).prefix(3)
+        guard running else { return single.compactMap { app, _ in Items.appVerb(kind, app) } }
+
+        // "all", "everything", "others", and what to leave: "all except safari".
+        if let found = name.wholeMatch(of: /(?i)(?:all(?: apps)?|everything|every app|(?:the )?others|other apps)(?:\s+(?:except|but|apart from|other than|besides)\s+(.+))?/) {
+            var kept = Set(found.1.map { list(String($0)).compactMap { matches($0).first?.0.path } } ?? [])
+            // "Others" are the apps other than the one in front.
+            if name.lowercased().contains("other"), let front = NSWorkspace.shared.frontmostApplication?.bundleURL?.path { kept.insert(front) }
+            let targets = candidates.filter { app in
+                guard let process = RunningApps.app(at: app.path), process.activationPolicy == .regular,
+                      process.processIdentifier != ProcessInfo.processInfo.processIdentifier, !kept.contains(app.path) else { return false }
+                // Finder only hides; it is not quit.
+                return kind == "hide" || app.bundleID != "com.apple.finder"
+            }
+            guard !targets.isEmpty, let item = Items.appVerb(kind, targets) else { return [] }
+            return [item] + single.compactMap { app, _ in Items.appVerb(kind, app) }
+        }
+
+        // A list: "safari, slack and zoom". A name that is itself a good
+        // match ("Pages & Numbers") stays one app.
+        let names = list(name)
+        if names.count > 1, (single.first?.1 ?? 0) < 0.9 {
+            var targets: [AppCatalog.App] = []
+            for part in names {
+                guard let app = matches(part).first?.0 else { continue }
+                if !targets.contains(where: { $0.path == app.path }) { targets.append(app) }
+            }
+            if targets.count > 1, let item = Items.appVerb(kind, targets) { return [item] }
+        }
+        return single.compactMap { app, _ in Items.appVerb(kind, app) }
+    }
+
+    /// "safari, slack and zoom" → ["safari", "slack", "zoom"].
+    private static func list(_ text: String) -> [String] {
+        text.split(separator: /\s*(?:,|&|\+|\band\b)\s*/).map { String($0).trimmed }.filter { !$0.isEmpty }
     }
 
     /// A web address or a bare domain: "github.com", "https://x.com/y".
