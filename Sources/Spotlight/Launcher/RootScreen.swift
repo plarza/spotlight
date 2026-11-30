@@ -192,7 +192,10 @@ final class RootScreen: Screen {
             }
             guard score > 0 else { continue }
             // What you pick decides between close matches; it never lifts a
-            // poor match over an exact one.
+            // poor match over an exact one. Below an exact name the lift
+            // closes part of the gap to it, more the more it was picked,
+            // so two well-learned matches still keep their order instead
+            // of meeting at the same ceiling.
             let lift = memory.boost(entry.id, query: text)
             score = score >= 1 ? score + lift * 0.2 : score + (0.99 - score) * lift / (lift + 0.3)
             scored.append((entry, score))
