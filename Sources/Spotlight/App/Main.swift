@@ -185,7 +185,9 @@ enum QueryTool {
             model.reset(to: [RootScreen.shared])
             model.setQuery(query)
             // The fuller results, and answers waiting on rates.
-            CLI.wait(upTo: 10) { model.pending == nil && !Rates.shared.fetching }
+            CLI.wait(upTo: 10) {
+                model.pending == nil && !model.sections.contains { $0.items.contains { $0.answer?.value == "…" } }
+            }
             for section in model.sections {
                 if let title = section.title { print("  [\(title)]") }
                 for item in section.items.prefix(6) {

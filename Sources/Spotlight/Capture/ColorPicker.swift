@@ -10,15 +10,18 @@ enum ColorPicker {
         let sampler = NSColorSampler()
         self.sampler = sampler
         Overlay.isPresenting = true
-        sampler.show { color in
-            Self.sampler = nil
-            Overlay.isPresenting = false
-            guard let color, let rgb = color.usingColorSpace(.sRGB) else { return }
-            let text = format(rgb, as: Pref.colorFormat.value)
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            Toast.show("Copied \(text)", color: rgb)
-        }
+        // The sampler answers on the main thread.
+        sampler.show { color in MainActor.assumeIsolated { picked(color) } }
+    }
+
+    private static func picked(_ color: NSColor?) {
+        sampler = nil
+        Overlay.isPresenting = false
+        guard let color, let rgb = color.usingColorSpace(.sRGB) else { return }
+        let text = format(rgb, as: Pref.colorFormat.value)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        Toast.show("Copied \(text)", color: rgb)
     }
 
     static func format(_ color: NSColor, as format: String) -> String {

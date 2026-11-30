@@ -318,7 +318,7 @@ private struct ResultGrid: View {
     /// Where each section's cells are in the content, kept as they are laid
     /// out; not state, since nothing is drawn from it.
     @State private var geometry = Geometry()
-    private static let space = "grid"
+    private nonisolated static let space = "grid"
 
     final class Geometry {
         var frames: [Int: CGRect] = [:]
