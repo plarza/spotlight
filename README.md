@@ -13,15 +13,17 @@ what you type for what it means before matching names:
 | Type | Get |
 | --- | --- |
 | `12% of 80`, `2^10`, `sqrt(2)`, `80 + 20%` | the answer |
-| `5 ft 11 in in cm`, `100 f to c`, `60 mph`, `1 GB in MiB` | conversions; a lone measurement is shown in the other system |
+| `5 ft 11 in in cm`, `100 f to c`, `60 mph`, `300 kWh / 5 h` | conversions; a lone measurement is shown in the other system, and units that work out to another are named as it (60 kW) |
 | `€50`, `100 usd in yen`, `0.5 btc` | money and crypto at live rates; a lone amount in your currency |
 | `0xff in binary`, `255 in hex` | number bases |
 | `time in tokyo`, `3pm london in new york` | time zones |
-| `days until christmas`, `today + 3 weeks`, `1700000000` | dates and timestamps |
+| `days until christmas`, `today + 3 weeks`, `friday 5pm`, `1700000000` | dates and timestamps |
+| `100 usd to yen * 10`, `(christmas - today) in weeks`, `3pm london in tokyo + 2h`, `0xff in binary * 2` | any of these chained: every answer is a value the next operation takes, and what follows a conversion works on what it gave |
 | `define serendipity`, `ephemeral meaning`, `define serindipity` | the definition, spelling forgiven |
 | `#ff5733`, `rgb(10, 20, 30)` | the color in every notation |
 | `quit safari`, `force quit zoom`, `restart finder`, `uninstall spotify` | the app, acted on |
-| `awake 2h`, `awake until 5pm`, `awake off` | keep the Mac awake |
+| `quit slack, zoom and discord`, `quit all except safari`, `hide others` | several apps at once |
+| `awake 2h`, `awake 1h 30m`, `awake until 3pm tokyo`, `awake off` | keep the Mac awake |
 | `:heart`, `emoji party` | emoji inline |
 | `clip invoice` | clipboard history inline |
 | `file readme`, `spotlight readme` | files from the index |
@@ -46,7 +48,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 
 | Feature | What it does |
 | --- | --- |
-| Window switcher | ⌘Tab through every window on every Space, most recently used first, with a live preview of each. Apps with no window come last. The ✕ on a card closes that window (or quits a windowless app). |
+| Window switcher | ⌘Tab through every window on every Space in the order Windows' Alt-Tab keeps: the window you are in, then the rest by when they were last brought to the front, with a live preview of each. Focus follows mouse moving the keyboard does not reorder it; a minimized window or a hidden app's go last. Apps with no window come last. The ✕ on a card closes that window (or quits a windowless app). |
 | Window management | Halves (press again for ⅔ and ⅓), quarters, thirds, maximize, center, other displays, restore: ⌃⌥ with arrows and letters, or from the launcher. |
 | Green-button maximize | The green button fills the screen instead of going full screen; it shares Restore's memory. |
 | Instant Space switching | Changes Spaces with no slide animation: by shortcut (⌃← ⌃→ ⌃1–9) and by trackpad swipe. |
@@ -99,6 +101,12 @@ of them. `--bench --render
 `--bench --ocr <picture>` times reading the text in a picture;
 `--bench --webp <file>` times encoding a screenshot of the main display and
 writes it to the file.
+
+`Tests/switcher.sh` checks the switcher's order end to end: it builds the
+app, which opens real windows in two helper apps, brings them forward,
+switches, minimizes and hides them, and checks after each step that ⌘Tab
+lists them as Windows' Alt-Tab would. It takes about 20 seconds, with the
+helper windows on screen.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
 emoji list and CLDR's English keywords; see the script for the sources.

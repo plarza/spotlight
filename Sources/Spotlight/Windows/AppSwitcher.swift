@@ -192,7 +192,6 @@ final class AppSwitcher: Feature {
         // The window server answers at once, whatever the apps are doing.
         server = WindowServer.windows()
         frontWindow = currentWindow()
-        if let frontWindow { WindowWatcher.shared.touch(frontWindow) }
         answered = []
 
         list(apps, session: session)
@@ -246,8 +245,8 @@ final class AppSwitcher: Feature {
         }
     }
 
-    /// The cards for what is known now: windows most recently used first,
-    /// then apps with no window.
+    /// The cards for what is known now: the window with the keyboard, then
+    /// windows most recently brought forward first, then apps with no window.
     private func cards() -> [SwitcherModel.Entry] {
         let stacking = Dictionary(server.enumerated().map { ($1.id, $0) }) { first, _ in first }
         let history = Dictionary(WindowWatcher.shared.recent.enumerated().map { ($1, $0) }) { first, _ in first }
@@ -271,6 +270,12 @@ final class AppSwitcher: Feature {
             if a != b { return a < b }
             // Never focused since Spotlight started: front to back.
             return stacking[left.window!.id]! < stacking[right.window!.id]!
+        }
+        // The window with the keyboard leads even when it was never brought
+        // forward (focus follows mouse gives the keyboard without raising),
+        // so the first press goes to the window used before it.
+        if let index = windows.firstIndex(where: { $0.window?.id == frontWindow }), index > 0 {
+            windows.insert(windows.remove(at: index), at: 0)
         }
         return windows + windowless
     }

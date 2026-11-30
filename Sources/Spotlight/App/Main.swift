@@ -12,6 +12,12 @@ enum Main {
             QueryTool.run(Array(CommandLine.arguments[(index + 1)...]))
             exit(0)
         }
+        if let index = CommandLine.arguments.firstIndex(of: "--check-switcher"), CommandLine.arguments.indices.contains(index + 1) {
+            SwitcherCheck.run(report: CommandLine.arguments[index + 1])
+        }
+        if CommandLine.arguments.contains("--window-host") {
+            WindowHostTool.run()
+        }
         if CommandLine.arguments.contains("--bench") {
             Bench.run()
             exit(0)

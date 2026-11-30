@@ -1,22 +1,20 @@
 import Foundation
 
 /// Exchange rates for currencies and the main cryptocurrencies, fetched when
-/// money is first asked about and kept for a few hours. A search that read
-/// them searches again when they arrive.
-@Observable final class Rates {
+/// money is first asked about and kept for a few hours.
+final class Rates {
     static let shared = Rates()
 
-    nonisolated struct Table: Codable, Sendable {
+    nonisolated struct Table: Codable {
         /// Units of each currency per US dollar.
         var perDollar: [String: Double]
         var fetched: Date
     }
 
     private(set) var table: Table?
-    @ObservationIgnored private var fetching = false
-    /// After a failed fetch (offline), none until this, doubling each time.
-    @ObservationIgnored private var retryAt = Date.distantPast
-    @ObservationIgnored private var failures = 0
+    private var fetching = false
+    /// Called on the main thread when fresh rates arrive.
+    var onUpdate: [() -> Void] = []
 
     private init() {
         table = Store.load(Table.self, from: "rates.json")
@@ -27,32 +25,28 @@ import Foundation
     /// Fetches if what is held is old. Only when money is asked about, and
     /// only if allowed in Settings.
     func refreshIfNeeded() {
-        guard isStale, !fetching, Date() >= retryAt, Pref.calculatorRates.value else { return }
+        guard isStale, !fetching, Pref.calculatorRates.value else { return }
         fetching = true
-        Task {
-            defer { fetching = false }
-            guard let table = await Self.fetch() else {
-                failures += 1
-                retryAt = Date().addingTimeInterval(min(3600, 15 * pow(2, Double(failures))))
-                return
+        Task.detached(priority: .utility) {
+            let table = await Self.fetch()
+            await MainActor.run {
+                self.fetching = false
+                guard let table else { return }
+                self.table = table
+                Store.save(table, to: "rates.json")
+                self.onUpdate.forEach { $0() }
             }
-            failures = 0
-            self.table = table
-            Store.save(table, to: "rates.json")
         }
     }
 
-    nonisolated static let crypto: [String: String] = [
+    static let crypto: [String: String] = [
         "BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana", "DOGE": "dogecoin", "LTC": "litecoin", "XRP": "ripple",
         "ADA": "cardano", "BNB": "binancecoin", "DOT": "polkadot", "AVAX": "avalanche-2", "USDT": "tether",
         "USDC": "usd-coin", "TRX": "tron", "TON": "the-open-network", "LINK": "chainlink", "XMR": "monero",
     ]
 
-    @concurrent private nonisolated static func fetch() async -> Table? {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: configuration)
+    private static func fetch() async -> Table? {
+        let session = URLSession(configuration: .ephemeral)
         guard let url = URL(string: "https://open.er-api.com/v6/latest/USD"),
               let (data, _) = try? await session.data(from: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -132,8 +126,26 @@ enum Money {
         if Rates.crypto[code] != nil || code == "SAT" {
             return Calculator.format(value, significant: 8) + " " + code
         }
-        // Fractions of a cent are shown, up to six places.
-        let tiny = abs(value) < 0.01 && value != 0
-        return tiny ? value.formatted(.currency(code: code).precision(.fractionLength(2...6))) : value.formatted(.currency(code: code))
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.currencyCode = code
+        formatter.locale = Locale.current
+        if code != localCurrency, let symbol = symbol(code) { formatter.currencySymbol = symbol }
+        if abs(value) < 0.01, value != 0 { formatter.maximumFractionDigits = 6 }
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value) \(code)"
+    }
+
+    /// The sign a foreign currency is written with where it cannot be
+    /// mistaken: "¥" for yen, "€", "£", but "US$" beside your own dollar
+    /// and "CN¥" beside the yen. Nil leaves the code: "CHF 20".
+    private static func symbol(_ code: String) -> String? {
+        let dollars = ["USD": "US$", "CAD": "CA$", "AUD": "A$", "NZD": "NZ$", "HKD": "HK$", "SGD": "S$", "MXN": "MX$", "TWD": "NT$"]
+        if let dollar = dollars[code] { return dollar }
+        if code == "CNY" { return "CN¥" }
+        let style = FloatingPointFormatStyle<Double>.Currency(code: code, locale: .current).presentation(.narrow)
+        let written: String = style.format(0)
+        let narrow = String(written.filter { (c: Character) in !c.isNumber && !c.isWhitespace && !".,-".contains(c) })
+        guard !narrow.isEmpty, !narrow.contains(where: { (c: Character) in c.isLetter }), narrow != "$" else { return nil }
+        return narrow
     }
 }

@@ -59,9 +59,12 @@ enum Units {
     /// then without case: "GB" and "Gb" are different, "km" and "KM" are not.
     private static var exact: [String: Unit] = [:]
     private static var loose: [String: Unit] = [:]
+    /// Every unit once, in the order added: the first of a kind is its usual name.
+    private static var all: [Unit] = []
 
     private static func add(_ names: [String], _ dims: Dimensions, _ factor: Double, offset: Double = 0, caseSensitive: Bool = false) {
         let unit = Unit(symbol: names[0], dims: dims, factor: factor, offset: offset)
+        all.append(unit)
         for name in names {
             exact[name] = unit
             if !caseSensitive, loose[name.lowercased()] == nil { loose[name.lowercased()] = unit }
@@ -103,6 +106,7 @@ enum Units {
         add(["h", "hr", "hrs", "hour", "hours"], T, 3600)
         add(["day", "days", "d"], T, 86400)
         add(["week", "weeks", "wk", "wks"], T, 604_800)
+        add(["fortnight", "fortnights"], T, 1_209_600)
         add(["month", "months", "mo"], T, 2_629_746)
         add(["year", "years", "yr", "yrs", "y"], T, 31_556_952)
         add(["decade", "decades"], T, 315_569_520)
@@ -196,6 +200,26 @@ enum Units {
         return loose[name.lowercased()]
     }
 
+    /// The named unit a made-up one is: kWh/h is kW, kW·h is kWh,
+    /// kg·m/s² is N, GB/s is GB/s. Nil when none is exactly it.
+    static func named(like unit: Unit) -> Unit? {
+        _ = built
+        return all.first { $0.dims == unit.dims && $0.offset == 0 && abs($0.factor / unit.factor - 1) < 1e-9 }
+    }
+
+    /// When no unit is exactly it, the one of its kind whose number falls
+    /// between 1 and 1000: 2 kW·min is 120 kJ.
+    static func readable(_ value: Double, _ unit: Unit) -> Unit? {
+        let families: [[String]] = [["W", "kW", "MW"], ["J", "kJ", "Wh", "kWh"], ["N"], ["Pa", "kPa", "bar"], ["Hz", "kHz", "MHz", "GHz"]]
+        for family in families {
+            let units = family.compactMap { named($0) }
+            guard units.first?.dims == unit.dims else { continue }
+            let base = value * unit.factor
+            return units.first { (1..<1000).contains(abs(base / $0.factor)) } ?? units.first
+        }
+        return nil
+    }
+
     /// The unit in the other system, for showing a lone measurement both
     /// ways: "5 mi" is also "8.05 km".
     static func counterpart(of unit: Unit, value: Double) -> Unit? {
@@ -213,6 +237,17 @@ enum Units {
         ]
         guard let name = pairs[unit.symbol] else { return nil }
         return named(name)
+    }
+
+    /// How a quantity is written with its unit: "3.71 weeks", "1 day",
+    /// "5 km", "20°C".
+    static func written(_ number: String, _ value: Double, _ unit: Unit) -> String {
+        if unit.isTemperature || unit.symbol == "°" { return number + unit.symbol }
+        let plurals = ["day": "days", "week": "weeks", "fortnight": "fortnights", "month": "months", "year": "years",
+                       "decade": "decades", "century": "centuries", "acre": "acres", "cup": "cups", "pint": "pints",
+                       "turn": "turns", "mach": "mach"]
+        if let plural = plurals[unit.symbol], abs(value) != 1 { return number + " " + plural }
+        return number + " " + unit.symbol
     }
 
     /// Words that mean multiplying: "5 thousand", "2.5 million".
