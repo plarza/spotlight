@@ -96,7 +96,9 @@ reports the memory and CPU they took; run it on two builds to see what a
 change did. It reads your settings, history and file index and writes none
 of them. `--bench --render
 <folder>` saves pictures of the launcher's screens, drawn off screen;
-`--bench --ocr <picture>` times reading the text in a picture.
+`--bench --ocr <picture>` times reading the text in a picture;
+`--bench --webp <file>` times encoding a screenshot of the main display and
+writes it to the file.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
 emoji list and CLDR's English keywords; see the script for the sources.

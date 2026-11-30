@@ -28,6 +28,19 @@ enum Bench {
             report("ocr.chars", Double(text.count))
             return
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--webp") {
+            // The main display, encoded as an area screenshot is, into a file.
+            guard let screen = NSScreen.screens.first,
+                  let still = SPWindowListCreateImage(screen.frame.flipped, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
+            else { return }
+            for lossless in [true, false] {
+                var data: Data?
+                report("webp.\(lossless ? "lossless" : "q90")_ms", time { data = WebP.encode(still, lossless: lossless, quality: 90) })
+                report("webp.\(lossless ? "lossless" : "q90")_kb", Double(data?.count ?? 0) / 1024)
+                if lossless { try? data?.write(to: URL(fileURLWithPath: CommandLine.arguments[flag + 1])) }
+            }
+            return
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--render") {
             render(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
