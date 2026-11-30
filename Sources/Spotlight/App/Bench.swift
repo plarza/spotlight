@@ -219,9 +219,10 @@ enum Bench {
         if ProcessInfo.processInfo.environment["BENCH_HOLD"] != nil { sleep(20) }
     }
 
-    /// What the index build is timed on: the same on every Mac, and about
-    /// as big as a person's files.
-    private static let benchScopes = ["/Applications", "/System/Applications", "/System/Library/Frameworks"]
+    /// What the index build is timed on: on the sealed system volume, so
+    /// the same on every Mac with the same macOS, and about as big as a
+    /// person's files. (Apps and frameworks are packages, not gone into.)
+    private static let benchScopes = ["/System/Library", "/usr/share"]
 
     /// Pictures of the launcher on its screens, as PNGs in `folder`: to look
     /// at a change without opening the launcher on the screen.

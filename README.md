@@ -90,8 +90,8 @@ opens the launcher. `Spotlight --settings` opens settings at launch. `Spotlight 
 "define serendipity"` prints what the launcher shows for each search and
 exits: the real search, end to end, without the window, including what
 arrives later (files, definitions, rates). `Spotlight --bench` times the
-search, the file index (built from /Applications, /System/Applications and
-/System/Library/Frameworks, the same on every Mac) and the drawing, and
+search, the file index (built from /System/Library and /usr/share, the same
+on every Mac with the same macOS) and the drawing, and
 reports the memory and CPU they took; run it on two builds to see what a
 change did. It reads your settings, history and file index and writes none
 of them. `--bench --render
