@@ -1,7 +1,8 @@
 import Foundation
 
-/// "time in tokyo", "3pm london in new york", "5pm pst to est".
-enum TimeZones {
+/// The clocks of the world by the names people call them: cities,
+/// countries, abbreviations.
+enum Zones {
     /// Places the time zone database does not name, and countries.
     private static let places: [String: String] = [
         "sf": "America/Los_Angeles", "san francisco": "America/Los_Angeles", "la": "America/Los_Angeles",
@@ -41,7 +42,7 @@ enum TimeZones {
         "cst": "America/Chicago", "cdt": "America/Chicago", "mt": "America/Denver", "mst": "America/Denver",
         "mdt": "America/Denver", "bst": "Europe/London", "cet": "Europe/Paris", "cest": "Europe/Paris", "ist": "Asia/Kolkata",
         "jst": "Asia/Tokyo", "kst": "Asia/Seoul", "aest": "Australia/Sydney", "aedt": "Australia/Sydney", "here": "local",
-        "local": "local", "my time": "local",
+        "local": "local", "my time": "local", "local time": "local",
     ]
 
     /// Every city in the database by its name: "new york" for America/New_York.
@@ -54,163 +55,215 @@ enum TimeZones {
         return cities
     }()
 
-    static func zone(_ name: String) -> (TimeZone, String)? {
-        let key = name.trimmed.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "?.!"))
+    /// The clock a name stands for and how to write the name; nil for yours.
+    static func zone(_ name: String) -> (zone: TimeZone?, name: String)? {
+        let key = name.trimmed.lowercased()
         guard !key.isEmpty else { return nil }
         if let id = places[key] ?? cities[key] {
-            if id == "local" { return (.current, "your time") }
+            if id == "local" { return (nil, "your time") }
             guard let zone = TimeZone(identifier: id) else { return nil }
             return (zone, key.count <= 4 ? key.uppercased() : key.capitalized)
         }
-        if key.count <= 5, let zone = TimeZone(abbreviation: key.uppercased()) { return (zone, key.uppercased()) }
-        return nil
-    }
-
-    static func answer(_ text: String) -> Calculator.Result? {
-        let lower = text.lowercased()
-        // "time in tokyo", "tokyo time", "what time is it in tokyo"
-        for prefix in ["what time is it in ", "time in ", "time at ", "current time in ", "now in ", "clock in ", "time "] {
-            if lower.hasPrefix(prefix), let (zone, name) = zone(String(lower.dropFirst(prefix.count))) {
-                return now(in: zone, name: name)
-            }
-        }
-        for suffix in [" time", " time now", " now"] where lower.hasSuffix(suffix) {
-            if let (zone, name) = zone(String(lower.dropLast(suffix.count))) { return now(in: zone, name: name) }
-        }
-        // "3pm london in new york", "15:00 utc to pst", "9am in tokyo"
-        guard let (hour, minute, rest) = time(lower) else { return nil }
-        for word in [" in ", " to ", " as "] {
-            guard let range = rest.range(of: word, options: .backwards) else { continue }
-            let fromName = String(rest[..<range.lowerBound]).trimmed
-            let toName = String(rest[range.upperBound...]).trimmed
-            let from = fromName.isEmpty ? (TimeZone.current, "your time") : zone(fromName)
-            guard let from, let to = zone(toName) else { continue }
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = from.0
-            var parts = calendar.dateComponents([.year, .month, .day], from: Date())
-            parts.hour = hour
-            parts.minute = minute
-            guard let date = calendar.date(from: parts) else { return nil }
-            let shown = clock(date, in: to.0, from: from.0)
-            let question = "\(shown.source(hour: hour, minute: minute)) \(from.1 == "your time" ? "your time" : from.1) in \(to.1) ="
-            return Calculator.Result(value: shown.text, question: question, plain: shown.text, label: "Time Zone")
+        if (3...5).contains(key.count), key.allSatisfy(\.isLetter), let zone = TimeZone(abbreviation: key.uppercased()) {
+            return (zone, key.uppercased())
         }
         return nil
     }
 
-    private static func now(in zone: TimeZone, name: String) -> Calculator.Result {
-        let shown = clock(Date(), in: zone)
-        let hours = Double(zone.secondsFromGMT() - TimeZone.current.secondsFromGMT()) / 3600
-        let offset = hours == 0 ? "same as you" : (hours > 0 ? "+" : "") + Calculator.format(hours) + "h from you"
-        return Calculator.Result(value: shown.text, question: "Time in \(name) (\(offset))", plain: shown.text, label: "Time Zone")
-    }
-
-    private struct Clock {
-        let text: String
-        func source(hour: Int, minute: Int) -> String {
-            String(format: "%d:%02d", hour, minute)
+    /// The longest place named by the first few of `words`: "new york" out
+    /// of ["new", "york", "+", …]. The count is how many words it took.
+    static func match(_ words: [String]) -> (zone: TimeZone?, name: String, count: Int)? {
+        for count in stride(from: min(4, words.count), through: 1, by: -1) {
+            if let found = zone(words.prefix(count).joined(separator: " ")) { return (found.zone, found.name, count) }
         }
-    }
-
-    private static func clock(_ date: Date, in zone: TimeZone, from source: TimeZone = .current) -> Clock {
-        let formatter = DateFormatter()
-        formatter.timeZone = zone
-        formatter.locale = Locale.current
-        var here = Calendar.current
-        here.timeZone = source
-        var there = Calendar.current
-        there.timeZone = zone
-        let sameDay = here.component(.day, from: date) == there.component(.day, from: date)
-        formatter.setLocalizedDateFormatFromTemplate(sameDay ? "jmm" : "EEEjmm")
-        return Clock(text: formatter.string(from: date))
-    }
-
-    /// A time at the start: "3pm", "3:30 pm", "15:00", "noon". Returns the
-    /// hour, minute and the rest of the text.
-    private static func time(_ text: String) -> (Int, Int, String)? {
-        if text.hasPrefix("noon") { return (12, 0, String(text.dropFirst(4))) }
-        if text.hasPrefix("midnight") { return (0, 0, String(text.dropFirst(8))) }
-        guard let match = text.firstMatch(of: /^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|a|p)?(?=\s|$)/) else { return nil }
-        guard var hour = Int(match.1) else { return nil }
-        let minute = match.2.flatMap { Int($0) } ?? 0
-        let meridiem = match.3.map(String.init)
-        // A bare number is not a time.
-        guard match.2 != nil || meridiem != nil, hour < 24, minute < 60 else { return nil }
-        if let meridiem {
-            guard hour >= 1, hour <= 12 else { return nil }
-            if meridiem.hasPrefix("p"), hour != 12 { hour += 12 }
-            if meridiem.hasPrefix("a"), hour == 12 { hour = 0 }
-        }
-        return (hour, minute, " " + String(text[match.range.upperBound...]).trimmed)
+        return nil
     }
 }
 
-/// "days until christmas", "today + 3 weeks", "100 days ago", "unix time",
-/// "1700000000".
-enum DateMath {
-    static func answer(_ text: String) -> Calculator.Result? {
-        let lower = text.lowercased().trimmed
-        if ["unix", "unix time", "timestamp", "epoch", "now in unix", "unix timestamp", "epoch time"].contains(lower) {
-            let now = String(Int(Date().timeIntervalSince1970))
-            return Calculator.Result(value: now, question: "Unix time now", plain: now, label: "Date")
+/// Days and times written out: "dec 25", "25 december 2026", "2026-12-25",
+/// "next friday", "christmas", "3pm", "15:30", "noon". The lexer asks at
+/// the start of each word.
+enum DateLiterals {
+    enum Literal {
+        case moment(Moment)
+        case clock(Int, Int, Int)
+    }
+
+    private static let months = "january|february|march|april|may|june|july|august|september|october|november|december|"
+        + "jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec"
+    private static let end = #"(?![\p{L}\d])"#
+
+    private static func regex(_ pattern: String) -> Regex<AnyRegexOutput> {
+        try! Regex("^(?:" + pattern + ")" + end).ignoresCase()
+    }
+
+    private static let iso = regex(#"(\d{4})-(\d{1,2})-(\d{1,2})(?:t(\d{1,2}):(\d{2})(?::(\d{2}))?(z)?)?"#)
+    private static let slashed = regex(#"(\d{1,2})[/.](\d{1,2})[/.](\d{4})"#)
+    private static let monthFirst = regex("(\(months))\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?")
+    private static let dayFirst = regex("(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?(\(months))\\.?(?:,?\\s+(\\d{4}))?")
+    private static let monthYear = regex("(\(months))\\.?\\s+(\\d{4})")
+    private static let weekday = regex("(?:(next|last|this|coming)\\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+        + "|(next|last|this)\\s+(mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun)")
+    private static let relative = regex(#"(next|last)\s+(week|month|year)"#)
+    private static let holiday = regex(#"christmas eve|christmas day|christmas|xmas|new year['’]?s eve|new year['’]?s day|new year['’]?s|new year"#
+        + #"|halloween|valentine['’]?s day|valentine['’]?s|st\.? patrick['’]?s day|st\.? patrick['’]?s|thanksgiving|easter"#
+        + #"|independence day|(?:4th|fourth) of july"#)
+    private static let clock = regex(#"(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(am|pm|a\.m\.|p\.m\.))?|(\d{1,2})\s*(am|pm|a\.m\.|p\.m\.)|(noon|midday|midnight)"#)
+
+    /// The first letters a written day can start with, so most words are
+    /// passed over without a search.
+    private static let starts: Set<String> = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "mon", "tue", "wed", "thu",
+        "fri", "sat", "sun", "nex", "las", "thi", "com", "chr", "xma", "new", "hal", "val", "st.", "st ", "tha", "eas",
+        "ind", "fou", "noo", "mid",
+    ]
+
+    /// A day or time at the start of `text`, and how many characters it took.
+    static func match(_ text: Substring) -> (Literal, Int)? {
+        guard let first = text.first else { return nil }
+        if first.isNumber {
+            // Only worth a search when the number is followed by what a date
+            // or time has: a separator, "am"/"pm", "st"/"th", or a month.
+            let rest = text.drop { $0.isNumber }
+            guard let next = rest.first, ":-/. apAPsSnNrRtTojJfFmMaAsSdD".contains(next) else { return nil }
+            for (pattern, read) in [(iso, readISO), (slashed, readSlashed), (clock, readClock), (dayFirst, readDayFirst)] as [(Regex<AnyRegexOutput>, (Regex<AnyRegexOutput>.Match) -> Literal?)] {
+                if let found = text.prefixMatch(of: pattern), let literal = read(found) {
+                    return (literal, text.distance(from: text.startIndex, to: found.range.upperBound))
+                }
+            }
+            return nil
         }
-        // A timestamp: ten digits of seconds, or thirteen of milliseconds.
-        if let match = lower.wholeMatch(of: /(?:unix\s+)?(\d{10}|\d{13})(?:\s+(?:to|in|as)\s+date)?/), let number = Double(match.1) {
-            let date = Date(timeIntervalSince1970: match.1.count == 13 ? number / 1000 : number)
-            return Calculator.Result(value: long(date, time: true), question: "\(match.1) =", plain: ISO8601DateFormatter().string(from: date), label: "Date")
-        }
-        // "days until christmas", "weeks since 1 jan 2020"
-        if let match = lower.wholeMatch(of: /(?:how many\s+)?(days|weeks|months|years|hours|minutes|time|how long)\s+(until|till|til|to|since|from|before)\s+(.+)/) {
-            guard let date = parseDate(String(match.3)) else { return nil }
-            let unit = String(match.1)
-            return between(Date(), date, unit: unit, question: text)
-        }
-        // "christmas", "what day is christmas", "dec 25"
-        for prefix in ["what day is ", "what day was ", "which day is ", "day of "] where lower.hasPrefix(prefix) {
-            guard let date = parseDate(String(lower.dropFirst(prefix.count))) else { return nil }
-            return describe(date, question: text)
-        }
-        if let date = holiday(lower) { return describe(date, question: text) }
-        // "today + 3 weeks", "in 3 days", "3 weeks from now", "90 days ago"
-        if let match = lower.wholeMatch(of: /(today|now|tomorrow|yesterday)\s*([+-])\s*(.+)/),
-           let base = parseDate(String(match.1)), let span = duration(String(match.3)) {
-            let date = Calendar.current.date(byAdding: span.scaled(match.2 == "-" ? -1 : 1), to: base) ?? base
-            return describe(date, question: text)
-        }
-        if let match = lower.wholeMatch(of: /in\s+(.+)/), let span = duration(String(match.1)) {
-            return describe(Calendar.current.date(byAdding: span, to: Date()) ?? Date(), question: text, time: span.hour != nil || span.minute != nil)
-        }
-        if let match = lower.wholeMatch(of: /(.+?)\s+(from now|from today|later|ago|before now|earlier)/), let span = duration(String(match.1)) {
-            let sign = ["ago", "before now", "earlier"].contains(String(match.2)) ? -1 : 1
-            let date = Calendar.current.date(byAdding: span.scaled(sign), to: Date()) ?? Date()
-            return describe(date, question: text, time: span.hour != nil || span.minute != nil)
+        guard first.isLetter, starts.contains(String(text.prefix(3)).lowercased()) else { return nil }
+        for (pattern, read) in [(holiday, readHoliday), (monthFirst, readMonthFirst), (monthYear, readMonthYear), (weekday, readWeekday),
+                                (relative, readRelative), (clock, readClock)] as [(Regex<AnyRegexOutput>, (Regex<AnyRegexOutput>.Match) -> Literal?)] {
+            if let found = text.prefixMatch(of: pattern), let literal = read(found) {
+                return (literal, text.distance(from: text.startIndex, to: found.range.upperBound))
+            }
         }
         return nil
     }
 
-    // MARK: Reading
+    // MARK: Reading each form
 
-    static func parseDate(_ text: String) -> Date? {
-        let t = text.trimmed.lowercased()
-        let calendar = Calendar.current
-        switch t {
-        case "now": return Date()
-        case "today": return calendar.startOfDay(for: Date())
-        case "tomorrow": return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date()))
-        case "yesterday": return calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: Date()))
-        default: break
-        }
-        if let date = holiday(t) { return date }
-        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
-        let range = NSRange(t.startIndex..., in: t)
-        guard let match = detector?.firstMatch(in: t, range: range), match.range.length >= range.length - 1,
-              let date = match.date else { return nil }
-        return date
+    private static func group(_ match: Regex<AnyRegexOutput>.Match, _ index: Int) -> String? {
+        guard index < match.output.count, let text = match.output[index].substring else { return nil }
+        return String(text).lowercased()
     }
 
-    /// The next time a holiday comes round.
-    private static func holiday(_ text: String) -> Date? {
-        let name = text.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "")
+    private static func int(_ match: Regex<AnyRegexOutput>.Match, _ index: Int) -> Int? { group(match, index).flatMap { Int($0) } }
+
+    private static func month(_ name: String) -> Int? {
+        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].firstIndex(of: String(name.prefix(3))).map { $0 + 1 }
+    }
+
+    /// A day of the year; with no year, the next time it comes round.
+    static func day(year: Int?, month: Int, day: Int) -> Moment? {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        func make(_ year: Int) -> Date? {
+            let parts = DateComponents(year: year, month: month, day: day)
+            guard let date = calendar.date(from: parts), calendar.component(.day, from: date) == day,
+                  calendar.component(.month, from: date) == month else { return nil }
+            return date
+        }
+        if let year {
+            return make(year).map { Moment.day($0) }
+        }
+        let this = calendar.component(.year, from: today)
+        for year in [this, this + 1, this + 2, this + 3, this + 4] {
+            if let date = make(year), date >= today { return .day(date, yearGiven: false) }
+        }
+        return nil
+    }
+
+    private static func readISO(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        guard let year = int(m, 1), let month = int(m, 2), let day = int(m, 3), var moment = self.day(year: year, month: month, day: day)
+        else { return nil }
+        if let hour = int(m, 4), let minute = int(m, 5), hour < 24, minute < 60 {
+            if group(m, 7) != nil { moment = moment.reread(in: TimeZone(identifier: "UTC")!) }
+            moment = moment.at(.clock(hour, minute, int(m, 6) ?? 0))
+        }
+        return .moment(moment)
+    }
+
+    private static let monthFirstLocale: Bool = {
+        let format = DateFormatter.dateFormat(fromTemplate: "Mdy", options: 0, locale: .current) ?? "d/M/y"
+        return (format.firstIndex(of: "M") ?? format.endIndex) < (format.firstIndex(of: "d") ?? format.endIndex)
+    }()
+
+    private static func readSlashed(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        guard let a = int(m, 1), let b = int(m, 2), let year = int(m, 3) else { return nil }
+        // Written the way this Mac writes dates, unless only the other way
+        // makes sense: 25/12/2026 is never the 12th of the 25th month.
+        var (month, day) = monthFirstLocale ? (a, b) : (b, a)
+        if month > 12, day <= 12 { (month, day) = (day, month) }
+        return self.day(year: year, month: month, day: day).map(Literal.moment)
+    }
+
+    private static func readMonthFirst(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        guard let name = group(m, 1), let month = month(name), let day = int(m, 2) else { return nil }
+        return self.day(year: int(m, 3), month: month, day: day).map(Literal.moment)
+    }
+
+    private static func readDayFirst(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        guard let day = int(m, 1), let name = group(m, 2), let month = month(name) else { return nil }
+        return self.day(year: int(m, 3), month: month, day: day).map(Literal.moment)
+    }
+
+    private static func readMonthYear(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        guard let name = group(m, 1), let month = month(name), let year = int(m, 2) else { return nil }
+        return self.day(year: year, month: month, day: 1).map(Literal.moment)
+    }
+
+    private static func readWeekday(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        let modifier = group(m, 1) ?? group(m, 3)
+        guard let name = group(m, 2) ?? group(m, 4) else { return nil }
+        let names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+        guard let index = names.firstIndex(of: String(name.prefix(3))) else { return nil }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let todayIndex = calendar.component(.weekday, from: today) - 1
+        var ahead = (index - todayIndex + 7) % 7
+        switch modifier {
+        case "next": if ahead == 0 { ahead = 7 }
+        case "last": ahead = ahead == 0 ? -7 : ahead - 7
+        default: break
+        }
+        return calendar.date(byAdding: .day, value: ahead, to: today).map { .moment(.day($0)) }
+    }
+
+    private static func readRelative(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        guard let which = group(m, 1), let unit = group(m, 2) else { return nil }
+        let component: Calendar.Component = unit == "week" ? .weekOfYear : unit == "month" ? .month : .year
+        let today = Calendar.current.startOfDay(for: Date())
+        return Calendar.current.date(byAdding: component, value: which == "next" ? 1 : -1, to: today).map { .moment(.day($0)) }
+    }
+
+    private static func readHoliday(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        guard let name = group(m, 0) else { return nil }
+        return Holidays.next(name).map { .moment(.day($0, yearGiven: false)) }
+    }
+
+    private static func readClock(_ m: Regex<AnyRegexOutput>.Match) -> Literal? {
+        if let word = group(m, 7) { return word == "midnight" ? .clock(0, 0, 0) : .clock(12, 0, 0) }
+        let (hourText, meridiem) = group(m, 1) != nil ? (group(m, 1), group(m, 4)) : (group(m, 5), group(m, 6))
+        guard var hour = hourText.flatMap({ Int($0) }) else { return nil }
+        let minute = int(m, 2) ?? 0, second = int(m, 3) ?? 0
+        guard hour < 24, minute < 60, second < 60 else { return nil }
+        if let meridiem {
+            guard (1...12).contains(hour) else { return nil }
+            if meridiem.hasPrefix("p"), hour != 12 { hour += 12 }
+            if meridiem.hasPrefix("a"), hour == 12 { hour = 0 }
+        }
+        return .clock(hour, minute, second)
+    }
+}
+
+/// The next time a holiday comes round.
+enum Holidays {
+    static func next(_ text: String) -> Date? {
+        let name = text.lowercased().replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "")
+            .replacingOccurrences(of: ".", with: "")
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         let year = calendar.component(.year, from: today)
@@ -224,14 +277,12 @@ enum DateMath {
         switch name {
         case "christmas", "xmas", "christmas day": return fixed(12, 25)
         case "christmas eve": return fixed(12, 24)
-        case "new year", "new years", "new years day", "new year day":
-            let isNewYear = calendar.component(.month, from: today) == 1 && calendar.component(.day, from: today) == 1
-            return calendar.date(from: DateComponents(year: isNewYear ? year : year + 1, month: 1, day: 1))
+        case "new year", "new years", "new years day": return fixed(1, 1)
         case "new years eve": return fixed(12, 31)
         case "halloween": return fixed(10, 31)
         case "valentines", "valentines day": return fixed(2, 14)
         case "st patricks day", "st patricks": return fixed(3, 17)
-        case "independence day", "4th of july", "fourth of july", "july 4th": return fixed(7, 4)
+        case "independence day", "4th of july", "fourth of july": return fixed(7, 4)
         case "thanksgiving":
             return next { DateComponents(year: $0, month: 11, weekday: 5, weekdayOrdinal: 4) }
         case "easter":
@@ -245,92 +296,76 @@ enum DateMath {
         default: return nil
         }
     }
-
-    /// "3 weeks", "1 week 2 days", "90 min", "2.5 hours".
-    static func duration(_ text: String) -> DateComponents? {
-        var components = DateComponents()
-        var any = false
-        for match in text.matches(of: /(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w|fortnights?|months?|mos?|years?|yrs?|y)\b/) {
-            let words = ["a": 1.0, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10]
-            guard let amount = Double(match.1) ?? words[String(match.1)] else { continue }
-            let unit = String(match.2)
-            any = true
-            switch unit.first {
-            case "s": components.second = (components.second ?? 0) + Int(amount)
-            case "m" where unit.hasPrefix("mo"): components.month = (components.month ?? 0) + Int(amount)
-            case "m": components.minute = (components.minute ?? 0) + Int(amount * 60) / 60
-                if amount != amount.rounded() { components.second = (components.second ?? 0) + Int(amount * 60) % 60 }
-            case "h": components.minute = (components.minute ?? 0) + Int(amount * 60)
-            case "d": components.day = (components.day ?? 0) + Int(amount)
-            case "w": components.day = (components.day ?? 0) + Int(amount * 7)
-            case "f": components.day = (components.day ?? 0) + Int(amount * 14)
-            case "y": components.year = (components.year ?? 0) + Int(amount)
-            default: break
-            }
-        }
-        // Everything typed must have been understood.
-        let leftover = text.replacing(/(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w|fortnights?|months?|mos?|years?|yrs?|y)\b/, with: "")
-            .replacingOccurrences(of: "and", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ,+"))
-        return any && leftover.isEmpty ? components : nil
-    }
-
-    // MARK: Answers
-
-    private static func between(_ from: Date, _ to: Date, unit: String, question: String) -> Calculator.Result {
-        let calendar = Calendar.current
-        let start = calendar.startOfDay(for: from), end = calendar.startOfDay(for: to)
-        let value: String
-        switch unit {
-        case "weeks":
-            let days = calendar.dateComponents([.day], from: start, to: end).day ?? 0
-            value = Calculator.format(abs(Double(days)) / 7, significant: 3) + " weeks"
-        case "months":
-            let months = calendar.dateComponents([.month, .day], from: start, to: end)
-            value = "\(abs(months.month ?? 0)) months, \(abs(months.day ?? 0)) days"
-        case "years":
-            let days = calendar.dateComponents([.day], from: start, to: end).day ?? 0
-            value = Calculator.format(abs(Double(days)) / 365.2425, significant: 3) + " years"
-        case "hours":
-            value = Calculator.format(abs(to.timeIntervalSince(from)) / 3600, significant: 4) + " hours"
-        case "minutes":
-            value = Calculator.format((abs(to.timeIntervalSince(from)) / 60).rounded()) + " minutes"
-        case "time", "how long":
-            let formatter = DateComponentsFormatter()
-            formatter.unitsStyle = .full
-            formatter.allowedUnits = [.year, .month, .day, .hour, .minute]
-            formatter.maximumUnitCount = 3
-            value = formatter.string(from: from, to: to > from ? to : from) ?? ""
-        default:
-            let days = calendar.dateComponents([.day], from: start, to: end).day ?? 0
-            value = "\(Calculator.format(Double(abs(days)))) \(abs(days) == 1 ? "day" : "days")"
-        }
-        return Calculator.Result(value: value, question: "\(question) (\(long(to, time: false)))", plain: value, label: "Date")
-    }
-
-    private static func describe(_ date: Date, question: String, time: Bool = false) -> Calculator.Result {
-        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()),
-                                                   to: Calendar.current.startOfDay(for: date)).day ?? 0
-        let relative = days == 0 ? "today" : days > 0 ? "in \(Calculator.format(Double(days))) days" : "\(Calculator.format(Double(-days))) days ago"
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = time ? [.withInternetDateTime] : [.withFullDate]
-        return Calculator.Result(value: long(date, time: time), question: "\(question) (\(relative))", plain: formatter.string(from: date), label: "Date")
-    }
-
-    private static func long(_ date: Date, time: Bool) -> String {
-        date.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour(time ? .defaultDigits(amPM: .abbreviated) : .omitted)
-            .minute(time ? .twoDigits : .omitted))
-    }
 }
 
-private extension DateComponents {
-    func scaled(_ sign: Int) -> DateComponents {
-        var c = self
-        c.year = c.year.map { $0 * sign }
-        c.month = c.month.map { $0 * sign }
-        c.day = c.day.map { $0 * sign }
-        c.hour = c.hour.map { $0 * sign }
-        c.minute = c.minute.map { $0 * sign }
-        c.second = c.second.map { $0 * sign }
-        return c
+/// How a moment and a span of time read.
+enum TimeText {
+    /// The moment on its clock: "15:00", "Fri 15:00", "Friday, 25 December 2026".
+    static func value(_ moment: Moment) -> String {
+        let zone = moment.zone ?? .current
+        guard moment.hasTime else {
+            return moment.date.formatted(Date.FormatStyle(date: .complete, time: .omitted, timeZone: zone))
+        }
+        var calendar = Calendar.current
+        calendar.timeZone = zone
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: Date()), to: calendar.startOfDay(for: moment.date)).day ?? 0
+        let template = days == 0 ? "jmm"
+            : abs(days) <= 6 ? "EEEEjmm"
+            : calendar.component(.year, from: moment.date) == calendar.component(.year, from: Date()) ? "EEEdMMMjmm" : "EEEdMMMyjmm"
+        let formatter = DateFormatter()
+        formatter.timeZone = zone
+        formatter.locale = .current
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        return formatter.string(from: moment.date)
+    }
+
+    /// The moment as text to copy: the day as 2026-12-25, a time in ISO 8601.
+    static func plain(_ moment: Moment) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = moment.zone ?? .current
+        formatter.formatOptions = moment.hasTime ? [.withInternetDateTime] : [.withFullDate]
+        return formatter.string(from: moment.date)
+    }
+
+    /// What helps read it: how far the clock is from yours, or how far off
+    /// the day is.
+    static func context(_ moment: Moment) -> String {
+        if let zone = moment.zone {
+            let hours = Double(zone.secondsFromGMT(for: moment.date) - TimeZone.current.secondsFromGMT(for: moment.date)) / 3600
+            return hours == 0 ? "same as you" : (hours > 0 ? "+" : "−") + Calculator.format(abs(hours)) + "h from you"
+        }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: Date()), to: calendar.startOfDay(for: moment.date)).day ?? 0
+        if moment.hasTime, abs(moment.date.timeIntervalSinceNow) < 20 * 3600 {
+            let seconds = (moment.date.timeIntervalSinceNow / 60).rounded() * 60
+            if seconds == 0 { return "now" }
+            let span = TimeText.span(.span(abs(seconds)))
+            return seconds > 0 ? "in " + span : span + " ago"
+        }
+        switch days {
+        case 0: return "today"
+        case 1: return "tomorrow"
+        case -1: return "yesterday"
+        case 2...: return "in \(Calculator.format(Double(days))) days"
+        default: return "\(Calculator.format(Double(-days))) days ago"
+        }
+    }
+
+    /// A span in the units that read best: "26 days", "3 hours, 20 minutes".
+    static func span(_ quantity: Quantity) -> String {
+        let sign = quantity.value < 0 ? "−" : ""
+        if quantity.unit?.symbol == "day" {
+            let days = abs(quantity.value)
+            return sign + Calculator.format(days) + (days == 1 ? " day" : " days")
+        }
+        let seconds = abs(quantity.base)
+        if seconds < 1 { return sign + Calculator.format(seconds * 1000, significant: 4) + " ms" }
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.maximumUnitCount = 3
+        formatter.allowedUnits = seconds < 3600 ? [.minute, .second] : seconds < 86400 * 2 ? [.day, .hour, .minute] : [.year, .month, .day, .hour, .minute]
+        let anchor = Date()
+        let text = formatter.string(from: anchor, to: anchor.addingTimeInterval(seconds.rounded())) ?? Calculator.format(seconds) + " s"
+        return sign + text
     }
 }

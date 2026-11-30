@@ -130,7 +130,22 @@ enum Money {
         formatter.numberStyle = .currency
         formatter.currencyCode = code
         formatter.locale = Locale.current
+        if code != localCurrency, let symbol = symbol(code) { formatter.currencySymbol = symbol }
         if abs(value) < 0.01, value != 0 { formatter.maximumFractionDigits = 6 }
         return formatter.string(from: NSNumber(value: value)) ?? "\(value) \(code)"
+    }
+
+    /// The sign a foreign currency is written with where it cannot be
+    /// mistaken: "¥" for yen, "€", "£", but "US$" beside your own dollar
+    /// and "CN¥" beside the yen. Nil leaves the code: "CHF 20".
+    private static func symbol(_ code: String) -> String? {
+        let dollars = ["USD": "US$", "CAD": "CA$", "AUD": "A$", "NZD": "NZ$", "HKD": "HK$", "SGD": "S$", "MXN": "MX$", "TWD": "NT$"]
+        if let dollar = dollars[code] { return dollar }
+        if code == "CNY" { return "CN¥" }
+        let style = FloatingPointFormatStyle<Double>.Currency(code: code, locale: .current).presentation(.narrow)
+        let written: String = style.format(0)
+        let narrow = String(written.filter { (c: Character) in !c.isNumber && !c.isWhitespace && !".,-".contains(c) })
+        guard !narrow.isEmpty, !narrow.contains(where: { (c: Character) in c.isLetter }), narrow != "$" else { return nil }
+        return narrow
     }
 }

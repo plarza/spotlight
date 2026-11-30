@@ -278,17 +278,19 @@ enum Intents {
         var end: Date?
         var untilTime = false
         if rest.hasPrefix("until ") || rest.hasPrefix("till ") || rest.hasPrefix("til ") {
+            // Any moment the calculator reads: "5pm", "3pm tokyo",
+            // "tomorrow 9am", "christmas", "noon + 90 min".
             let time = rest.split(separator: " ", maxSplits: 1).dropFirst().joined()
-            guard var date = DateMath.parseDate(time) else { return nil }
+            guard var date = Calculator.moment(time) else { return nil }
             if date < Date() { date = Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date }
             end = date
             untilTime = true
         } else if !rest.isEmpty {
-            // "2h", "30 min", "1.5 hours", or a bare number of minutes.
+            // "2h", "1h 30m", "90 min", "an hour", or a bare number of minutes.
             if let minutes = Double(rest) {
                 end = Date().addingTimeInterval(minutes * 60)
-            } else if let span = DateMath.duration(rest), let date = Calendar.current.date(byAdding: span, to: Date()) {
-                end = date
+            } else if let seconds = Calculator.span(rest), seconds > 0 {
+                end = Date().addingTimeInterval(seconds)
             } else {
                 return nil
             }
