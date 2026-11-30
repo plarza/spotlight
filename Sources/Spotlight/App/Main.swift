@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import ServiceManagement
 import SwiftUI
 
@@ -29,7 +28,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signals: [DispatchSourceSignal] = []
     private var activity: NSObjectProtocol?
     private var statusItem: NSStatusItem?
-    private var watchers: [AnyCancellable] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Undo anything a previous run was holding when it died.
@@ -65,9 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             options: [.userInitiatedAllowingIdleSystemSleep], reason: "Answers keyboard shortcuts and input")
 
         updateStatusItem()
-        watchers.append(KeepAwake.shared.$isOn.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            DispatchQueue.main.async { self?.updateIcon() }
-        })
+        Task { [weak self] in
+            for await _ in Observations({ KeepAwake.shared.isOn }) { self?.updateIcon() }
+        }
 
         Permissions.shared.watch()
         Features.shared.begin()
@@ -145,30 +143,20 @@ final class ClosureMenuItem: NSMenuItem {
     @objc private func fire() { run() }
 }
 
-/// Prints the launcher's results for searches, then exits.
+/// Prints what the launcher shows for each search, then exits: the real
+/// model, end to end, without the window.
 enum QueryTool {
     static func run(_ queries: [String]) {
         _ = NSApplication.shared
-        AppCatalog.shared.start()
-        // The catalog fills in the background; wait for it.
-        let deadline = Date().addingTimeInterval(5)
-        while AppCatalog.shared.apps.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        if Pref.bool(Pref.files), Permissions.hasFullDiskAccess { FileIndex.shared.start() }
-        for _ in 0..<20 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        let screen = RootScreen.shared
-        screen.prepare()
+        CLI.loadCatalogs()
+        let model = LauncherModel()
         for query in queries {
             print("» \(query)")
-            var latest: [ResultSection]?
-            let sections = screen.results(for: query) { latest = $0 }
-            // Give answers that arrive later (files, rates) a moment.
-            let until = Date().addingTimeInterval(query.contains(" in ") || query.contains("$") || query.contains("€") ? 2.5 : 0.4)
-            while Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-            var shown = latest ?? sections
-            if latest == nil, sections.contains(where: { $0.items.contains { $0.answer?.value == "…" } }) {
-                shown = screen.results(for: query) { _ in }
-            }
-            for section in shown where !section.items.isEmpty {
+            model.reset(to: [RootScreen.shared])
+            model.setQuery(query)
+            // The fuller results, and answers waiting on rates.
+            CLI.wait(upTo: 10) { model.pending == nil && !Rates.shared.fetching }
+            for section in model.sections {
                 if let title = section.title { print("  [\(title)]") }
                 for item in section.items.prefix(6) {
                     if let answer = item.answer {
@@ -180,5 +168,29 @@ enum QueryTool {
                 }
             }
         }
+    }
+}
+
+/// What the command-line modes share.
+enum CLI {
+    /// Runs the main run loop until `done`, or for `seconds` at most.
+    static func wait(upTo seconds: Double, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: min(deadline, Date().addingTimeInterval(0.05))) }
+    }
+
+    /// Async work, waited for on the main run loop.
+    static func wait<T>(_ work: @escaping () async -> T) -> T {
+        var result: T?
+        Task { result = await work() }
+        wait(upTo: .greatestFiniteMagnitude) { result != nil }
+        return result!
+    }
+
+    /// The apps and the file index, as the launcher has them when it opens.
+    static func loadCatalogs() {
+        AppCatalog.shared.start()
+        wait(upTo: 5) { !AppCatalog.shared.apps.isEmpty }
+        wait { await FileIndex.shared.openForBench() }
     }
 }

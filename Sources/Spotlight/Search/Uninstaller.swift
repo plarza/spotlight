@@ -3,8 +3,8 @@ import AppKit
 /// Removes an app with what it leaves behind: caches, preferences,
 /// containers, saved state, logs. Everything goes to the Trash, so a mistake
 /// can be put back.
-enum Uninstaller {
-    struct Leftover: Identifiable {
+nonisolated enum Uninstaller {
+    struct Leftover: Identifiable, Sendable {
         let url: URL
         let size: Int64
         /// The app itself, which always goes.
@@ -29,7 +29,7 @@ enum Uninstaller {
     }
 
     /// The app and everything found that belongs to it, largest first.
-    static func leftovers(of appPath: String) -> [Leftover] {
+    @concurrent static func leftovers(of appPath: String) async -> [Leftover] {
         let app = URL(fileURLWithPath: appPath)
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
         guard let bundleID = info?["CFBundleIdentifier"] as? String else { return [Leftover(url: app, size: size(of: app), isApp: true)] }
@@ -65,24 +65,26 @@ enum Uninstaller {
     }
 
     /// Quits the app if it runs, then moves everything to the Trash.
-    static func uninstall(_ appPath: String, items: [Leftover], done: @escaping (Int, Int64) -> Void) {
+    /// Returns how many items went, and their size.
+    @MainActor static func uninstall(_ appPath: String, items: [Leftover]) async -> (Int, Int64) {
         let url = URL(fileURLWithPath: appPath).standardizedFileURL
-        for app in NSWorkspace.shared.runningApplications where app.bundleURL?.standardizedFileURL == url { app.terminate() }
-        DispatchQueue.global(qos: .userInitiated).async {
-            // Give it a moment to quit.
-            for _ in 0..<30 where NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.standardizedFileURL == url }) {
-                Thread.sleep(forTimeInterval: 0.1)
-            }
-            var removed = 0
-            var bytes: Int64 = 0
-            for item in items {
-                if (try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil)) != nil {
-                    removed += 1
-                    bytes += item.size
-                }
-            }
-            DispatchQueue.main.async { done(removed, bytes) }
+        func running() -> [NSRunningApplication] {
+            NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.standardizedFileURL == url }
         }
+        running().forEach { $0.terminate() }
+        // Give it a moment to quit.
+        for _ in 0..<30 where !running().isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+        return await trash(items)
+    }
+
+    @concurrent private static func trash(_ items: [Leftover]) async -> (Int, Int64) {
+        var removed = 0
+        var bytes: Int64 = 0
+        for item in items where (try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil)) != nil {
+            removed += 1
+            bytes += item.size
+        }
+        return (removed, bytes)
     }
 
     static func size(of url: URL) -> Int64 {

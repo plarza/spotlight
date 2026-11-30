@@ -243,8 +243,8 @@ enum AppWindows {
 /// pictures already in place and live ones replace them a moment later. The
 /// app in front is pictured as it is left, which keeps every app's picture
 /// close to current without capturing anything in the background.
-final class LivePreviews: ObservableObject {
-    @Published private(set) var images: [CGWindowID: CGImage] = [:]
+@Observable final class LivePreviews {
+    private(set) var images: [CGWindowID: CGImage] = [:]
 
     /// The last picture of each window. Main thread only.
     private static var cache: [CGWindowID: CGImage] = [:]

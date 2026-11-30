@@ -41,7 +41,7 @@ final class Capture {
         // Reading text needs Vision's model in memory, which takes from a
         // moment to many seconds when macOS has let it go: loaded while the
         // area is being chosen, it is ready when the area is.
-        if mode == .text { TextRecognizer.warmUp() }
+        if mode == .text { TextRecognizer.shared.warmUp() }
         let stills = captureDisplays()
         guard !stills.isEmpty else { return }
         // A background app has to ask before it may change the cursor.
@@ -74,43 +74,41 @@ final class Capture {
     private func save(_ image: CGImage) {
         // Quality above 100 means lossless.
         let quality = Float(Pref.double(Pref.screenshotQuality))
-        let lossless = quality > 100
-        DispatchQueue.global(qos: .userInitiated).async {
-            guard let data = WebP.encode(image, lossless: lossless, quality: quality) else {
-                return DispatchQueue.main.async { NSSound.beep() }
-            }
-            let url = Self.destination()
-            let saved = (try? data.write(to: url, options: .atomic)) != nil
-            DispatchQueue.main.async {
-                // The file, for apps that take files, and the WebP itself.
-                let item = NSPasteboardItem()
-                if saved { item.setString(url.absoluteString, forType: .fileURL) }
-                item.setData(data, forType: NSPasteboard.PasteboardType("org.webmproject.webp"))
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.writeObjects([item])
-                // A file that could not be written is not passed off as taken.
-                if saved {
-                    NSSound(contentsOfFile: Self.shutterSound, byReference: true)?.play()
-                } else {
-                    NSSound.beep()
-                }
+        let url = Self.destination()
+        Task {
+            guard let data = await Self.write(image, lossless: quality > 100, quality: quality, to: url) else { return NSSound.beep() }
+            // The file, for apps that take files, and the WebP itself.
+            let item = NSPasteboardItem()
+            if data.saved { item.setString(url.absoluteString, forType: .fileURL) }
+            item.setData(data.webp, forType: NSPasteboard.PasteboardType("org.webmproject.webp"))
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([item])
+            // A file that could not be written is not passed off as taken.
+            if data.saved {
+                NSSound(contentsOfFile: Self.shutterSound, byReference: true)?.play()
+            } else {
+                NSSound.beep()
             }
         }
+    }
+
+    @concurrent private nonisolated static func write(_ image: CGImage, lossless: Bool, quality: Float, to url: URL) async
+        -> (webp: Data, saved: Bool)? {
+        guard let data = WebP.encode(image, lossless: lossless, quality: quality) else { return nil }
+        return (data, (try? data.write(to: url, options: .atomic)) != nil)
     }
 
     /// Reads the text in the picture and puts it on the clipboard.
     private func recognize(_ image: CGImage) {
         // Said at once, so a slow read never looks like nothing happening.
         Toast.show("Reading text…", symbol: "text.viewfinder", duration: 60)
-        TextRecognizer.queue.async {
-            let text = TextRecognizer.text(in: image, fast: false)
-            DispatchQueue.main.async {
-                guard !text.isEmpty else { return Toast.show("No text found", symbol: "text.viewfinder") }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-                let lines = text.split(separator: "\n").count
-                Toast.show(lines == 1 ? "Copied “\(text.prefix(40))”" : "Copied \(lines) lines of text", symbol: "text.viewfinder")
-            }
+        Task {
+            let text = await TextRecognizer.shared.text(in: image, fast: false)
+            guard !text.isEmpty else { return Toast.show("No text found", symbol: "text.viewfinder") }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            let lines = text.split(separator: "\n").count
+            Toast.show(lines == 1 ? "Copied “\(text.prefix(40))”" : "Copied \(lines) lines of text", symbol: "text.viewfinder")
         }
     }
 
@@ -121,7 +119,7 @@ final class Capture {
 
     /// A full-resolution still of every display. The window server hands
     /// back the screen as it is in a few milliseconds, in the display's own
-    /// colors; the WebP encoder converts them to sRGB.
+    /// colors, which the WebP keeps, with the display's profile.
     private func captureDisplays() -> [(NSScreen, CGImage)] {
         NSScreen.screens.compactMap { screen in
             SPWindowListCreateImage(screen.frame.flipped, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
@@ -145,11 +143,13 @@ final class Capture {
         return exists && isDirectory.boolValue ? url : desktop
     }
 
+    /// "Screenshot 2026-11-30 at 13.05.22", as macOS names its own.
+    private static let stamp = Date.VerbatimFormatStyle(
+        format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) at \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)",
+        timeZone: .current, calendar: Calendar(identifier: .gregorian))
+
     private static func destination() -> URL {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        let name = "Screenshot \(formatter.string(from: Date()))"
+        let name = "Screenshot \(Date().formatted(stamp))"
         var url = folder.appendingPathComponent("\(name).webp")
         var copy = 2
         while FileManager.default.fileExists(atPath: url.path) {
@@ -160,59 +160,68 @@ final class Capture {
     }
 }
 
-/// Text in pictures, read on the Mac with Vision.
-enum TextRecognizer {
-    /// Where Capture Text reads: one at a time, so a warm-up and the read
-    /// that follows it share one loading of the model.
-    static let queue = DispatchQueue(label: "text recognition", qos: .userInitiated)
+/// Text in pictures, read on the Mac with Vision: one read at a time, so
+/// Capture Text's warm-up, the read that follows it and clipboard pictures
+/// all share one loading of the model.
+actor TextRecognizer {
+    static let shared = TextRecognizer()
+    private var last: Task<String, Never>?
 
     /// Loads the model by reading a tiny blank picture, in the background.
-    static func warmUp() {
-        queue.async {
-            guard let context = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
-                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
-                  let blank = context.makeImage() else { return }
-            _ = text(in: blank, fast: false)
-        }
+    nonisolated func warmUp() {
+        guard let context = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let blank = context.makeImage() else { return }
+        Task { _ = await text(in: blank, fast: false) }
     }
 
     /// The languages to read in: the Mac's own, those Vision knows. Telling
     /// it spares loading a second model to guess the language.
-    private static let languages: [String] = {
-        let known = Set((try? VNRecognizeTextRequest().supportedRecognitionLanguages()) ?? [])
-        let preferred = Locale.preferredLanguages.flatMap { [$0, String($0.prefix(2))] }
-        var chosen: [String] = []
-        for language in preferred {
-            if let match = known.first(where: { $0 == language || $0.hasPrefix(language + "-") }), !chosen.contains(match) {
-                chosen.append(match)
-            }
+    private static let languages: [Locale.Language] = {
+        let known = RecognizeTextRequest().supportedRecognitionLanguages
+        var chosen: [Locale.Language] = []
+        for preferred in Locale.preferredLanguages.map(Locale.Language.init(identifier:)) {
+            let same = known.filter { $0.languageCode == preferred.languageCode }
+            if let match = same.first(where: { $0.region == preferred.region }) ?? same.first, !chosen.contains(match) { chosen.append(match) }
         }
-        return chosen.isEmpty ? ["en-US"] : chosen
+        return chosen.isEmpty ? [Locale.Language(identifier: "en-US")] : chosen
     }()
 
     /// The text, line by line, top to bottom. `fast` trades accuracy for
-    /// speed: used for indexing clipboard pictures in the background.
-    static func text(in image: CGImage, fast: Bool) -> String {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = fast ? .fast : .accurate
-        request.usesLanguageCorrection = !fast
-        request.recognitionLanguages = languages
-        let handler = VNImageRequestHandler(cgImage: image)
-        guard (try? handler.perform([request])) != nil, let results = request.results else { return "" }
-        return results.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    /// speed: used for clipboard pictures, read in the background.
+    func text(in image: CGImage, fast: Bool) async -> String {
+        let previous = last
+        let read = Task {
+            _ = await previous?.value
+            var request = RecognizeTextRequest()
+            request.recognitionLevel = fast ? .fast : .accurate
+            request.usesLanguageCorrection = !fast
+            request.recognitionLanguages = Self.languages
+            let lines = (try? await request.perform(on: image)) ?? []
+            return lines.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        }
+        last = read
+        return await read.value
     }
 }
 
-enum WebP {
-    /// Encodes with libwebp, which is compiled into the app.
+nonisolated enum WebP {
+    /// Encodes with libwebp, which is compiled into the app, in the
+    /// picture's own colours with its profile embedded: a P3 screen stays P3.
     static func encode(_ image: CGImage, lossless: Bool, quality: Float) -> Data? {
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let width = image.width, height = image.height, stride = width * 4
         var pixels = [UInt8](repeating: 0, count: stride * height)
         guard let context = CGContext(
             data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: stride,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // Drawn premultiplied, as CoreGraphics draws; WebP keeps straight alpha.
+        for pixel in Swift.stride(from: 0, to: pixels.count, by: 4) where pixels[pixel + 3] != 255 && pixels[pixel + 3] != 0 {
+            let alpha = UInt32(pixels[pixel + 3])
+            for channel in pixel..<(pixel + 3) { pixels[channel] = UInt8(min(255, (UInt32(pixels[channel]) * 255 + alpha / 2) / alpha)) }
+        }
 
         var output: UnsafeMutablePointer<UInt8>?
         let size = lossless
@@ -220,7 +229,26 @@ enum WebP {
             : WebPEncodeRGBA(pixels, Int32(width), Int32(height), Int32(stride), quality, &output)
         guard let output, size > 0 else { return nil }
         defer { WebPFree(output) }
-        return Data(bytes: output, count: size)
+        let picture = Data(bytes: output, count: size)
+        guard space.name != CGColorSpace.sRGB, let profile = space.copyICCData() as Data? else { return picture }
+        return withProfile(picture, profile)
+    }
+
+    /// The picture with its colour profile as the file's ICCP chunk.
+    private static func withProfile(_ picture: Data, _ profile: Data) -> Data? {
+        guard let mux = WebPMuxNew() else { return nil }
+        defer { WebPMuxDelete(mux) }
+        return picture.withUnsafeBytes { picture in
+            profile.withUnsafeBytes { profile in
+                var image = WebPData(bytes: picture.bindMemory(to: UInt8.self).baseAddress, size: picture.count)
+                var icc = WebPData(bytes: profile.bindMemory(to: UInt8.self).baseAddress, size: profile.count)
+                var out = WebPData()
+                guard WebPMuxSetImage(mux, &image, 0) == WEBP_MUX_OK, WebPMuxSetChunk(mux, "ICCP", &icc, 0) == WEBP_MUX_OK,
+                      WebPMuxAssemble(mux, &out) == WEBP_MUX_OK else { return nil }
+                defer { WebPDataClear(&out) }
+                return Data(bytes: out.bytes, count: out.size)
+            }
+        }
     }
 }
 

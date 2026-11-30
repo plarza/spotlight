@@ -28,14 +28,14 @@ enum Toast {
     }
 }
 
-final class ToastModel: ObservableObject {
-    @Published var text = ""
-    @Published var symbol: String?
-    @Published var color: NSColor?
+@Observable final class ToastModel {
+    var text = ""
+    var symbol: String?
+    var color: NSColor?
 }
 
 private struct ToastView: View {
-    @ObservedObject var model: ToastModel
+    var model: ToastModel
 
     var body: some View {
         HStack(spacing: 10) {

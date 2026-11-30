@@ -90,9 +90,7 @@ enum Backup {
         }
         for (key, value) in archive.settings where isSetting(key) { Pref.store.set(value.object, forKey: key) }
         if let launcher = archive.launcher {
-            Store.save(launcher, to: LauncherMemory.file)
-            Store.queue.sync {}
-            LauncherMemory.shared.reload()
+            LauncherMemory.shared.replace(with: launcher)
             RootScreen.shared.prepare()
         }
         return "Imported \(archive.settings.count) settings"

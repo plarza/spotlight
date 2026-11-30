@@ -359,10 +359,9 @@ enum Settings {
 final class SettingsScreen: Screen {
     let title = "Settings"
     let placeholder = "Search Settings"
-    let layout = ScreenLayout.list
     let symbol = "gearshape"
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let typed = Fuzzy.Query(query)
         guard !typed.isEmpty else { return [ResultSection(title: nil, items: SettingsSection.allCases.map(Settings.sectionItem))] }
         let found = Settings.all.map { setting -> (Setting, Double) in
@@ -376,13 +375,11 @@ final class SettingsScreen: Screen {
 final class SettingsSectionScreen: Screen {
     let section: SettingsSection
     var title: String { section.rawValue }
-    var placeholder: String { section.rawValue }
-    let layout = ScreenLayout.list
     var symbol: String { section.symbol }
 
     init(section: SettingsSection) { self.section = section }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let typed = Fuzzy.Query(query)
         let settings = (Settings.bySection[section] ?? [])
             .filter { typed.isEmpty || Fuzzy.score(typed, Fuzzy.Name($0.title + " " + $0.keywords.joined(separator: " "))) > 0 }
@@ -393,8 +390,6 @@ final class SettingsSectionScreen: Screen {
 /// One value out of a few.
 final class ChoiceScreen: Screen {
     let title: String
-    var placeholder: String { title }
-    let layout = ScreenLayout.list
     let symbol = "list.bullet"
     private let key: String
     private let options: [(label: String, value: AnyHashable)]
@@ -411,7 +406,7 @@ final class ChoiceScreen: Screen {
         return options.first { current?.isEqual($0.value) ?? false }.map { "choice:" + $0.label }
     }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let current = Pref.store.object(forKey: key) as? NSObject
         let key = self.key
         let items = options.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) }.map { option in
@@ -430,8 +425,6 @@ final class ChoiceScreen: Screen {
 /// Apps by bundle identifier, stored under a key.
 final class AppListScreen: Screen {
     let title: String
-    var placeholder: String { title }
-    let layout = ScreenLayout.list
     let symbol = "app.badge"
     private let key: String
 
@@ -440,7 +433,7 @@ final class AppListScreen: Screen {
         self.title = title
     }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let key = self.key
         let ids = Pref.strings(key)
         let add = Item(id: "applist:add", title: "Add an App…", icon: .symbol("plus"), actions: [LauncherAction("Add", symbol: "plus") {
@@ -465,14 +458,12 @@ final class AppListScreen: Screen {
 /// Choose an app from those installed.
 final class AppPickerScreen: Screen {
     let title = "Choose an App"
-    let placeholder = "Choose an App"
-    let layout = ScreenLayout.list
     let symbol = "app.badge"
     private let pick: (String) -> Void
 
     init(pick: @escaping (String) -> Void) { self.pick = pick }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let typed = Fuzzy.Query(query)
         func score(_ app: AppCatalog.App) -> Double {
             typed.isEmpty ? 1 : (app.names.map { Fuzzy.score(typed, $0) }.max() ?? 0)
@@ -499,7 +490,6 @@ final class AppPickerScreen: Screen {
 final class FolderListScreen: Screen {
     let title: String
     var placeholder: String { "Type a folder to add, like ~/Projects" }
-    let layout = ScreenLayout.list
     let symbol = "folder"
     private let key: String
 
@@ -508,7 +498,7 @@ final class FolderListScreen: Screen {
         self.title = title
     }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let key = self.key
         var adding: [Item] = []
         let typed = query.trimmed
@@ -554,7 +544,6 @@ final class FolderListScreen: Screen {
 final class StringListScreen: Screen {
     let title: String
     let placeholder: String
-    let layout = ScreenLayout.list
     let symbol = "list.bullet"
     private let key: String
 
@@ -564,7 +553,7 @@ final class StringListScreen: Screen {
         self.placeholder = placeholder
     }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let key = self.key
         let typed = query.trimmed
         let now = Pref.strings(key)
@@ -588,11 +577,9 @@ final class StringListScreen: Screen {
 
 final class AliasesScreen: Screen {
     let title = "Aliases"
-    let placeholder = "Aliases"
-    let layout = ScreenLayout.list
     let symbol = "character.cursor.ibeam"
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let memory = LauncherMemory.shared
         let rows = memory.state.aliases.sorted { $0.value < $1.value }
             .filter { query.isEmpty || $0.value.localizedCaseInsensitiveContains(query) }
@@ -618,11 +605,9 @@ final class AliasesScreen: Screen {
 
 final class HiddenScreen: Screen {
     let title = "Hidden from Search"
-    let placeholder = "Hidden from Search"
-    let layout = ScreenLayout.list
     let symbol = "eye.slash"
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let memory = LauncherMemory.shared
         let rows = memory.state.hidden.map { id in
             Item(id: "hidden:" + id, title: AliasesScreen.name(id), icon: id.hasPrefix("app:") ? .file(String(id.dropFirst(4))) : .symbol("eye.slash"),
@@ -641,10 +626,9 @@ final class HiddenScreen: Screen {
 final class ShortcutsScreen: Screen {
     let title = "Shortcuts"
     let placeholder = "Search Shortcuts"
-    let layout = ScreenLayout.list
     let symbol = "command"
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let typed = Fuzzy.Query(query)
         var groups: [String: [Item]] = [:]
         var order: [String] = []
@@ -665,11 +649,9 @@ final class ShortcutsScreen: Screen {
 /// Settings files found in the usual places; ↩ imports one.
 final class ImportScreen: Screen {
     let title = "Import Settings"
-    let placeholder = "Import Settings"
-    let layout = ScreenLayout.list
     let symbol = "square.and.arrow.down"
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let files = Backup.candidates()
         if files.isEmpty {
             return [ResultSection(title: nil, items: [Items.note("No exported settings in Downloads, Desktop or Documents", symbol: "info.circle")])]

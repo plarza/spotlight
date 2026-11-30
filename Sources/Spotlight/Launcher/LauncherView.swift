@@ -3,7 +3,7 @@ import QuickLookThumbnailing
 import SwiftUI
 
 struct LauncherView: View {
-    @ObservedObject var model: LauncherModel
+    var model: LauncherModel
     let field: SearchFieldController
 
     static let width: CGFloat = 680
@@ -101,7 +101,7 @@ struct LauncherView: View {
 
 /// Capsules under the field that narrow the results.
 private struct Chips: View {
-    @ObservedObject var model: LauncherModel
+    var model: LauncherModel
     let filters: [String]
 
     var body: some View {
@@ -136,7 +136,7 @@ private struct EmptyState: View {
 // MARK: List
 
 private struct ResultList: View {
-    @ObservedObject var model: LauncherModel
+    var model: LauncherModel
     @State private var position: ScrollPosition
 
     init(model: LauncherModel) {
@@ -311,7 +311,7 @@ private struct AnswerRow: View {
 // MARK: Grid
 
 private struct ResultGrid: View {
-    @ObservedObject var model: LauncherModel
+    var model: LauncherModel
     let columns: Int
     @State private var position: ScrollPosition
 

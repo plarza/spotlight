@@ -1,5 +1,6 @@
 import AppKit
 import CoreServices
+import Synchronization
 
 /// A private index of your files, for instant search by name.
 ///
@@ -8,12 +9,12 @@ import CoreServices
 /// million files cost the app next to nothing. A search is one pass of
 /// `memmem` over the names. Changes since the index was built arrive from
 /// FSEvents and are kept beside it until the next rebuild.
-final class FileIndex: Feature {
+@Observable final class FileIndex: Feature {
     static let shared = FileIndex()
     let setting = Pref.files
     let needsAccessibility = false
 
-    struct Hit {
+    nonisolated struct Hit: Sendable {
         let path: String
         let isDirectory: Bool
         let score: Double
@@ -25,59 +26,78 @@ final class FileIndex: Feature {
         case building(Int)
         case ready(Int)
         case off
+
+        /// How many files are indexed; nil when there is no index to search.
+        var count: Int? {
+            switch self {
+            case .building(let count), .ready(let count): count
+            case .needsAccess, .off: nil
+            }
+        }
     }
 
-    @Published private(set) var state = State.off
-    /// Called on the main thread when the state changes.
-    var onState: (() -> Void)?
+    private(set) var state = State.off
 
-    private var map: Data?
-    private var count = 0
-    private var namesStart = 0
-    private var foldedStart = 0
-    private var foldedLength = 0
-    private var builtAt = Date.distantPast
+    /// The mapped index and what changed since it was built: shared by
+    /// searches, the FSEvents queue and the main thread.
+    private nonisolated let index = Mutex(Index())
 
-    private let lock = NSLock()
-    /// Changes since the index was built.
-    private var added: [String: Bool] = [:]
-    private var removed: Set<String> = []
-    private var stream: FSEventStreamRef?
-    private let queue = DispatchQueue(label: "file index", qos: .utility)
-    private var building = false
-    private var running = false
-    private var accessTimer: Timer?
+    private nonisolated struct Index: Sendable {
+        var map: Mapped?
+        var added: [String: Bool] = [:]
+        var removed: Set<String> = []
+    }
 
-    private static let file = Store.url("files.idx")
-    private static let magic: UInt32 = 0x5350_4649  // SPFI
-    private static let version: UInt32 = 2
-    private static let entrySize = 24
+    /// The index file, mapped, with where its parts start.
+    private nonisolated struct Mapped: Sendable {
+        let data: Data
+        let count: Int
+        let namesStart: Int
+        let foldedStart: Int
+        let foldedLength: Int
+        let builtAt: Date
+    }
+
+    @ObservationIgnored private var stream: FSEventStreamRef?
+    /// FSEvents delivers on a queue.
+    @ObservationIgnored private let events = DispatchQueue(label: "file index", qos: .utility)
+    @ObservationIgnored private var building = false
+    @ObservationIgnored private var running = false
+    @ObservationIgnored private var accessTimer: Timer?
+    @ObservationIgnored private var lastSignature: String?
+
+    private nonisolated static let file = Store.url("files.idx")
+    private nonisolated static let magic: UInt32 = 0x5350_4649  // SPFI
+    private nonisolated static let version: UInt32 = 2
+    private nonisolated static let entrySize = 24
 
     // MARK: Lifecycle
 
     func start() {
         running = true
         guard Permissions.hasFullDiskAccess else {
-            setState(.needsAccess)
+            state = .needsAccess
             // Granted in System Settings: noticed within a few seconds.
             let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
-                guard Permissions.hasFullDiskAccess else { return }
-                self?.accessTimer?.invalidate()
-                self?.accessTimer = nil
-                self?.start()
+                MainActor.assumeIsolated {
+                    guard let self, Permissions.hasFullDiskAccess else { return }
+                    self.accessTimer?.invalidate()
+                    self.accessTimer = nil
+                    self.start()
+                }
             }
             RunLoop.main.add(timer, forMode: .common)
             accessTimer = timer
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.open()
-            DispatchQueue.main.async {
-                self.setState(self.map == nil ? .building(0) : .ready(self.count))
-                self.watch()
-                if self.map == nil || -self.builtAt.timeIntervalSinceNow > 12 * 3600 { self.rebuild() }
-            }
+        Task {
+            let mapped = await Self.open()
+            // Stopped meanwhile: an index that is off holds nothing.
+            guard running else { return }
+            index.withLock { $0.map = mapped }
+            state = mapped.map { .ready($0.count) } ?? .building(0)
+            watch()
+            if mapped.map({ -$0.builtAt.timeIntervalSinceNow > 12 * 3600 }) ?? true { rebuild() }
         }
     }
 
@@ -91,10 +111,8 @@ final class FileIndex: Feature {
             FSEventStreamRelease(stream)
         }
         stream = nil
-        queue.async { [weak self] in
-            self?.lock.withLock { self?.map = nil }
-        }
-        setState(.off)
+        index.withLock { $0 = Index() }
+        state = .off
     }
 
     func refresh() {
@@ -103,51 +121,47 @@ final class FileIndex: Feature {
         if signature != lastSignature, lastSignature != nil, running { rebuild() }
         lastSignature = signature
     }
-    private var lastSignature: String?
-
-    private func setState(_ state: State) {
-        self.state = state
-        onState?()
-    }
 
     // MARK: Building
 
-    private var scopes: [String] { Pref.strings(Pref.filesScopes).map(\.expandingTilde) }
+    private nonisolated static var scopes: [String] { Pref.strings(Pref.filesScopes).map(\.expandingTilde) }
 
     /// Rebuilds the whole index in the background, at the lowest priority:
     /// macOS slows its disk reads so nothing you are doing waits on it.
     func rebuild() {
         guard !building, running, Permissions.hasFullDiskAccess else { return }
         building = true
-        let scopes = self.scopes
-        let ignored = Pref.strings(Pref.filesIgnored)
-        let thread = Thread { [weak self] in
-            let total = Self.build(scopes: scopes, ignored: ignored) { found in
-                DispatchQueue.main.async {
-                    if case .ready = self?.state {} else { self?.setState(.building(found)) }
+        let (scopes, ignored) = (Self.scopes, Pref.strings(Pref.filesIgnored))
+        Task {
+            let total = await Self.build(scopes: scopes, ignored: ignored) { found in
+                Task { @MainActor in
+                    if case .building = self.state { self.state = .building(found) }
                 }
             }
-            self?.queue.async {
-                guard let self else { return }
-                self.open()
-                self.lock.withLock {
-                    self.added = [:]
-                    self.removed = []
-                }
-                DispatchQueue.main.async {
-                    self.building = false
-                    if self.running { self.setState(total >= 0 ? .ready(self.count) : .ready(0)) }
-                }
-            }
+            let mapped = await Self.open()
+            building = false
+            // Stopped while building: the build is kept on disk, not mapped.
+            guard running else { return }
+            index.withLock { $0 = Index(map: mapped) }
+            state = .ready(total >= 0 ? mapped?.count ?? 0 : 0)
         }
-        thread.qualityOfService = .background
-        thread.name = "file index build"
-        thread.start()
+    }
+
+    /// Builds on a thread of its own at background priority: a walk of the
+    /// disk takes minutes and would hold a thread of the shared pool.
+    @concurrent private nonisolated static func build(scopes: [String], ignored: [String], to file: URL = FileIndex.file,
+                                                      progress: @escaping @Sendable (Int) -> Void) async -> Int {
+        await withCheckedContinuation { done in
+            let thread = Thread { done.resume(returning: walk(scopes: scopes, ignored: ignored, to: file, progress: progress)) }
+            thread.qualityOfService = .background
+            thread.name = "file index build"
+            thread.start()
+        }
     }
 
     /// The folders not to go into, as names ("node_modules") or full paths
     /// ("~/Library").
-    private struct Ignore {
+    private nonisolated struct Ignore {
         let names: Set<String>
         let paths: Set<String>
 
@@ -165,14 +179,14 @@ final class FileIndex: Feature {
         }
     }
 
-    private static let packageExtensions: Set<String> = [
+    private nonisolated static let packageExtensions: Set<String> = [
         "app", "bundle", "framework", "photoslibrary", "xcodeproj", "xcworkspace", "playground", "pkg", "rtfd", "key",
         "pages", "numbers", "logicx", "band", "fcpbundle", "musiclibrary", "tvlibrary", "imovielibrary", "xcarchive",
         "plugin", "kext", "appex", "lproj", "nib", "xcassets", "scriptd", "workflow", "sparsebundle", "photolibrary",
     ]
 
     /// Walks the scopes and writes the index. Returns the number of entries.
-    private static func build(scopes: [String], ignored: [String], to file: URL = FileIndex.file, progress: (Int) -> Void) -> Int {
+    private nonisolated static func walk(scopes: [String], ignored: [String], to file: URL, progress: (Int) -> Void) -> Int {
         let ignore = Ignore(ignored)
         let temp = file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".building")
         FileManager.default.createFile(atPath: temp.path, contents: nil)
@@ -298,7 +312,7 @@ final class FileIndex: Feature {
 
     /// Bytes on their way to a file of their own, a megabyte at a time, to be
     /// appended to another file at the end.
-    private final class Spill {
+    private nonisolated final class Spill {
         private let url: URL
         private let handle: FileHandle
         private var written = 0
@@ -341,48 +355,40 @@ final class FileIndex: Feature {
         }
     }
 
-    /// Maps the index file. On the index queue.
-    private func open() {
-        guard let data = try? Data(contentsOf: Self.file, options: .alwaysMapped), data.count >= 32 else {
-            lock.withLock { map = nil }
-            return
-        }
+    /// Maps the index file, if there is a good one.
+    @concurrent private nonisolated static func open() async -> Mapped? {
+        guard let data = try? Data(contentsOf: file, options: .alwaysMapped), data.count >= 32 else { return nil }
         let header = data.withUnsafeBytes { raw -> (UInt32, UInt32, UInt32, UInt32, UInt32, Double) in
             (raw.load(fromByteOffset: 0, as: UInt32.self), raw.load(fromByteOffset: 4, as: UInt32.self),
              raw.load(fromByteOffset: 8, as: UInt32.self), raw.load(fromByteOffset: 12, as: UInt32.self),
              raw.load(fromByteOffset: 16, as: UInt32.self), raw.load(fromByteOffset: 24, as: Double.self))
         }
-        guard header.0 == Self.magic, header.1 == Self.version else { return }
+        guard header.0 == magic, header.1 == version else { return nil }
         let count = Int(header.2)
-        let namesStart = 32 + count * Self.entrySize
-        guard data.count >= namesStart + Int(header.3) + Int(header.4) else { return }
-        lock.withLock {
-            self.map = data
-            self.count = count
-            self.namesStart = namesStart
-            self.foldedStart = namesStart + Int(header.3)
-            self.foldedLength = Int(header.4)
-            self.builtAt = Date(timeIntervalSinceReferenceDate: header.5)
-        }
+        let namesStart = 32 + count * entrySize
+        guard data.count >= namesStart + Int(header.3) + Int(header.4) else { return nil }
+        return Mapped(data: data, count: count, namesStart: namesStart, foldedStart: namesStart + Int(header.3),
+                      foldedLength: Int(header.4), builtAt: Date(timeIntervalSinceReferenceDate: header.5))
     }
 
     /// For `--bench`: builds an index of `scopes` into `file`.
-    static func buildForBench(scopes: [String], to file: URL) -> Int {
-        build(scopes: scopes, ignored: Pref.strings(Pref.filesIgnored), to: file) { _ in }
+    nonisolated static func buildForBench(scopes: [String], to file: URL) -> Int {
+        walk(scopes: scopes, ignored: Pref.strings(Pref.filesIgnored), to: file) { _ in }
     }
 
     /// For `--bench`: the index as it is on disk, without watching or
     /// rebuilding it.
-    func openForBench() {
-        queue.sync { open() }
-        if map != nil { state = .ready(count) }
+    func openForBench() async {
+        let mapped = await Self.open()
+        index.withLock { $0.map = mapped }
+        if let mapped { state = .ready(mapped.count) }
     }
 
     // MARK: Watching
 
     private func watch() {
         guard stream == nil else { return }
-        let paths = scopes as CFArray
+        let paths = Self.scopes as CFArray
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
             let index = Unmanaged<FileIndex>.fromOpaque(info!).takeUnretainedValue()
@@ -393,16 +399,16 @@ final class FileIndex: Feature {
                                              | kFSEventStreamCreateFlagIgnoreSelf)
         guard let stream = FSEventStreamCreate(nil, callback, &context, paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
                                                1.5, flags) else { return }
-        FSEventStreamSetDispatchQueue(stream, queue)
+        FSEventStreamSetDispatchQueue(stream, events)
         FSEventStreamStart(stream)
         self.stream = stream
     }
 
-    /// On the index queue.
-    private func heard(_ paths: [String], flags: [FSEventStreamEventFlags]) {
+    /// On the FSEvents queue.
+    private nonisolated func heard(_ paths: [String], flags: [FSEventStreamEventFlags]) {
         let ignore = Ignore(Pref.strings(Pref.filesIgnored))
         var rescan = false
-        lock.lock()
+        let overflow = index.withLock { index in
         for (path, flag) in zip(paths, flags) {
             if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 { rescan = true; continue }
             let components = path.split(separator: "/")
@@ -412,16 +418,16 @@ final class FileIndex: Feature {
             if ignore.paths.contains(where: { path.hasPrefix($0 + "/") || path == $0 }) { continue }
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) {
-                removed.remove(path)
-                added[path] = isDirectory.boolValue
+                index.removed.remove(path)
+                index.added[path] = isDirectory.boolValue
             } else {
-                added[path] = nil
-                removed.insert(path)
+                index.added[path] = nil
+                index.removed.insert(path)
             }
         }
-        let overflow = added.count + removed.count > 20000
-        lock.unlock()
-        if rescan || overflow { DispatchQueue.main.async { self.rebuild() } }
+        return index.added.count + index.removed.count > 20000
+        }
+        if rescan || overflow { Task { @MainActor in self.rebuild() } }
     }
 
     // MARK: Searching
@@ -436,13 +442,14 @@ final class FileIndex: Feature {
     /// score from what is cheap to know (how it matches, how long the name
     /// is, how deep and how recent it is). Only the best of those have their
     /// paths put together, in order, until no other can do better.
-    func search(_ text: String, limit: Int = 50, strong: Bool = false, isCancelled: () -> Bool = { false }) -> [Hit] {
+    /// Stops early, with nothing, when the task searching is cancelled.
+    nonisolated func search(_ text: String, limit: Int = 50, strong: Bool = false) -> [Hit] {
         let words = text.trimmed.folded.split(separator: " ").map(String.init)
         guard let last = words.last, !last.isEmpty else { return [] }
         let context = words.dropLast()
-        let (data, count, namesStart, foldedStart, foldedLength, added, removed) = lock.withLock {
-            (map, self.count, self.namesStart, self.foldedStart, self.foldedLength, self.added, self.removed)
-        }
+        let (map, added, removed) = index.withLock { ($0.map, $0.added, $0.removed) }
+        let data = map?.data
+        let (count, namesStart, foldedStart, foldedLength) = (map?.count ?? 0, map?.namesStart ?? 0, map?.foldedStart ?? 0, map?.foldedLength ?? 0)
         let query = Array(last.utf8)
         // The index keeps times as minutes since 1970.
         let now = Date().timeIntervalSince1970 / 60
@@ -520,7 +527,7 @@ final class FileIndex: Feature {
                         let bound = match - Double(Int(entry.nameLength) - q.count) * 0.004 - Double(depth) * 0.006
                             + recency(Double(entry.modified))
                         candidates.append(Candidate(index: index, bound: bound))
-                        if candidates.count % 4096 == 0, isCancelled() { cancelled = true; return false }
+                        if candidates.count % 4096 == 0, Task.isCancelled { cancelled = true; return false }
                         return candidates.count < 200_000
                     }
                 }
@@ -568,8 +575,13 @@ final class FileIndex: Feature {
         return result
     }
 
+    /// The search, off the main thread.
+    @concurrent nonisolated func find(_ text: String, limit: Int, strong: Bool = false) async -> [Hit] {
+        search(text, limit: limit, strong: strong)
+    }
+
     /// How a name matches: all of it, its start, a word in it, or anywhere.
-    private static func rank(_ folded: UnsafeBufferPointer<UInt8>, at start: Int, length: Int) -> Double {
+    private nonisolated static func rank(_ folded: UnsafeBufferPointer<UInt8>, at start: Int, length: Int) -> Double {
         if folded.count == length { return 1 }
         if start == 0 { return 0.9 }
         let before = folded[start - 1]
@@ -581,7 +593,7 @@ final class FileIndex: Feature {
     /// returns false. Sixteen bytes at a time: a byte that starts the text
     /// and the byte that would end it must both agree before anything is
     /// compared, which rules out nearly every place at once.
-    static func occurrences(of needle: UnsafeBufferPointer<UInt8>, in haystack: UnsafePointer<UInt8>, count: Int,
+    nonisolated static func occurrences(of needle: UnsafeBufferPointer<UInt8>, in haystack: UnsafePointer<UInt8>, count: Int,
                             _ found: (Int) -> Bool) {
         let k = needle.count
         guard k > 0, count >= k, let q = needle.baseAddress else { return }
@@ -608,12 +620,12 @@ final class FileIndex: Feature {
         }
     }
 
-    private struct Entry {
+    private nonisolated struct Entry {
         let parent: UInt32, nameOffset: UInt32, nameLength: UInt16, flags: UInt16, foldedOffset: UInt32, foldedLength: UInt16
         let modified: UInt32
     }
 
-    private static func read(_ index: Int, base: UnsafeRawPointer) -> Entry {
+    private nonisolated static func read(_ index: Int, base: UnsafeRawPointer) -> Entry {
         let p = base.advanced(by: 32 + index * entrySize)
         return Entry(parent: p.loadUnaligned(as: UInt32.self), nameOffset: p.loadUnaligned(fromByteOffset: 4, as: UInt32.self),
                      nameLength: p.loadUnaligned(fromByteOffset: 8, as: UInt16.self), flags: p.loadUnaligned(fromByteOffset: 10, as: UInt16.self),
@@ -624,7 +636,7 @@ final class FileIndex: Feature {
 
     /// The entry whose folded name holds `position`: entries are in the
     /// order their names were written.
-    private static func entry(containing position: Int, base: UnsafeRawPointer, count: Int) -> Int {
+    private nonisolated static func entry(containing position: Int, base: UnsafeRawPointer, count: Int) -> Int {
         var low = 0, high = count - 1
         while low < high {
             let middle = (low + high + 1) / 2
@@ -633,12 +645,12 @@ final class FileIndex: Feature {
         return low
     }
 
-    private static func name(_ entry: Entry, base: UnsafeRawPointer, namesStart: Int) -> String {
+    private nonisolated static func name(_ entry: Entry, base: UnsafeRawPointer, namesStart: Int) -> String {
         let pointer = base.advanced(by: namesStart + Int(entry.nameOffset)).assumingMemoryBound(to: UInt8.self)
         return String(decoding: UnsafeBufferPointer(start: pointer, count: Int(entry.nameLength)), as: UTF8.self)
     }
 
-    private static func path(_ index: Int, base: UnsafeRawPointer, namesStart: Int) -> String {
+    private nonisolated static func path(_ index: Int, base: UnsafeRawPointer, namesStart: Int) -> String {
         var parts: [String] = []
         var current = index
         for _ in 0..<64 {

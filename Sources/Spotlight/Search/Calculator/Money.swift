@@ -1,20 +1,22 @@
 import Foundation
 
 /// Exchange rates for currencies and the main cryptocurrencies, fetched when
-/// money is first asked about and kept for a few hours.
-final class Rates {
+/// money is first asked about and kept for a few hours. A search that read
+/// them searches again when they arrive.
+@Observable final class Rates {
     static let shared = Rates()
 
-    struct Table: Codable {
+    nonisolated struct Table: Codable, Sendable {
         /// Units of each currency per US dollar.
         var perDollar: [String: Double]
         var fetched: Date
     }
 
     private(set) var table: Table?
-    private var fetching = false
-    /// Called on the main thread when fresh rates arrive.
-    var onUpdate: [() -> Void] = []
+    @ObservationIgnored private(set) var fetching = false
+    /// After a failed fetch (offline), none until this, doubling each time.
+    @ObservationIgnored private var retryAt = Date.distantPast
+    @ObservationIgnored private var failures = 0
 
     private init() {
         table = Store.load(Table.self, from: "rates.json")
@@ -25,17 +27,19 @@ final class Rates {
     /// Fetches if what is held is old. Only when money is asked about, and
     /// only if allowed in Settings.
     func refreshIfNeeded() {
-        guard isStale, !fetching, Pref.bool(Pref.calculatorRates) else { return }
+        guard isStale, !fetching, Date() >= retryAt, Pref.bool(Pref.calculatorRates) else { return }
         fetching = true
-        Task.detached(priority: .utility) {
-            let table = await Self.fetch()
-            await MainActor.run {
-                self.fetching = false
-                guard let table else { return }
-                self.table = table
-                Store.save(table, to: "rates.json")
-                self.onUpdate.forEach { $0() }
+        Task {
+            // Done last: a search waiting on the rates sees them first.
+            defer { fetching = false }
+            guard let table = await Self.fetch() else {
+                failures += 1
+                retryAt = Date().addingTimeInterval(min(3600, 15 * pow(2, Double(failures))))
+                return
             }
+            failures = 0
+            self.table = table
+            Store.save(table, to: "rates.json")
         }
     }
 
@@ -45,8 +49,11 @@ final class Rates {
         "USDC": "usd-coin", "TRX": "tron", "TON": "the-open-network", "LINK": "chainlink", "XMR": "monero",
     ]
 
-    private static func fetch() async -> Table? {
-        let session = URLSession(configuration: .ephemeral)
+    @concurrent private nonisolated static func fetch() async -> Table? {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: configuration)
         guard let url = URL(string: "https://open.er-api.com/v6/latest/USD"),
               let (data, _) = try? await session.data(from: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import SwiftUI
 
 /// What the launcher shows and what the keys do.
-final class LauncherModel: ObservableObject {
+@Observable final class LauncherModel {
     /// A screen on the stack, with what was typed, chosen and scrolled to on
     /// it: going back to it puts all of that back.
     struct Level {
@@ -18,41 +18,44 @@ final class LauncherModel: ObservableObject {
         var scroll: CGFloat = 0
     }
 
-    @Published private(set) var query = ""
-    @Published private(set) var sections: [ResultSection] = []
-    @Published private(set) var selection = 0
-    @Published private(set) var levels: [Level] = []
+    private(set) var query = ""
+    private(set) var sections: [ResultSection] = []
+    private(set) var selection = 0
+    private(set) var levels: [Level] = []
     /// Recording a shortcut for an entry.
-    @Published var isRecordingShortcut = false
+    var isRecordingShortcut = false
     /// The chip chosen under the search field, if the screen has chips.
-    @Published private(set) var filter: String?
+    private(set) var filter: String?
     /// The root search with nothing typed shows only the bar, as macOS's Spotlight
     /// does; ↓ opens favorites and suggestions under it.
-    @Published private(set) var expanded = false
+    private(set) var expanded = false
 
-    var onClose: () -> Void = {}
+    @ObservationIgnored var onClose: () -> Void = {}
     /// ⋯ and ⌘K: the launcher shows the selection's actions as a menu.
-    var onShowActions: () -> Void = {}
-    var onResize: () -> Void = {}
+    @ObservationIgnored var onShowActions: () -> Void = {}
+    @ObservationIgnored var onResize: () -> Void = {}
     /// The search field's text changes from code.
-    var onQueryChange: ((String) -> Void)?
+    @ObservationIgnored var onQueryChange: ((String) -> Void)?
 
-    private(set) var items: [Item] = []
+    @ObservationIgnored private(set) var items: [Item] = []
     /// The height of what is listed under the field, worked out once per
     /// set of results.
     private(set) var contentHeight: CGFloat = 0
-    /// How far the list is scrolled, as the list reports it. Not published:
+    /// How far the list is scrolled, as the list reports it. Not observed:
     /// it changes every frame of a scroll and nothing redraws for it.
-    var scrollOffset: CGFloat = 0
+    @ObservationIgnored var scrollOffset: CGFloat = 0
     /// The selection last moved because the pointer moved onto a row; the
     /// list scrolls to keep the selection in view only for the keyboard.
-    private(set) var selectionFromPointer = false
+    @ObservationIgnored private(set) var selectionFromPointer = false
     /// Where the pointer was when it last chose a row. A row moving under a
     /// pointer that stays put (the list scrolling, a screen opening) does
     /// not choose it.
-    private var pointer: NSPoint?
-    private var generation = 0
-    private var nextLevel = 0
+    @ObservationIgnored private var pointer: NSPoint?
+    /// Counts searches: a result for an older one is dropped.
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var nextLevel = 0
+    /// The search's fuller results, on their way.
+    @ObservationIgnored private(set) var pending: Task<Void, Never>?
 
     var stack: [Screen] { levels.map(\.screen) }
     var screen: Screen? { levels.last?.screen }
@@ -124,6 +127,9 @@ final class LauncherModel: ObservableObject {
     }
 
     func closed() {
+        pending?.cancel()
+        pending = nil
+        generation += 1
         isRecordingShortcut = false
         // The next opening starts fresh at the root search.
         levels.forEach { $0.screen.dismissed() }
@@ -170,17 +176,29 @@ final class LauncherModel: ObservableObject {
         search(select: .id(selected?.id, fallback: selection))
     }
 
+    /// Shows the screen's results at once, then its fuller ones when they
+    /// come. Whatever the results were made from is observed: a clip copied,
+    /// apps installed, rates arriving, the index growing search again.
     func search(select: Selection) {
         guard let screen else { return }
+        pending?.cancel()
         generation += 1
-        let current = generation
-        let results = screen.results(for: query, filter: filter) { [weak self] later in
-            DispatchQueue.main.async {
+        let (current, query, filter) = (generation, query, filter)
+        let results = withObservationTracking {
+            screen.results(for: query, filter: filter)
+        } onChange: { [weak self] in
+            Task { @MainActor in
                 guard let self, self.generation == current else { return }
-                self.show(later, select: .id(self.selected?.id, fallback: self.selection))
+                self.search()
             }
         }
         show(results, select: select)
+        pending = Task { [weak self] in
+            let later = await screen.later(for: query, filter: filter)
+            guard let self, self.generation == current else { return }
+            self.pending = nil
+            if let later { self.show(later, select: .id(self.selected?.id, fallback: self.selection)) }
+        }
     }
 
     private func show(_ results: [ResultSection], select: Selection) {

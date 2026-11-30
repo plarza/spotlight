@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS("27.0")],
     dependencies: [
         // libwebp, compiled into the app: ImageIO on macOS cannot encode WebP.
-        .package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", from: "1.5.0")
+        .package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", exact: "1.6.0")
     ],
     targets: [
         // Declarations for the window-server, accessibility and HID calls that

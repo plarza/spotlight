@@ -6,29 +6,36 @@ import Carbon.HIToolbox
 final class ClipboardScreen: Screen {
     let title = "Clipboard History"
     let placeholder = "Clipboard"
-    let layout = ScreenLayout.list
     let symbol = "doc.on.clipboard"
     let filters = ["All", "Text", "Images", "Links", "Colors", "Files"]
     private static let kinds: [String: ClipboardHistory.Kind] = ["Text": .text, "Images": .image, "Links": .link, "Colors": .color, "Files": .files]
     let initialQuery: String
+    /// What the last search found, shown while the next one runs.
+    private var shown: [ResultSection] = []
 
-    init(query: String = "") {
-        initialQuery = query
-        ClipboardHistory.shared.onChange = { [weak self] in
-            guard let self, Launcher.shared.model.screen === self else { return }
-            Launcher.shared.model.search()
-        }
-    }
+    init(query: String = "") { initialQuery = query }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
-        results(for: query, filter: nil, later: later)
-    }
-
-    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         guard Pref.bool(Pref.clipboard) else {
             return [ResultSection(title: nil, items: [Items.note("Clipboard history is off in Settings", symbol: "doc.on.clipboard")])]
         }
-        var clips = ClipboardHistory.shared.search(query)
+        // Read here, so a new clip searches again.
+        let clips = ClipboardHistory.shared.all
+        guard query.trimmed.isEmpty else { return shown.isEmpty ? [Items.searching] : shown }
+        return sections(clips, query: query, filter: filter)
+    }
+
+    /// Searching the text of every clip is done off the main thread.
+    func later(for query: String, filter: String?) async -> [ResultSection]? {
+        guard Pref.bool(Pref.clipboard), !query.trimmed.isEmpty else { return nil }
+        let found = await ClipboardHistory.shared.search(query)
+        guard !Task.isCancelled else { return nil }
+        shown = sections(found, query: query, filter: filter)
+        return shown
+    }
+
+    private func sections(_ found: [ClipboardHistory.Clip], query: String, filter: String?) -> [ResultSection] {
+        var clips = found
         if let kind = filter.flatMap({ Self.kinds[$0] }) { clips = clips.filter { $0.kind == kind } }
         if clips.isEmpty {
             return [ResultSection(title: nil, items: [Items.note(query.isEmpty ? "Copy something and it shows up here" : "Nothing copied matches",
@@ -39,8 +46,6 @@ final class ClipboardScreen: Screen {
         return [ResultSection(title: pinned.isEmpty ? nil : "Pinned", items: pinned),
                 ResultSection(title: pinned.isEmpty ? nil : "Recent", items: Array(rest))]
     }
-
-    func dismissed() { ClipboardHistory.shared.onChange = nil }
 }
 
 // MARK: Emoji
@@ -56,11 +61,7 @@ final class EmojiScreen: Screen {
 
     init(query: String = "") { initialQuery = query }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
-        results(for: query, filter: nil, later: later)
-    }
-
-    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let group = filter.flatMap { chip in EmojiCatalog.groups.first { $0.hasPrefix(chip) } }
         let tone = LauncherAction("Change Skin Tone", symbol: "hand.raised", key: .command(kVK_ANSI_T)) {
             Pref.store.set((Pref.int(Pref.emojiSkinTone) + 1) % 6, forKey: Pref.emojiSkinTone)
@@ -93,7 +94,6 @@ final class EmojiScreen: Screen {
 final class FilesScreen: Screen {
     let title = "Search Files"
     let placeholder = "Files"
-    let layout = ScreenLayout.list
     let symbol = "folder"
     let filters = ["All", "Folders", "Documents", "Images", "PDFs", "Code"]
     private static let kinds: [String: Set<String>] = [
@@ -104,30 +104,14 @@ final class FilesScreen: Screen {
                  "yaml", "toml", "html", "css", "sql"],
     ]
     let initialQuery: String
-    private var work: DispatchWorkItem?
-    private let queue = DispatchQueue(label: "files screen", qos: .userInitiated)
+    /// What the last search found, shown while the next one runs.
+    private var shown: [ResultSection] = []
 
-    init(query: String = "") {
-        initialQuery = query
-        FileIndex.shared.onState = { [weak self] in
-            guard let self, Launcher.shared.model.screen === self else { return }
-            Launcher.shared.model.search()
-        }
-    }
+    init(query: String = "") { initialQuery = query }
 
-    func dismissed() {
-        work?.cancel()
-        FileIndex.shared.onState = nil
-    }
-
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
-        results(for: query, filter: nil, later: later)
-    }
-
-    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
-        work?.cancel()
-        let index = FileIndex.shared
-        switch index.state {
+    func results(for query: String, filter: String?) -> [ResultSection] {
+        // The state is read here, so indexing progress searches again.
+        switch FileIndex.shared.state {
         case .off:
             return [ResultSection(title: nil, items: [Items.note("File search is off in Settings", symbol: "doc.text.magnifyingglass")])]
         case .needsAccess:
@@ -138,35 +122,36 @@ final class FilesScreen: Screen {
                     return .close
                 }], learns: false),
             ])]
-        case .building(let count), .ready(let count):
-            let status: Item? = {
-                if case .building = index.state {
-                    return Items.note(count > 0 ? "Indexing… \(count.formatted()) files so far" : "Indexing your files…", symbol: "hourglass")
-                }
-                return nil
-            }()
+        case .building, .ready:
             guard !query.trimmed.isEmpty else {
-                return [ResultSection(title: nil, items: [status ?? Items.note("Type to search \(count.formatted()) files", symbol: "doc.text.magnifyingglass")])]
+                return [ResultSection(title: nil, items: [status ?? Items.note("Type to search \((FileIndex.shared.state.count ?? 0).formatted()) files",
+                                                                                 symbol: "doc.text.magnifyingglass")])]
             }
-            var job: DispatchWorkItem!
-            job = DispatchWorkItem {
-                var hits = index.search(query, limit: filter == nil ? 60 : 400) { job.isCancelled }
-                if filter == "Folders" {
-                    hits = hits.filter(\.isDirectory)
-                } else if let filter, let kinds = Self.kinds[filter] {
-                    hits = hits.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
-                }
-                hits = Array(hits.prefix(60))
-                guard !job.isCancelled else { return }
-                let items = hits.map(Items.file)
-                let found = items.isEmpty ? [Items.note("No files match", symbol: "doc.text.magnifyingglass")] : items
-                later([ResultSection(title: nil, items: (status.map { [$0] } ?? []) + found)])
-            }
-            work = job
-            queue.asyncAfter(deadline: .now() + 0.04, execute: job)
-            return Launcher.shared.model.sections.isEmpty ? [ResultSection(title: nil, items: [Items.note("Searching…", symbol: "magnifyingglass")])]
-                : Launcher.shared.model.sections
+            return shown.isEmpty ? [Items.searching] : shown
         }
+    }
+
+    /// While the index is being built, how far it has got.
+    private var status: Item? {
+        guard case .building(let count) = FileIndex.shared.state else { return nil }
+        return Items.note(count > 0 ? "Indexing… \(count.formatted()) files so far" : "Indexing your files…", symbol: "hourglass")
+    }
+
+    func later(for query: String, filter: String?) async -> [ResultSection]? {
+        guard !query.trimmed.isEmpty, FileIndex.shared.state.count != nil,
+              // A short pause first: typing fast should not search every letter.
+              (try? await Task.sleep(for: .milliseconds(40))) != nil
+        else { return nil }
+        var hits = await FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
+        if filter == "Folders" {
+            hits = hits.filter(\.isDirectory)
+        } else if let filter, let kinds = Self.kinds[filter] {
+            hits = hits.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
+        }
+        guard !Task.isCancelled else { return nil }
+        let found = hits.isEmpty ? [Items.note("No files match", symbol: "doc.text.magnifyingglass")] : hits.prefix(60).map(Items.file)
+        shown = [ResultSection(title: nil, items: (status.map { [$0] } ?? []) + found)]
+        return shown
     }
 }
 
@@ -174,20 +159,27 @@ final class FilesScreen: Screen {
 
 final class DefinitionScreen: Screen {
     let title = "Dictionary"
-    let placeholder = "Dictionary"
     let symbol = "character.book.closed"
     let layout = ScreenLayout.document
     let initialQuery: String
 
     init(word: String) { initialQuery = word }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let word = query.trimmed
         guard !word.isEmpty else { return [] }
-        if let entry = Definitions.lookup(word) {
-            return [ResultSection(title: nil, items: [Items.definition(entry)])]
+        switch Definitions.known(word) {
+        case let entry??: return [ResultSection(title: nil, items: [Items.definition(entry)])]
+        case nil: return [Items.searching]
+        case .some(nil): return []
         }
-        return []
+    }
+
+    func later(for query: String, filter: String?) async -> [ResultSection]? {
+        let word = query.trimmed
+        guard !word.isEmpty, Definitions.known(word) == nil else { return nil }
+        await Definitions.look(up: [word], suggesting: nil)
+        return results(for: query, filter: filter)
     }
 }
 
@@ -196,7 +188,6 @@ final class DefinitionScreen: Screen {
 final class UninstallScreen: Screen {
     let title: String
     let placeholder = "Filter what will be removed"
-    let layout = ScreenLayout.list
     let symbol = "trash"
     private let app: AppCatalog.App
     private var found: [Uninstaller.Leftover]?
@@ -205,27 +196,30 @@ final class UninstallScreen: Screen {
     init(app: AppCatalog.App) {
         self.app = app
         title = "Uninstall \(app.name)"
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let leftovers = Uninstaller.leftovers(of: app.path)
-            DispatchQueue.main.async {
-                self?.found = leftovers
-                if Launcher.shared.model.screen === self { Launcher.shared.model.search() }
-            }
-        }
+        scan = Task { await Uninstaller.leftovers(of: app.path) }
     }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    /// Found once, in the background.
+    private let scan: Task<[Uninstaller.Leftover], Never>
+
+    func later(for query: String, filter: String?) async -> [ResultSection]? {
+        guard found == nil else { return nil }
+        found = await scan.value
+        return results(for: query, filter: filter)
+    }
+
+    func results(for query: String, filter: String?) -> [ResultSection] {
         guard let found else { return [ResultSection(title: nil, items: [Items.note("Finding what \(app.name) left on this Mac…", symbol: "hourglass")])] }
         let chosen = found.filter { !excluded.contains($0.id) }
         let total = chosen.reduce(0) { $0 + $1.size }
-        let size = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+        let size = total.formatted(.byteCount(style: .file))
         let app = self.app
         let go = Item(id: "uninstall:go", title: "Move \(chosen.count) \(chosen.count == 1 ? "item" : "items") to the Trash (\(size))",
                       subtitle: "Quits \(app.name) first. Everything can be put back from the Trash.", icon: .file(app.path),
                       actions: [LauncherAction("Uninstall \(app.name)", symbol: "trash", destructive: true) {
-            Uninstaller.uninstall(app.path, items: chosen) { removed, bytes in
-                Toast.show("\(app.name) uninstalled: \(removed) items, \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))",
-                           symbol: "trash")
+            Task {
+                let (removed, bytes) = await Uninstaller.uninstall(app.path, items: chosen)
+                Toast.show("\(app.name) uninstalled: \(removed) items, \(bytes.formatted(.byteCount(style: .file)))", symbol: "trash")
                 AppCatalog.shared.scan()
             }
             return .close
@@ -243,7 +237,7 @@ final class UninstallScreen: Screen {
             return Item(id: "leftover:" + leftover.id, title: leftover.url.lastPathComponent,
                         subtitle: leftover.url.deletingLastPathComponent().path.abbreviatingTilde,
                         icon: .symbol(included ? "checkmark.circle.fill" : "circle"),
-                        accessory: ByteCountFormatter.string(fromByteCount: leftover.size, countStyle: .file), actions: actions, learns: false)
+                        accessory: leftover.size.formatted(.byteCount(style: .file)), actions: actions, learns: false)
         }
         return [ResultSection(title: nil, items: [go]), ResultSection(title: "Will be removed (↩ to keep one)", items: rows)]
     }
@@ -255,7 +249,6 @@ final class UninstallScreen: Screen {
 final class AliasScreen: Screen {
     let title: String
     let placeholder: String
-    let layout = ScreenLayout.list
     let symbol = "character.cursor.ibeam"
     let initialQuery: String
     let isInput = true
@@ -268,7 +261,7 @@ final class AliasScreen: Screen {
         initialQuery = LauncherMemory.shared.alias(id) ?? ""
     }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let alias = query.trimmed
         let id = self.id
         var items: [Item] = []
@@ -305,7 +298,6 @@ final class ShortcutScreen: Screen {
 
     let title: String
     let placeholder: String
-    let layout = ScreenLayout.list
     let symbol = "command"
     let isInput = true
     private let target: Target
@@ -315,7 +307,8 @@ final class ShortcutScreen: Screen {
         self.target = target
         title = "Shortcut for \(name)"
         placeholder = "Press the keys for \(name)…"
-        DispatchQueue.main.async { [weak self] in self?.record() }
+        // Once the screen is on the stack.
+        Task { [weak self] in self?.record() }
     }
 
     private var current: Shortcut? {
@@ -353,7 +346,7 @@ final class ShortcutScreen: Screen {
         }
     }
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let now = current?.description ?? "None"
         return [ResultSection(title: nil, items: [
             Items.note("Now: \(now). Press a new shortcut, ⌫ to remove, ⎋ to cancel.", symbol: "command"),
@@ -373,7 +366,6 @@ final class ShortcutScreen: Screen {
 /// you use most first, then all of them by name, with chips by category.
 final class AppsScreen: Screen {
     let title = "Applications"
-    let placeholder = "Applications"
     let layout = ScreenLayout.grid(columns: 7)
     let symbol = "square.grid.3x3"
 
@@ -384,11 +376,7 @@ final class AppsScreen: Screen {
         return ["All"] + counts.sorted { $0.value > $1.value }.prefix(8).map(\.key)
     }()
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
-        results(for: query, filter: nil, later: later)
-    }
-
-    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         let memory = LauncherMemory.shared
         var apps = AppCatalog.shared.apps.filter { !memory.isHidden($0.id) }
         if let filter { apps = apps.filter { $0.category == filter } }
@@ -411,8 +399,6 @@ final class AppsScreen: Screen {
 /// or a way to give it one.
 final class ActionsScreen: Screen {
     let title = "Actions"
-    let placeholder = "Actions"
-    let layout = ScreenLayout.list
     let symbol = "square.stack.3d.up"
     let filters: [String] = {
         var groups: [String] = []
@@ -420,11 +406,7 @@ final class ActionsScreen: Screen {
         return ["All"] + groups
     }()
 
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
-        results(for: query, filter: nil, later: later)
-    }
-
-    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
+    func results(for query: String, filter: String?) -> [ResultSection] {
         var commands = Commands.available.filter { filter == nil || $0.group == filter }
         let typed = Fuzzy.Query(query)
         if !typed.isEmpty {

@@ -3,12 +3,12 @@ import IOKit.pwr_mgt
 
 /// Keeps the Mac from going to sleep: until turned off, for a while, or
 /// until a time. The menu bar icon shows a cup while it is on.
-final class KeepAwake: ObservableObject {
+@Observable final class KeepAwake {
     static let shared = KeepAwake()
 
-    @Published private(set) var isOn = false
+    private(set) var isOn = false
     /// When it turns itself off; nil for "until turned off".
-    @Published private(set) var until: Date?
+    private(set) var until: Date?
 
     private var assertion: IOPMAssertionID = 0
     private var timer: Timer?

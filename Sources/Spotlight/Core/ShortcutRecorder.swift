@@ -5,8 +5,8 @@ import SwiftUI
 /// Listens for the next key combination. Its tap sits where keys enter the
 /// system, so combinations macOS would otherwise act on (⌘Tab, ⌃←) can be
 /// recorded too.
-final class ShortcutRecorder: ObservableObject {
-    @Published private(set) var isRecording = false
+final class ShortcutRecorder {
+    private(set) var isRecording = false
 
     private var tap: EventTap?
     private var monitor: Any?

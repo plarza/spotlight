@@ -3,10 +3,10 @@ import CoreServices
 
 /// The apps the launcher can open, found in the usual folders and one folder
 /// deep inside them, and kept current as apps are installed and removed.
-final class AppCatalog {
+@Observable final class AppCatalog {
     static let shared = AppCatalog()
 
-    struct App {
+    nonisolated struct App: Sendable {
         let path: String
         let name: String
         let bundleID: String?
@@ -19,10 +19,11 @@ final class AppCatalog {
     }
 
     private(set) var apps: [App] = []
-    private var stream: FSEventStreamRef?
-    private let queue = DispatchQueue(label: "apps", qos: .utility)
-    private let rescan = Debouncer(2)
-    private var started = false
+    @ObservationIgnored private var stream: FSEventStreamRef?
+    /// FSEvents delivers on a queue.
+    @ObservationIgnored private let events = DispatchQueue(label: "apps", qos: .utility)
+    @ObservationIgnored private var rescan: Task<Void, Never>?
+    @ObservationIgnored private var started = false
 
     static let defaultScopes = [
         "/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
@@ -43,13 +44,19 @@ final class AppCatalog {
 
     func scan() {
         let scopes = self.scopes
-        queue.async {
-            let found = Self.find(in: scopes)
-            DispatchQueue.main.async { self.apps = found }
+        Task { apps = await Self.find(in: scopes) }
+    }
+
+    /// One rescan for each burst of changes.
+    private func changed() {
+        rescan?.cancel()
+        rescan = Task {
+            guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            scan()
         }
     }
 
-    private static func find(in scopes: [String]) -> [App] {
+    @concurrent private nonisolated static func find(in scopes: [String]) async -> [App] {
         var seen: Set<String> = []
         var apps: [App] = []
         let fm = FileManager.default
@@ -78,7 +85,7 @@ final class AppCatalog {
         return apps
     }
 
-    private static func describe(_ path: String) -> App? {
+    private nonisolated static func describe(_ path: String) -> App? {
         let url = URL(fileURLWithPath: path)
         let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
         let display = FileManager.default.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")
@@ -96,7 +103,7 @@ final class AppCatalog {
 
     /// What people call Apple's apps besides their names: "settings" is
     /// System Settings, as it was "System Preferences" before.
-    private static let otherNames: [String: [String]] = [
+    private nonisolated static let otherNames: [String: [String]] = [
         "com.apple.systempreferences": ["Settings", "macOS Settings", "Mac Settings", "System Preferences", "Preferences"],
         "com.apple.finder": ["File Browser", "Explorer"],
         "com.apple.ActivityMonitor": ["Task Manager"],
@@ -104,7 +111,7 @@ final class AppCatalog {
     ]
 
     /// "public.app-category.developer-tools" → "Developer Tools".
-    private static func categoryName(_ type: String) -> String {
+    private nonisolated static func categoryName(_ type: String) -> String {
         let names = ["developer-tools": "Developer Tools", "graphics-design": "Design", "photography": "Photo & Video",
                      "video": "Photo & Video", "social-networking": "Social", "lifestyle": "Lifestyle", "music": "Music",
                      "productivity": "Productivity", "utilities": "Utilities", "business": "Productivity", "finance": "Finance",
@@ -125,13 +132,13 @@ final class AppCatalog {
             version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
             let catalog = Unmanaged<AppCatalog>.fromOpaque(info!).takeUnretainedValue()
-            DispatchQueue.main.async { catalog.rescan { catalog.scan() } }
+            Task { @MainActor in catalog.changed() }
         }
         guard let stream = FSEventStreamCreate(
             nil, callback, &context, paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 2,
             FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone))
         else { return }
-        FSEventStreamSetDispatchQueue(stream, queue)
+        FSEventStreamSetDispatchQueue(stream, events)
         FSEventStreamStart(stream)
         self.stream = stream
     }

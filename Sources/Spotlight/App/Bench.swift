@@ -14,11 +14,8 @@ enum Bench {
         let wallStart = Date()
 
         // Catalogs, as the launcher builds them when it first opens.
-        AppCatalog.shared.start()
-        let deadline = Date().addingTimeInterval(5)
-        while AppCatalog.shared.apps.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        CLI.loadCatalogs()
         report("ready.apps_ms", Date().timeIntervalSince(wallStart) * 1000)
-        FileIndex.shared.openForBench()
         let root = RootScreen.shared
         if let flag = CommandLine.arguments.firstIndex(of: "--ocr") {
             // Reading the text in a picture, as Capture Text does: the first
@@ -26,8 +23,8 @@ enum Bench {
             let url = URL(fileURLWithPath: CommandLine.arguments[flag + 1])
             guard let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
             var text = ""
-            report("ocr.first_ms", time { text = TextRecognizer.text(in: image, fast: false) })
-            report("ocr.again_ms", time { text = TextRecognizer.text(in: image, fast: false) })
+            report("ocr.first_ms", time { text = CLI.wait { await TextRecognizer.shared.text(in: image, fast: false) } })
+            report("ocr.again_ms", time { text = CLI.wait { await TextRecognizer.shared.text(in: image, fast: false) } })
             report("ocr.chars", Double(text.count))
             return
         }
@@ -36,8 +33,7 @@ enum Bench {
             return
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--build-to") {
-            let scopes = ["~/aza", "~/repos", "/Applications"].map(\.expandingTilde)
-            print(FileIndex.buildForBench(scopes: scopes, to: URL(fileURLWithPath: CommandLine.arguments[flag + 1])))
+            print(FileIndex.buildForBench(scopes: benchScopes, to: URL(fileURLWithPath: CommandLine.arguments[flag + 1])))
             return
         }
         if CommandLine.arguments.contains("--files") {
@@ -53,7 +49,7 @@ enum Bench {
         report("ready.prepare_ms", time { root.prepare() })
         // Each later opening of the launcher prepares again.
         var opens: [Double] = []
-        for _ in 0..<10 { opens.append(time { root.prepare(); _ = root.results(for: "") { _ in } }) }
+        for _ in 0..<10 { opens.append(time { root.prepare(); _ = root.results(for: "", filter: nil) }) }
         report("ready.reopen_ms", median(opens))
         report("ready.cpu_s", cpuSeconds() - started)
         report("ready.footprint_mb", footprintMB())
@@ -65,9 +61,9 @@ enum Bench {
                        "readme", "spotlight readme", "awake 2h"]
         var all: [Double] = []
         for query in queries {
-            _ = root.results(for: query) { _ in }  // warm
+            _ = root.results(for: query, filter: nil)  // warm
             var times: [Double] = []
-            for _ in 0..<15 { times.append(time { _ = root.results(for: query) { _ in } }) }
+            for _ in 0..<15 { times.append(time { _ = root.results(for: query, filter: nil) }) }
             all += times
             report("search.root[\(query)]_ms", median(times))
         }
@@ -95,8 +91,8 @@ enum Bench {
             let screen = make()
             var times: [Double] = []
             for query in queries {
-                _ = screen.results(for: query, filter: nil) { _ in }
-                for _ in 0..<5 { times.append(time { _ = screen.results(for: query, filter: nil) { _ in } }) }
+                _ = screen.results(for: query, filter: nil)
+                for _ in 0..<5 { times.append(time { _ = screen.results(for: query, filter: nil) }) }
             }
             report("search.\(name).median_ms", median(times))
             report("search.\(name).total_ms", times.reduce(0, +))
@@ -188,9 +184,9 @@ enum Bench {
             report("pointer.click_lookup_ms", median(clicks))
         }
 
-        // Building the file index, of a few folders, into a file of its own.
+        // Building the file index, of folders every Mac has, into a file of its own.
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("bench-files.idx")
-        let scopes = ["~/aza", "~/repos", "/Applications"].map(\.expandingTilde)
+        let scopes = benchScopes
         var builds: [Double] = []
         var buildCPU: [Double] = []
         var entries = 0
@@ -209,6 +205,10 @@ enum Bench {
         report("end.peak_footprint_mb", peakFootprintMB())
         if ProcessInfo.processInfo.environment["BENCH_HOLD"] != nil { sleep(20) }
     }
+
+    /// What the index build is timed on: the same on every Mac, and about
+    /// as big as a person's files.
+    private static let benchScopes = ["/Applications", "/System/Applications", "/System/Library/Frameworks"]
 
     /// Pictures of the launcher on its screens, as PNGs in `folder`: to look
     /// at a change without opening the launcher on the screen.

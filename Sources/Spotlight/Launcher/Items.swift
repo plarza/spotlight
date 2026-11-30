@@ -355,6 +355,9 @@ enum Items {
         Item(id: "note:" + text, title: text, icon: .symbol(symbol), actions: [], learns: false)
     }
 
+    /// Shown until the first results of a search off the main thread.
+    static let searching = ResultSection(title: nil, items: [note("Searching…", symbol: "magnifyingglass")])
+
     static func more(_ title: String, symbol: String, _ open: @escaping () -> Outcome) -> Item {
         Item(id: "more:" + title, title: title, icon: .symbol(symbol), accessory: "", actions: [LauncherAction("Open", symbol: "arrow.right", perform: open)],
              learns: false)

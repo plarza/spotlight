@@ -51,16 +51,7 @@ final class Launcher: Feature {
         model.onClose = { [weak self] in self?.close() }
         model.onResize = { [weak self] in self?.fit() }
         model.onShowActions = { [weak self] in self?.showActionsMenu() }
-        if !listensForRates {
-            listensForRates = true
-            // Money asked about before the rates came: answer once they do.
-            Rates.shared.onUpdate.append { [weak self] in
-                guard let self, self.panel.isVisible else { return }
-                self.model.search()
-            }
-        }
     }
-    private var listensForRates = false
     private var isSetUp = false
 
     /// Spotlight's settings, in the launcher: all of them, or one section.

@@ -5,14 +5,14 @@ import UniformTypeIdentifiers
 /// Everything copied, kept on the Mac: text, links, colors, pictures and
 /// files. Pictures are kept as files and their text is read in the
 /// background, so a screenshot can be found by the words in it.
-final class ClipboardHistory: Feature {
+@Observable final class ClipboardHistory: Feature {
     static let shared = ClipboardHistory()
     let setting = Pref.clipboard
     let needsAccessibility = false
 
-    enum Kind: String, Codable { case text, link, color, image, files }
+    nonisolated enum Kind: String, Codable, Sendable { case text, link, color, image, files }
 
-    struct Clip: Codable, Identifiable {
+    nonisolated struct Clip: Codable, Identifiable, Sendable {
         let id: UUID
         var kind: Kind
         /// The text itself (shortened when very long; the rest is in `blob`).
@@ -46,16 +46,13 @@ final class ClipboardHistory: Feature {
     }
 
     private(set) var clips: [Clip] = []
-    private var loaded = false
-    private var timer: Timer?
-    private var lastChange = NSPasteboard.general.changeCount
+    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var lastChange = NSPasteboard.general.changeCount
     /// Writes Spotlight makes itself (pasting from history) are not new clips.
-    private var ownChange: Int?
-    private let save = Debouncer(1)
-    private let queue = DispatchQueue(label: "clipboard", qos: .utility)
+    @ObservationIgnored private var ownChange: Int?
+    @ObservationIgnored private var saving: Task<Void, Never>?
     private let folder = Store.folder("Clipboard")
-    /// Clips changed: the launcher refreshes.
-    var onChange: (() -> Void)?
 
     private static let indexFile = "Clipboard/history.json"
     private static let longText = 32_000
@@ -65,7 +62,7 @@ final class ClipboardHistory: Feature {
         lastChange = NSPasteboard.general.changeCount
         // The pasteboard sends no notification; its change count is cheap to
         // read. Twice a second, with room for macOS to batch the wakeups.
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.poll() }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
         timer.tolerance = 0.25
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -83,10 +80,11 @@ final class ClipboardHistory: Feature {
         prune()
     }
 
+    /// Saved once things go quiet for a second, encoded off the main thread.
     private func changed() {
-        onChange?()
-        save { [weak self] in
-            guard let self else { return }
+        saving?.cancel()
+        saving = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(1))) != nil, let self else { return }
             Store.save(self.clips, to: Self.indexFile)
         }
     }
@@ -141,8 +139,8 @@ final class ClipboardHistory: Feature {
         }
     }
 
-    private static func digest(_ text: String) -> String { digest(Data(text.utf8)) }
-    private static func digest(_ data: Data) -> String {
+    private nonisolated static func digest(_ text: String) -> String { digest(Data(text.utf8)) }
+    private nonisolated static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -174,42 +172,41 @@ final class ClipboardHistory: Feature {
     }
 
     /// Pictures are written to disk off the main thread and only then
-    /// listed; their text is read after, at low priority.
+    /// listed; their text is read after, at low priority, unless it was read
+    /// when the same picture was copied before.
     private func addImage(_ data: Data, source: (String?, String?)) {
-        let folder = self.folder
         let recognize = Pref.bool(Pref.clipboardRecognizeText)
-        queue.async { [weak self] in
-            guard let image = CGImageSourceCreateWithData(data as CFData, nil),
-                  let picture = CGImageSourceCreateImageAtIndex(image, 0, nil) else { return }
-            let digest = Self.digest(data)
-            // Kept in the form it came in, unless that is TIFF: PNG is far smaller.
-            let type = CGImageSourceGetType(image) as String? ?? UTType.png.identifier
-            let isTIFF = type == UTType.tiff.identifier
-            let ext = isTIFF ? "png" : (UTType(type)?.preferredFilenameExtension ?? "png")
-            let name = digest + "." + ext
-            let url = folder.appendingPathComponent(name)
-            if !FileManager.default.fileExists(atPath: url.path) {
-                if isTIFF {
-                    guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-                    else { return }
-                    CGImageDestinationAddImage(destination, picture, nil)
-                    CGImageDestinationFinalize(destination)
-                } else {
-                    try? data.write(to: url)
-                }
-            }
-            DispatchQueue.main.async {
-                self?.add(kind: .image, text: nil, blob: name, size: (picture.width, picture.height), source: source, digest: digest)
-            }
-            guard recognize else { return }
-            let text = TextRecognizer.text(in: picture, fast: true)
-            guard !text.isEmpty else { return }
-            DispatchQueue.main.async {
-                guard let self, let index = self.clips.firstIndex(where: { $0.digest == digest }) else { return }
-                self.clips[index].recognized = text
-                self.changed()
-            }
+        Task {
+            guard let (name, picture, digest) = await Self.store(data, in: folder) else { return }
+            add(kind: .image, text: nil, blob: name, size: (picture.width, picture.height), source: source, digest: digest)
+            guard recognize, clips.first(where: { $0.digest == digest })?.recognized == nil else { return }
+            let text = await TextRecognizer.shared.text(in: picture, fast: true)
+            guard !text.isEmpty, let index = clips.firstIndex(where: { $0.digest == digest }) else { return }
+            clips[index].recognized = text
+            changed()
         }
+    }
+
+    /// The picture as a file named by its digest: in the form it came in,
+    /// unless that is TIFF (PNG is far smaller).
+    @concurrent private nonisolated static func store(_ data: Data, in folder: URL) async -> (String, CGImage, String)? {
+        guard let image = CGImageSourceCreateWithData(data as CFData, nil),
+              let picture = CGImageSourceCreateImageAtIndex(image, 0, nil) else { return nil }
+        let digest = digest(data)
+        let type = CGImageSourceGetType(image) as String? ?? UTType.png.identifier
+        let isTIFF = type == UTType.tiff.identifier
+        let name = digest + "." + (isTIFF ? "png" : (UTType(type)?.preferredFilenameExtension ?? "png"))
+        let url = folder.appendingPathComponent(name)
+        guard !FileManager.default.fileExists(atPath: url.path) else { return (name, picture, digest) }
+        if isTIFF {
+            guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+            else { return nil }
+            CGImageDestinationAddImage(destination, picture, nil)
+            CGImageDestinationFinalize(destination)
+        } else {
+            try? data.write(to: url)
+        }
+        return (name, picture, digest)
     }
 
     /// Keeps the history within its limits. Pinned clips stay.
@@ -228,30 +225,32 @@ final class ClipboardHistory: Feature {
     }
 
     private func deleteFiles(of clips: [Clip]) {
-        let folder = self.folder
         let still = Set(self.clips.compactMap(\.blob))
-        let names = clips.compactMap(\.blob).filter { !still.contains($0) }
-        queue.async { names.forEach { try? FileManager.default.removeItem(at: folder.appendingPathComponent($0)) } }
+        let urls = clips.compactMap(\.blob).filter { !still.contains($0) }.map(folder.appendingPathComponent)
+        Task.detached(priority: .utility) { urls.forEach { try? FileManager.default.removeItem(at: $0) } }
     }
 
     // MARK: Using
 
-    func search(_ text: String) -> [Clip] {
+    /// Every clip, pinned first.
+    var all: [Clip] {
         load()
-        let query = text.trimmed
-        let pinned = clips.filter(\.pinned)
-        let rest = clips.filter { !$0.pinned }
-        guard !query.isEmpty else { return pinned + rest }
+        return clips.filter(\.pinned) + clips.filter { !$0.pinned }
+    }
+
+    /// The clips holding the text, read off the main thread: a thousand
+    /// clips of up to 32 KB each.
+    func search(_ text: String) async -> [Clip] { await Self.matching(all, text.trimmed) }
+
+    @concurrent private nonisolated static func matching(_ clips: [Clip], _ query: String) async -> [Clip] {
+        guard !query.isEmpty else { return clips }
         // "image", "link", "color", "file" narrow by kind.
         let kinds: [String: Kind] = ["image": .image, "images": .image, "link": .link, "links": .link, "color": .color,
                                      "colors": .color, "file": .files, "files": .files]
-        if let kind = kinds[query.lowercased()] { return (pinned + rest).filter { $0.kind == kind } }
+        if let kind = kinds[query.lowercased()] { return clips.filter { $0.kind == kind } }
         let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        return (pinned + rest).filter { clip in
-            if let text = clip.text, text.range(of: query, options: options) != nil { return true }
-            if let recognized = clip.recognized, recognized.range(of: query, options: options) != nil { return true }
-            if let app = clip.appName, app.range(of: query, options: options) != nil { return true }
-            return false
+        return clips.filter { clip in
+            [clip.text, clip.recognized, clip.appName].contains { $0?.range(of: query, options: options) != nil }
         }
     }
 
@@ -277,8 +276,13 @@ final class ClipboardHistory: Feature {
             if let url = imageURL(clip), let data = try? Data(contentsOf: url) {
                 let type = NSPasteboard.PasteboardType(UTType(filenameExtension: url.pathExtension)?.identifier ?? UTType.png.identifier)
                 pasteboard.setData(data, forType: type)
-                // TIFF too, for apps that take nothing else.
-                if let image = NSImage(data: data), let tiff = image.tiffRepresentation { pasteboard.setData(tiff, forType: .tiff) }
+                // TIFF too, for apps that take nothing else: made off the
+                // main thread, and only if nothing was copied since.
+                let count = pasteboard.changeCount
+                Task {
+                    guard let tiff = await Self.tiff(data), pasteboard.changeCount == count else { return }
+                    pasteboard.setData(tiff, forType: .tiff)
+                }
             }
         case .files:
             let urls = (clip.files ?? []).map { URL(fileURLWithPath: $0) as NSURL }
@@ -293,6 +297,14 @@ final class ClipboardHistory: Feature {
             clips.insert(moved, at: 0)
             changed()
         }
+    }
+
+    @concurrent private nonisolated static func tiff(_ data: Data) async -> Data? {
+        let out = NSMutableData()
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let destination = CGImageDestinationCreateWithData(out, UTType.tiff.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
     }
 
     func togglePin(_ clip: Clip) {

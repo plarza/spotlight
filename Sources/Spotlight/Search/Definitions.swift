@@ -1,9 +1,11 @@
 import AppKit
 import CoreServices
+import Synchronization
 
-/// Word definitions from the Mac's own dictionaries.
-enum Definitions {
-    struct Entry {
+/// Word definitions from the Mac's own dictionaries, looked up off the main
+/// thread and kept for the searches that follow.
+nonisolated enum Definitions {
+    struct Entry: Sendable {
         let word: String
         let pronunciation: String?
         /// The first sense, short: for the answer in the launcher.
@@ -13,7 +15,7 @@ enum Definitions {
         let raw: String
     }
 
-    enum Block {
+    enum Block: Sendable {
         case heading(String)
         case sense(number: String?, text: String)
         case subsense(String)
@@ -51,25 +53,61 @@ enum Definitions {
         return found
     }
 
-    private static var cache: [String: Entry?] = [:]
+    /// Words looked up, with what was found (nil: no entry), and close
+    /// spellings for words with none; the oldest go first past a few hundred.
+    private struct Cache {
+        var entries: [String: Entry?] = [:]
+        var guesses: [String: [String]] = [:]
+        var order: [String] = []
+    }
 
+    private static let cache = Mutex(Cache())
+    /// Dictionary Services, one question at a time.
+    private static let dictionary = Mutex(())
+
+    /// What is known about a word: nil if it has not been looked up yet.
+    static func known(_ word: String) -> Entry?? { cache.withLock { $0.entries[word.lowercased()] } }
+
+    /// The close spellings that have entries, for a word with none; nil
+    /// until they have been looked up.
+    static func suggestions(for word: String) -> [String]? {
+        cache.withLock { cache in cache.guesses[word.lowercased()].map { $0.filter { cache.entries[$0.lowercased()] != nil } } }
+    }
+
+    /// The entry, looked up now if it is not known.
     static func lookup(_ word: String) -> Entry? {
-        let key = word.lowercased()
-        if let cached = cache[key] { return cached }
+        if let known = known(word) { return known }
         let range = CFRange(location: 0, length: (word as NSString).length)
-        let text = DCSCopyTextDefinition(nil, word as CFString, range)?.takeRetainedValue() as String?
+        let text = dictionary.withLock { _ in DCSCopyTextDefinition(nil, word as CFString, range)?.takeRetainedValue() as String? }
         let entry = text.map { parse($0, word: word) }
-        if cache.count > 64 { cache.removeAll() }
-        cache[key] = entry
+        cache.withLock { cache in
+            let key = word.lowercased()
+            if cache.entries.updateValue(entry, forKey: key) == nil { cache.order.append(key) }
+            if cache.order.count > 400 {
+                for old in cache.order.prefix(100) {
+                    cache.entries[old] = nil
+                    cache.guesses[old] = nil
+                }
+                cache.order.removeFirst(100)
+            }
+        }
         return entry
     }
 
-    /// Close spellings, for a word with no entry.
-    static func suggestions(for word: String) -> [String] {
-        let checker = NSSpellChecker.shared
+    /// Looks the words up, and for `suggesting` (a word asked about) with no
+    /// entry, the close spellings that have one.
+    @concurrent static func look(up words: [String], suggesting: String?) async {
+        for word in words { _ = lookup(word) }
+        guard let word = suggesting, case .some(nil) = known(word), suggestions(for: word) == nil else { return }
+        let guesses = await spellings(word)
+        cache.withLock { $0.guesses[word.lowercased()] = guesses }
+        for guess in guesses where !Task.isCancelled { _ = lookup(guess) }
+    }
+
+    /// Close spellings, from the spell checker.
+    @MainActor private static func spellings(_ word: String) -> [String] {
         let range = NSRange(location: 0, length: (word as NSString).length)
-        let guesses = checker.guesses(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0) ?? []
-        return Array(guesses.filter { lookup($0) != nil }.prefix(4))
+        return Array((NSSpellChecker.shared.guesses(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0) ?? []).prefix(6))
     }
 
     private static let partsOfSpeech = [
@@ -77,6 +115,13 @@ enum Definitions {
         "prefix", "suffix", "determiner", "symbol", "combining form", "contraction", "plural noun", "modal verb", "interjection",
     ]
     private static let sectionTitles = ["ORIGIN", "PHRASES", "PHRASAL VERBS", "DERIVATIVES", "USAGE", "NOTE", "SYNONYMS"]
+    /// A part of speech at the start or after a full stop: where a new
+    /// part of the entry begins.
+    private static let partOfSpeech = try! Regex("(?:^|[.)\\]] )(" + partsOfSpeech.joined(separator: "|") + ")(?= )", as: (Substring, Substring).self)
+    /// A numbered sense: " 1 ", " 2 " before its text.
+    private static let sense = /(?:^| )(\d{1,2}) (?=[\[(a-zA-Z])/
+    /// The labels a sense starts with: "[mass noun]".
+    private static let labels = /^(\[[^\]]*\]\s*)+/
 
     private static func parse(_ raw: String, word: String) -> Entry {
         var text = raw
@@ -104,17 +149,10 @@ enum Definitions {
 
         var blocks: [Block] = []
         // Split on parts of speech at the start or after a full stop.
-        let pattern = "(?:^|(?<=[.)\\]] ))(" + partsOfSpeech.joined(separator: "|") + ")(?= )"
-        let regex = try? NSRegularExpression(pattern: pattern)
-        let ns = text as NSString
-        var cuts = regex?.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range.location) ?? []
-        if cuts.first != 0 { cuts.insert(0, at: 0) }
-        var chunks: [String] = []
-        for (i, start) in cuts.enumerated() {
-            let end = i + 1 < cuts.count ? cuts[i + 1] : ns.length
-            let chunk = ns.substring(with: NSRange(location: start, length: end - start)).trimmed
-            if !chunk.isEmpty { chunks.append(chunk) }
-        }
+        var cuts = text.matches(of: partOfSpeech).map { $0.output.1.startIndex }
+        if cuts.first != text.startIndex { cuts.insert(text.startIndex, at: 0) }
+        let chunks = cuts.indices.map { i in String(text[cuts[i]..<(i + 1 < cuts.count ? cuts[i + 1] : text.endIndex)]).trimmed }
+            .filter { !$0.isEmpty }
         var summary = ""
         for chunk in chunks {
             var body = chunk
@@ -133,7 +171,7 @@ enum Definitions {
                 body = String(remainder)
             }
             // Numbered senses: " 1 ", " 2 " at the start of a sense.
-            let senses = body.split(usingRegex: "(?:^| )(\\d{1,2}) (?=[\\[(a-zA-Z])")
+            let senses = body.split(on: sense)
             for sense in senses {
                 let parts = sense.text.components(separatedBy: " • ")
                 guard let first = parts.first?.trimmed, !first.isEmpty else { continue }
@@ -147,7 +185,7 @@ enum Definitions {
         // The summary without its examples: up to the first colon.
         var short = summary
         if let colon = short.range(of: ": ") { short = String(short[..<colon.lowerBound]) }
-        short = short.replacingOccurrences(of: #"^(\[[^\]]*\]\s*)+"#, with: "", options: .regularExpression)
+        short = short.replacing(labels, with: "")
         return Entry(word: headword, pronunciation: pronunciation, summary: short, blocks: blocks, raw: raw)
     }
 
@@ -157,20 +195,17 @@ enum Definitions {
     }
 }
 
-private extension String {
+private nonisolated extension String {
     /// Pieces between matches, each with the number the match captured.
-    func split(usingRegex pattern: String) -> [(number: String?, text: String)] {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [(nil, self)] }
-        let ns = self as NSString
-        let matches = regex.matches(in: self, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return [(nil, self)] }
+    func split(on regex: Regex<(Substring, Substring)>) -> [(number: String?, text: String)] {
+        let matches = self.matches(of: regex)
+        guard let first = matches.first else { return [(nil, self)] }
         var result: [(String?, String)] = []
-        let head = ns.substring(to: matches[0].range.location).trimmed
+        let head = String(self[..<first.range.lowerBound]).trimmed
         if !head.isEmpty { result.append((nil, head)) }
         for (i, match) in matches.enumerated() {
-            let start = match.range.location + match.range.length
-            let end = i + 1 < matches.count ? matches[i + 1].range.location : ns.length
-            result.append((ns.substring(with: match.range(at: 1)), ns.substring(with: NSRange(location: start, length: end - start)).trimmed))
+            let end = i + 1 < matches.count ? matches[i + 1].range.lowerBound : endIndex
+            result.append((String(match.output.1), String(self[match.range.upperBound..<end]).trimmed))
         }
         return result
     }

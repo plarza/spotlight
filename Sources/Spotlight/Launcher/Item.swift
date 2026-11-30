@@ -96,6 +96,7 @@ struct ResultSection: Identifiable {
 /// definition. Screens stack; Esc goes back one.
 protocol Screen: AnyObject {
     var title: String { get }
+    /// What the empty field says: the title, unless a screen says otherwise.
     var placeholder: String { get }
     var layout: ScreenLayout { get }
     /// The symbol at the start of the search field, as macOS's Spotlight shows its
@@ -104,11 +105,13 @@ protocol Screen: AnyObject {
     /// The chips under the search field that narrow the results; the first
     /// is "everything".
     var filters: [String] { get }
-    /// Results right away. `later` can deliver fuller results (from work
-    /// done off the main thread) for the same query.
-    func results(for query: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection]
-    /// Results narrowed by one of `filters` (nil for all).
-    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection]
+    /// Results right away, narrowed by one of `filters` (nil for all). What
+    /// they read is observed: when it changes, the launcher searches again.
+    func results(for query: String, filter: String?) -> [ResultSection]
+    /// Fuller results for the same search, from work done off the main
+    /// thread (files, definitions, clipboard text), or nil when there is
+    /// nothing more. Cancelled once the search changes.
+    func later(for query: String, filter: String?) async -> [ResultSection]?
     /// The text the search field starts with.
     var initialQuery: String { get }
     /// The entry selected when the screen opens (its id), if not the first:
@@ -121,11 +124,11 @@ protocol Screen: AnyObject {
 }
 
 extension Screen {
+    var placeholder: String { title }
+    var layout: ScreenLayout { .list }
     var symbol: String { "magnifyingglass" }
     var filters: [String] { [] }
-    func results(for query: String, filter: String?, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
-        results(for: query, later: later)
-    }
+    func later(for query: String, filter: String?) async -> [ResultSection]? { nil }
     var initialQuery: String { "" }
     var initialSelection: String? { nil }
     var isInput: Bool { false }

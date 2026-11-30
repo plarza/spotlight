@@ -219,9 +219,9 @@ final class DockPreview: Feature {
     }
 }
 
-final class DockPreviewModel: ObservableObject {
-    @Published var windows: [AppWindow] = []
-    @Published var columns = 1
+@Observable final class DockPreviewModel {
+    var windows: [AppWindow] = []
+    var columns = 1
     var icon: NSImage?
     let previews = LivePreviews()
     var onPick: (AppWindow) -> Void = { _ in }
@@ -229,8 +229,8 @@ final class DockPreviewModel: ObservableObject {
 }
 
 struct DockPreviewView: View {
-    @ObservedObject var model: DockPreviewModel
-    @ObservedObject var previews: LivePreviews
+    var model: DockPreviewModel
+    var previews: LivePreviews
 
     var body: some View {
         GlassPanel {

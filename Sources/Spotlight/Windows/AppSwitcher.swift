@@ -28,7 +28,7 @@ final class AppSwitcher: Feature {
     private var watcher: Int?
     /// Apps whose windows changed and are due to be listed again.
     private var stale: Set<pid_t> = []
-    private let relist = Debouncer(0.15)
+    private var relisting: Task<Void, Never>?
 
     private var shortcut: Shortcut?
     private var isOpen = false
@@ -121,7 +121,7 @@ final class AppSwitcher: Feature {
         known = [:]
         if let watcher { WindowWatcher.shared.stop(watcher) }
         watcher = nil
-        relist.cancel()
+        relisting?.cancel()
         Hotkeys.shared.remove("switcher.forward")
         Hotkeys.shared.remove("switcher.back")
     }
@@ -139,8 +139,9 @@ final class AppSwitcher: Feature {
         switch event {
         case .changed(let pid), .closed(let pid):
             stale.insert(pid)
-            relist { [weak self] in
-                guard let self else { return }
+            relisting?.cancel()
+            relisting = Task { [weak self] in
+                guard (try? await Task.sleep(for: .milliseconds(150))) != nil, let self else { return }
                 let pids = self.stale
                 self.stale = []
                 let apps = pids.compactMap { NSRunningApplication(processIdentifier: $0) }
@@ -407,7 +408,7 @@ final class AppSwitcher: Feature {
     }
 }
 
-final class SwitcherModel: ObservableObject {
+@Observable final class SwitcherModel {
     /// A window, or an app with no window.
     struct Entry: Identifiable {
         let app: NSRunningApplication
@@ -418,9 +419,9 @@ final class SwitcherModel: ObservableObject {
         }
     }
 
-    @Published var entries: [Entry] = []
-    @Published var selection = 0
-    @Published var columns = 1
+    var entries: [Entry] = []
+    var selection = 0
+    var columns = 1
     let previews = LivePreviews()
 
     var onPick: (Int) -> Void = { _ in }
@@ -453,7 +454,7 @@ enum Grid {
 }
 
 struct SwitcherView: View {
-    @ObservedObject var model: SwitcherModel
+    var model: SwitcherModel
 
     var body: some View {
         SwitcherGrid(model: model, previews: model.previews)
@@ -462,8 +463,8 @@ struct SwitcherView: View {
 }
 
 private struct SwitcherGrid: View {
-    @ObservedObject var model: SwitcherModel
-    @ObservedObject var previews: LivePreviews
+    var model: SwitcherModel
+    var previews: LivePreviews
 
     var body: some View {
         GlassPanel {

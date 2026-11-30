@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import UniformTypeIdentifiers
 
 /// The launcher's first screen: one search across apps, System Settings,
 /// every Spotlight command, and answers worked out from what you type.
@@ -13,7 +14,6 @@ final class RootScreen: Screen {
 
     let title = "Spotlight"
     let placeholder = "Search"
-    let layout = ScreenLayout.list
 
     /// Everything findable by name, built when the launcher opens.
     private struct Entry {
@@ -32,18 +32,15 @@ final class RootScreen: Screen {
         }
     }
 
+    /// Settings panes, settings and commands; apps are read from the
+    /// catalog as it is, so ones it finds while the launcher is open show.
     private var entries: [Entry] = []
-    private var fileSearch: DispatchWorkItem?
-    private let fileQueue = DispatchQueue(label: "launcher files", qos: .userInitiated)
 
-    /// Gathers what can be found: the apps are scanned in the background,
-    /// the rest is cheap.
+    /// Gathers what can be found besides apps: cheap, and done each time the
+    /// launcher opens, since what is available changes with the settings.
     func prepare() {
         var entries: [Entry] = []
         let memory = LauncherMemory.shared
-        for app in AppCatalog.shared.apps where !memory.isHidden(app.id) {
-            entries.append(Entry(id: app.id, names: app.names) { Items.app(app) })
-        }
         for pane in SettingsPanes.all where !memory.isHidden(pane.item) {
             entries.append(Entry(id: pane.item, names: [pane.name, Fuzzy.Name("Settings " + pane.name.text)]) { Items.pane(pane) })
         }
@@ -70,16 +67,67 @@ final class RootScreen: Screen {
         self.entries = entries
     }
 
-    func dismissed() { fileSearch?.cancel() }
+    /// Every app not hidden, then everything else.
+    private var all: [Entry] {
+        if entries.isEmpty { prepare() }
+        let memory = LauncherMemory.shared
+        return AppCatalog.shared.apps.filter { !memory.isHidden($0.id) }.map { app in Entry(id: app.id, names: app.names) { Items.app(app) } }
+            + entries
+    }
 
     // MARK: Results
 
-    func results(for raw: String, later: @escaping ([ResultSection]) -> Void) -> [ResultSection] {
-        fileSearch?.cancel()
-        let query = raw.trimmed
-        guard !query.isEmpty else { return empty() }
-        if entries.isEmpty { prepare() }
+    func results(for raw: String, filter: String?) -> [ResultSection] { sections(raw.trimmed) }
 
+    /// What takes longer: definitions (the Mac's dictionaries), files (the
+    /// index, after a short pause, since typing fast should not search every
+    /// letter) and clips, off the main thread; then everything again.
+    func later(for raw: String, filter: String?) async -> [ResultSection]? {
+        let query = raw.trimmed
+        let words = Pref.bool(Pref.dictionary) ? [Definitions.intent(query) ?? (Self.isWord(query) ? query : nil)].compactMap { $0 } : []
+        let files = filesWanted(query)
+        let clips = Pref.bool(Pref.clipboard) ? Intents.stripped(query, prefixes: Self.clipPrefixes, suffixes: []) : nil
+        let unknown = words.filter { Definitions.known($0) == nil }
+        guard !unknown.isEmpty || files != nil || clips != nil else { return nil }
+        async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
+        async let found = clips == nil ? nil : ClipboardHistory.shared.search(clips!)
+        var hits: [FileIndex.Hit]?
+        if let files, (try? await Task.sleep(for: .milliseconds(60))) != nil {
+            // In the launcher only strong matches, and no apps: they are above.
+            hits = await FileIndex.shared.find(files.text, limit: files.limit + 4, strong: !files.first)
+                .filter { files.first || !$0.path.hasSuffix(".app") }.prefix(files.limit).map { $0 }
+        }
+        _ = await defined
+        let clipped = await found
+        guard !Task.isCancelled else { return nil }
+        return sections(query, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) })
+    }
+
+    private static let clipPrefixes = ["clip ", "clipboard ", "copied ", "pasteboard ", "paste "]
+
+    /// One word, worth looking up: "serendipity" gets a definition among the
+    /// ways to use it.
+    private static func isWord(_ query: String) -> Bool {
+        query.count >= 3 && query.allSatisfy(\.isLetter)
+    }
+
+    /// The files to look for: asked for ("file readme", first), or a
+    /// plain search that is not an answer or a path (a few, before the
+    /// fallbacks).
+    private func filesWanted(_ query: String) -> (text: String, limit: Int, first: Bool)? {
+        guard Pref.bool(Pref.files), case .ready = FileIndex.shared.state else { return nil }
+        if let files = Intents.stripped(query, prefixes: ["file ", "files ", "find ", "folder "], suffixes: []), !files.isEmpty {
+            return (files, 12, true)
+        }
+        guard Pref.bool(Pref.filesInLauncher), query.count >= 3, !query.hasPrefix("/"), !query.hasPrefix("~"),
+              (Pref.bool(Pref.calculator) ? Calculator.evaluate(query) : nil) == nil, ColorValue.parse(query) == nil,
+              Definitions.intent(query).flatMap({ Definitions.known($0) ?? nil }) == nil else { return nil }
+        return (query, 5, false)
+    }
+
+    private func sections(_ query: String, files: ((text: String, limit: Int, first: Bool), [FileIndex.Hit])? = nil,
+                          clips: (String, [ClipboardHistory.Clip])? = nil) -> [ResultSection] {
+        guard !query.isEmpty else { return empty() }
         var answers: [Item] = []
         var intents: [Item] = []
         var extra: [ResultSection] = []
@@ -91,13 +139,12 @@ final class RootScreen: Screen {
         var definedWord: String?
         if Pref.bool(Pref.dictionary), let word = Definitions.intent(query) {
             definedWord = word
-            if let entry = Definitions.lookup(word) {
+            // Looked up off the main thread: known once `later` has.
+            if case let entry?? = Definitions.known(word) {
                 answers.append(Items.definition(entry))
-            } else {
-                intents += Definitions.suggestions(for: word).compactMap { Definitions.lookup($0) }.map(Items.definition)
-                if intents.isEmpty {
-                    intents.append(Items.note("No definition for “\(word)”", symbol: "character.book.closed"))
-                }
+            } else if let close = Definitions.suggestions(for: word) {
+                intents += close.compactMap { Definitions.known($0) ?? nil }.map(Items.definition)
+                if intents.isEmpty { intents.append(Items.note("No definition for “\(word)”", symbol: "character.book.closed")) }
             }
         }
         if let awake = Intents.keepAwake(lower) { intents.append(awake) }
@@ -114,11 +161,9 @@ final class RootScreen: Screen {
                     .push(EmojiScreen(query: words)) }]))
             }
         }
-        if Pref.bool(Pref.clipboard),
-           let words = Intents.stripped(query, prefixes: ["clip ", "clipboard ", "copied ", "pasteboard ", "paste "], suffixes: []) {
-            let found = ClipboardHistory.shared.search(words).prefix(6).map(Items.clip)
-            extra.append(ResultSection(title: "Clipboard", items: found + [Items.more("Search clipboard for “\(words)”", symbol: "doc.on.clipboard") {
-                .push(ClipboardScreen(query: words)) }]))
+        if let (words, found) = clips {
+            extra.append(ResultSection(title: "Clipboard", items: found.prefix(6).map(Items.clip) + [
+                Items.more("Search clipboard for “\(words)”", symbol: "doc.on.clipboard") { .push(ClipboardScreen(query: words)) }]))
         }
 
         // Everything by name. "open x" and "launch x" mean x.
@@ -136,39 +181,13 @@ final class RootScreen: Screen {
         let fallbacks = self.fallbacks(query, definedWord: definedWord, hasMatches: !matches.isEmpty)
         sections.append(ResultSection(title: "Use “\(query.count > 30 ? query.prefix(30) + "…" : query)” with…", items: fallbacks))
 
-        // Files arrive a moment later, from the index, off the main thread.
-        let filesWanted = Pref.bool(Pref.files) && Pref.bool(Pref.filesInLauncher)
-        if let files = Intents.stripped(query, prefixes: ["file ", "files ", "find ", "folder "], suffixes: []), !files.isEmpty, Pref.bool(Pref.files) {
-            searchFiles(files, limit: 12, before: sections, title: "Files", later: later, insertAt: 0)
-        } else if filesWanted, query.count >= 3, answers.isEmpty, !query.hasPrefix("/"), !query.hasPrefix("~") {
-            searchFiles(query, limit: 5, before: sections, title: "Files", later: later, insertAt: nil)
+        // Files, from the index: first when asked for, else before the fallbacks.
+        if let (wanted, hits) = files {
+            let section = ResultSection(title: "Files", items: hits.map(Items.file) + [
+                Items.more("Search files for “\(wanted.text)”", symbol: "doc.text.magnifyingglass") { .push(FilesScreen(query: wanted.text)) }])
+            sections.insert(section, at: wanted.first ? 0 : sections.count - 1)
         }
         return sections
-    }
-
-    private func searchFiles(_ text: String, limit: Int, before sections: [ResultSection], title: String,
-                             later: @escaping ([ResultSection]) -> Void, insertAt: Int?) {
-        guard case .ready = FileIndex.shared.state else { return }
-        var work: DispatchWorkItem!
-        work = DispatchWorkItem {
-            // In the launcher only strong matches, and no apps: they are above.
-            let hits = FileIndex.shared.search(text, limit: limit + 4, strong: insertAt == nil) { work.isCancelled }
-                .filter { insertAt != nil || !$0.path.hasSuffix(".app") }.prefix(limit)
-            guard !work.isCancelled, !hits.isEmpty else { return }
-            DispatchQueue.main.async {
-                guard !work.isCancelled else { return }
-                var sections = sections
-                let items = Array(hits).map(Items.file) + [Items.more("Search files for “\(text)”", symbol: "doc.text.magnifyingglass") {
-                    .push(FilesScreen(query: text)) }]
-                let section = ResultSection(title: title, items: items)
-                // Before the fallbacks, or first when asked for.
-                if let insertAt { sections.insert(section, at: insertAt) } else { sections.insert(section, at: max(0, sections.count - 1)) }
-                later(sections)
-            }
-        }
-        fileSearch = work
-        // A short pause first: typing fast should not search every letter.
-        fileQueue.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
     /// Matches by name, best first, at most a screenful and a half.
@@ -177,7 +196,7 @@ final class RootScreen: Screen {
         let memory = LauncherMemory.shared
         let typed = text.trimmed.folded
         var scored: [(Entry, Double)] = []
-        for entry in entries {
+        for entry in all {
             var score = 0.0
             for name in entry.names {
                 let s = Fuzzy.score(query, name)
@@ -209,9 +228,7 @@ final class RootScreen: Screen {
             NSWorkspace.shared.open(engine.url(query))
             return .close
         }], learns: false))
-        let words = query.split(separator: " ")
-        if Pref.bool(Pref.dictionary), definedWord == nil, words.count == 1, query.count >= 3, query.allSatisfy(\.isLetter),
-           let entry = Definitions.lookup(query) {
+        if Pref.bool(Pref.dictionary), definedWord == nil, Self.isWord(query), case let entry?? = Definitions.known(query) {
             items.insert(Item(id: "fallback:define", title: "Define “\(entry.word)”", subtitle: entry.summary, icon: .file(Items.Apps.dictionary),
                               actions: [LauncherAction("Show Definition", symbol: "character.book.closed") {
                 .push(DefinitionScreen(word: query)) }], learns: false), at: hasMatches ? 1 : 0)
@@ -226,9 +243,8 @@ final class RootScreen: Screen {
 
     /// Favorites, then what you use most.
     private func empty() -> [ResultSection] {
-        if entries.isEmpty { prepare() }
         let memory = LauncherMemory.shared
-        let byID = Dictionary(entries.map { ($0.id, $0) }) { first, _ in first }
+        let byID = Dictionary(all.map { ($0.id, $0) }) { first, _ in first }
         var favorites: [Item] = []
         for (index, id) in memory.state.favorites.enumerated() {
             guard let entry = byID[id] else { continue }
@@ -334,8 +350,12 @@ enum Intents {
         if !hasScheme {
             // A domain has a dot and a known-looking ending.
             guard let dot = text.lastIndex(of: "."), text.distance(from: dot, to: text.endIndex) >= 3,
-                  text[text.index(after: dot)...].prefix(while: { $0 != "/" }).allSatisfy(\.isLetter),
-                  !text.hasPrefix("."), !text.hasPrefix("/"), !text.hasPrefix("~") else { return nil }
+                  case let ending = text[text.index(after: dot)...].prefix(while: { $0 != "/" }).lowercased(),
+                  ending.allSatisfy(\.isLetter), !text.hasPrefix("."), !text.hasPrefix("/"), !text.hasPrefix("~") else { return nil }
+            // "readme.md", "main.swift": a file's name, unless it has a path
+            // or ends like a site people visit ("claude.ai", "x.app").
+            if !text.contains("/"), !["ai", "app", "au", "it"].contains(ending),
+               UTType(filenameExtension: ending)?.isDynamic == false { return nil }
             candidate = "https://" + text
         }
         guard let url = URL(string: candidate), let host = url.host, host.contains(".") || host == "localhost" else { return nil }
@@ -393,14 +413,18 @@ enum SearchEngine: String, CaseIterable {
         }
     }
 
+    /// The search's address, the query as one form value: "c++ & co"
+    /// reaches the engine as typed, `+` and `&` included.
     func url(_ query: String) -> URL {
-        let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)?.replacingOccurrences(of: "&", with: "%26") ?? query
-        switch self {
-        case .google: return URL(string: "https://www.google.com/search?q=\(q)")!
-        case .duckduckgo: return URL(string: "https://duckduckgo.com/?q=\(q)")!
-        case .kagi: return URL(string: "https://kagi.com/search?q=\(q)")!
-        case .bing: return URL(string: "https://www.bing.com/search?q=\(q)")!
-        case .perplexity: return URL(string: "https://www.perplexity.ai/search?q=\(q)")!
+        let base = switch self {
+        case .google: "https://www.google.com/search"
+        case .duckduckgo: "https://duckduckgo.com/"
+        case .kagi: "https://kagi.com/search"
+        case .bing: "https://www.bing.com/search"
+        case .perplexity: "https://www.perplexity.ai/search"
         }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=#")
+        return URL(string: base + "?q=" + (query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query))!
     }
 }

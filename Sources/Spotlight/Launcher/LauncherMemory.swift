@@ -7,14 +7,14 @@ final class LauncherMemory {
     static let shared = LauncherMemory()
     static let file = "launcher.json"
 
-    struct Usage: Codable {
+    nonisolated struct Usage: Codable, Sendable {
         var count = 0
         var last = Date.distantPast
         /// What was typed when it was picked, by how often.
         var words: [String: Int] = [:]
     }
 
-    struct State: Codable {
+    nonisolated struct State: Codable, Sendable {
         var usage: [String: Usage] = [:]
         var aliases: [String: String] = [:]
         var favorites: [String] = []
@@ -22,19 +22,22 @@ final class LauncherMemory {
     }
 
     private(set) var state: State
-    private let save = Debouncer(1)
+    private var saving: Task<Void, Never>?
 
     private init() {
         state = Store.load(State.self, from: Self.file) ?? State()
     }
 
-    func reload() {
-        state = Store.load(State.self, from: Self.file) ?? State()
+    func replace(with state: State) {
+        self.state = state
+        Store.save(state, to: Self.file)
     }
 
+    /// Saved once things go quiet for a second.
     private func changed() {
-        save { [weak self] in
-            guard let self else { return }
+        saving?.cancel()
+        saving = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(1))) != nil, let self else { return }
             Store.save(self.state, to: Self.file)
         }
     }

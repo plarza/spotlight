@@ -3,11 +3,11 @@ import ApplicationServices
 
 /// The two macOS permissions Spotlight relies on. Accessibility covers nearly
 /// everything; Screen Recording is for window previews and screenshots.
-final class Permissions: ObservableObject {
+@Observable final class Permissions {
     static let shared = Permissions()
 
-    @Published private(set) var accessibility = AXIsProcessTrusted()
-    @Published private(set) var screenRecording = CGPreflightScreenCaptureAccess()
+    private(set) var accessibility = AXIsProcessTrusted()
+    private(set) var screenRecording = CGPreflightScreenCaptureAccess()
 
     static var screenRecording: Bool { shared.screenRecording }
 
