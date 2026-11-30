@@ -54,10 +54,7 @@ import IOKit.pwr_mgt
             return "Keeping awake until \(end.formatted(date: .abbreviated, time: .shortened))"
         }
         if seconds < 3 * 3600 {
-            let formatter = DateComponentsFormatter()
-            formatter.unitsStyle = .full
-            formatter.allowedUnits = [.hour, .minute]
-            return "Keeping awake for \(formatter.string(from: seconds.rounded()) ?? "a while")"
+            return "Keeping awake for \(Duration.seconds(seconds.rounded()).formatted(.units(allowed: [.hours, .minutes], width: .wide)))"
         }
         return "Keeping awake until \(end.formatted(date: .omitted, time: .shortened))"
     }

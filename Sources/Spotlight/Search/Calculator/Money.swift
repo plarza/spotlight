@@ -13,7 +13,7 @@ import Foundation
     }
 
     private(set) var table: Table?
-    @ObservationIgnored private(set) var fetching = false
+    @ObservationIgnored private var fetching = false
     /// After a failed fetch (offline), none until this, doubling each time.
     @ObservationIgnored private var retryAt = Date.distantPast
     @ObservationIgnored private var failures = 0
@@ -30,7 +30,6 @@ import Foundation
         guard isStale, !fetching, Date() >= retryAt, Pref.calculatorRates.value else { return }
         fetching = true
         Task {
-            // Done last: a search waiting on the rates sees them first.
             defer { fetching = false }
             guard let table = await Self.fetch() else {
                 failures += 1
@@ -133,11 +132,8 @@ enum Money {
         if Rates.crypto[code] != nil || code == "SAT" {
             return Calculator.format(value, significant: 8) + " " + code
         }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = code
-        formatter.locale = Locale.current
-        if abs(value) < 0.01, value != 0 { formatter.maximumFractionDigits = 6 }
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value) \(code)"
+        // Fractions of a cent are shown, up to six places.
+        let tiny = abs(value) < 0.01 && value != 0
+        return tiny ? value.formatted(.currency(code: code).precision(.fractionLength(2...6))) : value.formatted(.currency(code: code))
     }
 }

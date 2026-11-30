@@ -222,18 +222,10 @@ enum Calculator {
             return String(format: "%.\(min(significant, 10) - 1)e", value)
                 .replacingOccurrences(of: #"\.?0+e"#, with: "e", options: .regularExpression)
         }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = grouping
-        formatter.usesSignificantDigits = false
         let integerDigits = max(1, Int(floor(log10(magnitude))) + 1)
-        formatter.maximumFractionDigits = max(0, min(10, significant - integerDigits))
-        if magnitude < 1 {
-            // Keep `significant` digits after the leading zeros.
-            let zeros = Int(-floor(log10(magnitude))) - 1
-            formatter.maximumFractionDigits = min(15, zeros + significant)
-        }
-        formatter.locale = grouping ? Locale.current : Locale(identifier: "en_US_POSIX")
-        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+        // Below 1, `significant` digits after the leading zeros.
+        let fraction = magnitude < 1 ? min(15, Int(-floor(log10(magnitude))) - 1 + significant) : max(0, min(10, significant - integerDigits))
+        return value.formatted(.number.precision(.fractionLength(0...fraction)).grouping(grouping ? .automatic : .never)
+            .locale(grouping ? .current : Locale(identifier: "en_US_POSIX")))
     }
 }
