@@ -81,7 +81,32 @@ enum SwitcherCheck {
         step("hide the app with C: it goes last", "ABC") { two.hide() }
         let d = one.open("D")
         if let d { names[d] = "D" }
-        step("open a new window D in front", "DABC") {}
+        // macOS can refuse the helper's activation, so D may open behind
+        // other windows: it leads only when it really opened in front.
+        pause(0.3)
+        if WindowServer.windows(onScreenOnly: true).first?.id == d {
+            step("open a new window D in front", "DABC") {}
+        } else {
+            step("open a new window D behind others: it goes last", "ABCD") {}
+        }
+
+        // Apps running now that turn accessibility away (some Electron and
+        // Tauri apps) still get a card for each window on screen, not an
+        // icon as if they had none.
+        let server = WindowServer.windows()
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            let pid = app.processIdentifier
+            var answer: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(
+                AXUIElement.application(pid), kAXWindowsAttribute as CFString, &answer) == .apiDisabled
+            else { continue }
+            let onScreen = Set(server.filter { $0.pid == pid && $0.isOnScreen }.map(\.id))
+            let listed = Set(AppWindows.list(pid, from: server).map(\.id))
+            let ok = onScreen.isSubset(of: listed)
+            if !ok { failed = true }
+            log("\(ok ? "ok  " : "FAIL") \(app.localizedName ?? "\(pid)") turns accessibility away: "
+                + "\(onScreen.count) on screen, \(listed.count) listed")
+        }
         log(failed ? "FAIL" : "PASS")
         finish(failed ? 1 : 0)
     }

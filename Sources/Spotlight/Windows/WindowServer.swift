@@ -165,8 +165,12 @@ nonisolated enum AppWindows {
         guard !server.isEmpty else { return [] }
         let visible = visible ?? WindowServer.visibleSpaces()
         let app = AXUIElement.application(pid)
+        var answer: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &answer) == .apiDisabled {
+            return serverOnly(server, pid: pid, visible: visible)
+        }
         var listed: [CGWindowID: Listed] = [:]
-        for element in app.windows {
+        for element in (answer as? [AXUIElement]) ?? [] {
             guard let id = element.windowID else { continue }
             listed[id] = Listed(
                 element: element, isReal: element.isRealWindow || element.isMinimized, title: element.title ?? "")
@@ -224,6 +228,23 @@ nonisolated enum AppWindows {
     @concurrent static func listed(_ pids: [pid_t]) async -> [pid_t: [AppWindow]] {
         let (server, visible) = (WindowServer.windows(), WindowServer.visibleSpaces())
         return Dictionary(uniqueKeysWithValues: pids.map { ($0, list($0, from: server, visible: visible)) })
+    }
+
+    /// An app that turns accessibility away (some Electron and Tauri apps
+    /// answer every question with "API disabled") has its windows judged by
+    /// the window server alone: what is on screen, and what is on a Space not
+    /// showing. Its kept-around windows on the Spaces showing are off screen
+    /// and so left out, and with them its minimized ones, which cannot be
+    /// told apart.
+    private static func serverOnly(_ server: [ServerWindow], pid: pid_t, visible: Set<UInt64>) -> [AppWindow] {
+        server.compactMap { window in
+            if window.isOnScreen {
+                return AppWindow(id: window.id, pid: pid, title: window.title ?? "", hiddenSpace: nil, element: nil)
+            }
+            let spaces = WindowServer.spaces(of: window.id)
+            guard let space = spaces.first, visible.isDisjoint(with: spaces), window.title?.isEmpty == false else { return nil }
+            return AppWindow(id: window.id, pid: pid, title: window.title ?? "", hiddenSpace: space, element: nil)
+        }
     }
 
     /// Whether the app still has a window open anywhere, judged cautiously:

@@ -108,7 +108,11 @@ nonisolated extension AXUIElement {
     /// one id at a time.
     static func window(_ id: CGWindowID, pid: pid_t) -> AXUIElement? {
         let app = application(pid)
-        if let match = app.windows.first(where: { $0.windowID == id }) { return match }
+        var listed: CFTypeRef?
+        let answer = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &listed)
+        // An app that turns accessibility away has no element to find.
+        if answer == .apiDisabled { return nil }
+        if let match = (listed as? [AXUIElement])?.first(where: { $0.windowID == id }) { return match }
         return windowsByElement(pid, stopAt: id).windows[id]
     }
 
