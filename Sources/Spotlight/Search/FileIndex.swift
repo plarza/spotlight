@@ -2,7 +2,8 @@ import AppKit
 import CoreServices
 import Synchronization
 
-/// A private index of your files, for instant search by name.
+/// A private index of your files, for instant search by name, and by the
+/// text inside them (`ContentIndex`, built after the names).
 ///
 /// The index is a file Spotlight maps into memory rather than reads: its
 /// pages belong to the file cache, which macOS reclaims at will, so even a
@@ -19,6 +20,8 @@ import Synchronization
         let isDirectory: Bool
         let score: Double
         let modified: Date?
+        /// For a file found by what it says: the line it says it on.
+        var line: String? = nil
     }
 
     enum State: Equatable {
@@ -38,12 +41,22 @@ import Synchronization
 
     private(set) var state = State.off
 
+    /// The text in the files: being read, or how many files' text is indexed.
+    enum Contents: Equatable {
+        case none
+        case building(done: Int, of: Int)
+        case ready(Int)
+    }
+
+    private(set) var contents = Contents.none
+
     /// The mapped index and what changed since it was built: shared by
     /// searches, the FSEvents queue and the main thread.
     private nonisolated let index = Mutex(Index())
 
     private nonisolated struct Index: Sendable {
         var map: Mapped?
+        var contents: ContentIndex.Mapped?
         var added: [String: Bool] = [:]
         var removed: Set<String> = []
     }
@@ -88,12 +101,17 @@ import Synchronization
         }
         Task {
             let mapped = await Self.open()
+            let text = await Self.openContents()
             // Stopped meanwhile: an index that is off holds nothing.
             guard running else { return }
-            index.withLock { $0.map = mapped }
+            index.withLock {
+                $0.map = mapped
+                $0.contents = text
+            }
             state = mapped.map { .ready($0.count) } ?? .building(0)
+            contents = text.map { .ready($0.docs) } ?? .none
             watch()
-            if mapped.map({ -$0.builtAt.timeIntervalSinceNow > 12 * 3600 }) ?? true { rebuild() }
+            if text == nil || mapped.map({ -$0.builtAt.timeIntervalSinceNow > 12 * 3600 }) ?? true { rebuild() }
         }
     }
 
@@ -109,6 +127,7 @@ import Synchronization
         stream = nil
         index.withLock { $0 = Index() }
         state = .off
+        contents = .none
     }
 
     func refresh() {
@@ -123,37 +142,57 @@ import Synchronization
     private nonisolated static var scopes: [String] { Pref.filesScopes.value.map(\.expandingTilde) }
 
     /// Rebuilds the whole index in the background, at the lowest priority:
-    /// macOS slows its disk reads so nothing you are doing waits on it.
+    /// macOS slows its disk reads so nothing you are doing waits on it. The
+    /// names first, searchable as soon as they are done; then the text in
+    /// the files they found.
     func rebuild() {
         guard !building, running, Permissions.hasFullDiskAccess else { return }
         building = true
         let (scopes, ignored) = (Self.scopes, Pref.filesIgnored.value)
         Task {
-            let total = await Self.build(scopes: scopes, ignored: ignored) { found in
+            let (total, candidates) = await Self.build(scopes: scopes, ignored: ignored) { found in
                 Task { @MainActor in
                     if case .building = self.state { self.state = .building(found) }
                 }
             }
             let mapped = await Self.open()
-            building = false
             // Stopped while building: the build is kept on disk, not mapped.
-            guard running else { return }
-            index.withLock { $0 = Index(map: mapped) }
+            guard running else { building = false; return }
+            index.withLock { $0 = Index(map: mapped, contents: $0.contents) }
             state = .ready(total >= 0 ? mapped?.count ?? 0 : 0)
+
+            // A walk that could not be written found nothing to read.
+            guard total >= 0 else { building = false; return }
+            if case .ready = contents {} else { contents = .building(done: 0, of: candidates.count) }
+            await ContentIndex.buildApart(candidates) { done in
+                if case .building = self.contents { self.contents = .building(done: done, of: candidates.count) }
+            }
+            let text = await Self.openContents()
+            building = false
+            guard running else { return }
+            index.withLock { $0.contents = text }
+            contents = text.map { .ready($0.docs) } ?? .none
         }
     }
 
     /// Builds on a thread of its own at background priority: a walk of the
     /// disk takes minutes and would hold a thread of the shared pool.
     @concurrent private nonisolated static func build(scopes: [String], ignored: [String], to file: URL = FileIndex.file,
-                                                      progress: @escaping @Sendable (Int) -> Void) async -> Int {
+                                                      progress: @escaping @Sendable (Int) -> Void) async -> (Int, [ContentIndex.Candidate]) {
+        await onThread("file index build") { walk(scopes: scopes, ignored: ignored, to: file, progress: progress) }
+    }
+
+    /// Work that takes minutes, on a thread of its own at background priority.
+    @concurrent private nonisolated static func onThread<T: Sendable>(_ name: String, _ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { done in
-            let thread = Thread { done.resume(returning: walk(scopes: scopes, ignored: ignored, to: file, progress: progress)) }
+            let thread = Thread { done.resume(returning: work()) }
             thread.qualityOfService = .background
-            thread.name = "file index build"
+            thread.name = name
             thread.start()
         }
     }
+
+    @concurrent private nonisolated static func openContents() async -> ContentIndex.Mapped? { ContentIndex.open() }
 
     /// The folders not to go into, as names ("node_modules") or full paths
     /// ("~/Library").
@@ -181,12 +220,15 @@ import Synchronization
         "plugin", "kext", "appex", "lproj", "nib", "xcassets", "scriptd", "workflow", "sparsebundle", "photolibrary",
     ]
 
-    /// Walks the scopes and writes the index. Returns the number of entries.
-    private nonisolated static func walk(scopes: [String], ignored: [String], to file: URL, progress: (Int) -> Void) -> Int {
+    /// Walks the scopes and writes the index. Returns the number of entries,
+    /// and the files whose text is worth indexing.
+    private nonisolated static func walk(scopes: [String], ignored: [String], to file: URL,
+                                         progress: (Int) -> Void) -> (Int, [ContentIndex.Candidate]) {
         let ignore = Ignore(ignored)
+        var candidates: [ContentIndex.Candidate] = []
         let temp = file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".building")
         FileManager.default.createFile(atPath: temp.path, contents: nil)
-        guard let out = try? FileHandle(forWritingTo: temp) else { return -1 }
+        guard let out = try? FileHandle(forWritingTo: temp) else { return (-1, []) }
         // Plain byte arrays: they grow far faster than Data, byte by byte.
         // Entries go to the file as they come. The names and their folded
         // forms come after all the entries, so they go to files of their own
@@ -195,7 +237,7 @@ import Synchronization
         var entries: [UInt8] = []
         entries.reserveCapacity(1 << 20)
         guard let names = Spill(temp.appendingPathExtension("names")), let folded = Spill(temp.appendingPathExtension("folded"))
-        else { return -1 }
+        else { return (-1, []) }
         var count: UInt32 = 0
         out.write(Data(count: 32))
 
@@ -249,6 +291,9 @@ import Synchronization
             let root = count
             scope.withCString { add(parent: .max, name: $0, length: strlen($0), isDirectory: true, isPackage: false, modified: 0) }
             var parents: [UInt32] = [root]
+            // Inside a folder of generated files from this level down: their
+            // text is not indexed.
+            var generatedLevel: Int?
             scope.withCString { pointer in
                 var paths: [UnsafeMutablePointer<CChar>?] = [strdup(pointer), nil]
                 defer { free(paths[0]) }
@@ -263,6 +308,8 @@ import Synchronization
                     let length = Int(node.pointee.fts_namelen)
                     let isDirectory = info == FTS_D
                     let nameString = isDirectory ? String(cString: name) : ""
+                    if let generated = generatedLevel, level <= generated { generatedLevel = nil }
+                    if isDirectory, generatedLevel == nil, ContentIndex.generatedFolders.contains(nameString) { generatedLevel = level }
                     if isDirectory {
                         let path = String(cString: node.pointee.fts_path)
                         // Hidden folders, ignored ones, and ".noindex" ones (the
@@ -276,6 +323,12 @@ import Synchronization
                     let isPackage = isDirectory && packageExtensions.contains(ext)
                     if isPackage { fts_set(fts, node, FTS_SKIP) }
                     let modified = node.pointee.fts_statp.map { Int($0.pointee.st_mtimespec.tv_sec) } ?? 0
+                    if !isDirectory, info == FTS_F, generatedLevel == nil, candidates.count < 1_000_000,
+                       let size = node.pointee.fts_statp.map({ Int($0.pointee.st_size) }),
+                       let isDocument = ContentIndex.kind(name: String(cString: name), size: size) {
+                        candidates.append(ContentIndex.Candidate(path: String(cString: node.pointee.fts_path), size: size,
+                                                                 modified: modified, isDocument: isDocument))
+                    }
                     while parents.count > level { parents.removeLast() }
                     let parent = parents[level - 1]
                     let index = count
@@ -303,12 +356,12 @@ import Synchronization
         try? out.close()
         _ = try? FileManager.default.replaceItemAt(file, withItemAt: temp)
         if !FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.moveItem(at: temp, to: file) }
-        return Int(count)
+        return (Int(count), candidates)
     }
 
     /// Bytes on their way to a file of their own, a megabyte at a time, to be
     /// appended to another file at the end.
-    private nonisolated final class Spill {
+    nonisolated final class Spill {
         private let url: URL
         private let handle: FileHandle
         private var written = 0
@@ -343,6 +396,12 @@ import Synchronization
             buffer.removeAll(keepingCapacity: true)
         }
 
+        /// Everything so far, mapped.
+        func mapped() -> Data? {
+            flush()
+            return try? Data(contentsOf: url, options: .alwaysMapped)
+        }
+
         /// Everything, onto the end of `out`.
         func append(to out: FileHandle) {
             flush()
@@ -352,7 +411,7 @@ import Synchronization
     }
 
     /// Maps the index file, if there is a good one.
-    @concurrent private nonisolated static func open() async -> Mapped? {
+    @concurrent private nonisolated static func open(_ file: URL = FileIndex.file) async -> Mapped? {
         guard let data = try? Data(contentsOf: file, options: .alwaysMapped), data.count >= 32 else { return nil }
         let header = data.withUnsafeBytes { raw -> (UInt32, UInt32, UInt32, UInt32, UInt32, Double) in
             (raw.load(fromByteOffset: 0, as: UInt32.self), raw.load(fromByteOffset: 4, as: UInt32.self),
@@ -367,17 +426,26 @@ import Synchronization
                       foldedLength: Int(header.4), builtAt: Date(timeIntervalSinceReferenceDate: header.5))
     }
 
-    /// For `--bench`: builds an index of `scopes` into `file`.
-    nonisolated static func buildForBench(scopes: [String], to file: URL) -> Int {
-        walk(scopes: scopes, ignored: Pref.filesIgnored.value, to: file) { _ in }
+    /// For `--bench`: builds an index of `scopes` into `file`, and of their
+    /// text into `text`, if given. Returns the number of entries, and of
+    /// files whose text was indexed.
+    nonisolated static func buildForBench(scopes: [String], to file: URL, text: URL? = nil) -> (Int, Int) {
+        let (count, candidates) = walk(scopes: scopes, ignored: Pref.filesIgnored.value, to: file) { _ in }
+        guard let text else { return (count, 0) }
+        return (count, ContentIndex.build(candidates, to: text) { _ in })
     }
 
     /// For `--bench`: the index as it is on disk, without watching or
     /// rebuilding it.
-    func openForBench() async {
-        let mapped = await Self.open()
-        index.withLock { $0.map = mapped }
+    func openForBench(_ file: URL = FileIndex.file, text: URL = ContentIndex.file) async {
+        let mapped = await Self.open(file)
+        let contents = ContentIndex.open(text)
+        index.withLock {
+            $0.map = mapped
+            $0.contents = contents
+        }
         if let mapped { state = .ready(mapped.count) }
+        if let contents { self.contents = .ready(contents.docs) }
     }
 
     // MARK: Watching
@@ -574,6 +642,14 @@ import Synchronization
     /// The search, off the main thread.
     @concurrent nonisolated func find(_ text: String, limit: Int, strong: Bool = false) async -> [Hit] {
         search(text, limit: limit, strong: strong)
+    }
+
+    /// The files holding `text`, off the main thread: see `ContentIndex`.
+    @concurrent nonisolated func findText(_ text: String, limit: Int) async -> [ContentIndex.Hit] {
+        let (contents, added) = index.withLock { ($0.contents, $0.added) }
+        // Changed since the text was indexed.
+        let fresh = added.filter { !$0.value }.map(\.key).filter(ContentIndex.isPlainText(path:))
+        return ContentIndex.search(text, in: contents, fresh: fresh, limit: limit) { Task.isCancelled }
     }
 
     /// How a name matches: all of it, its start, a word in it, or anywhere.

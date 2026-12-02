@@ -7,6 +7,8 @@ final class ClipboardScreen: Screen {
     let title = "Clipboard History"
     let placeholder = "Clipboard"
     let symbol = "doc.on.clipboard"
+    /// The clip in full beside the list: the whole text, the picture.
+    let layout = ScreenLayout.split
     let filters = ["All", "Text", "Images", "Links", "Colors", "Files"]
     private static let kinds: [String: ClipboardHistory.Kind] = ["Text": .text, "Images": .image, "Links": .link, "Colors": .color, "Files": .files]
     let initialQuery: String
@@ -123,9 +125,11 @@ final class FilesScreen: Screen {
                 }], learns: false),
             ])]
         case .building, .ready:
+            _ = FileIndex.shared.contents
             guard !query.trimmed.isEmpty else {
-                return [ResultSection(title: nil, items: [status ?? Items.note("Type to search \((FileIndex.shared.state.count ?? 0).formatted()) files",
-                                                                                 symbol: "doc.text.magnifyingglass")])]
+                var what = "Type to search \((FileIndex.shared.state.count ?? 0).formatted()) files"
+                if case .ready(let count) = FileIndex.shared.contents, count > 0 { what += " by name, or \(count.formatted()) by what they say" }
+                return [ResultSection(title: nil, items: [status ?? Items.note(what, symbol: "doc.text.magnifyingglass")])]
             }
             return shown.isEmpty ? [Items.searching] : shown
         }
@@ -133,8 +137,13 @@ final class FilesScreen: Screen {
 
     /// While the index is being built, how far it has got.
     private var status: Item? {
-        guard case .building(let count) = FileIndex.shared.state else { return nil }
-        return Items.note(count > 0 ? "Indexing… \(count.formatted()) files so far" : "Indexing your files…", symbol: "hourglass")
+        if case .building(let count) = FileIndex.shared.state {
+            return Items.note(count > 0 ? "Indexing… \(count.formatted()) files so far" : "Indexing your files…", symbol: "hourglass")
+        }
+        if case .building(let done, let total) = FileIndex.shared.contents {
+            return Items.note("Reading the text in your files… \(done.formatted()) of \(total.formatted())", symbol: "hourglass")
+        }
+        return nil
     }
 
     func later(for query: String, filter: String?) async -> [ResultSection]? {
@@ -142,15 +151,28 @@ final class FilesScreen: Screen {
               // A short pause first: typing fast should not search every letter.
               (try? await Task.sleep(for: .milliseconds(40))) != nil
         else { return nil }
-        var hits = await FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
+        // By name and by what they say, at once.
+        async let named = FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
+        async let said = filter == "Folders" ? [] : FileIndex.shared.findText(query, limit: filter == nil ? 40 : 200)
+        var hits = await named
+        var text = await said
         if filter == "Folders" {
             hits = hits.filter(\.isDirectory)
         } else if let filter, let kinds = Self.kinds[filter] {
             hits = hits.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
+            text = text.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
         }
         guard !Task.isCancelled else { return nil }
-        let found = hits.isEmpty ? [Items.note("No files match", symbol: "doc.text.magnifyingglass")] : hits.prefix(60).map(Items.file)
-        shown = [ResultSection(title: nil, items: (status.map { [$0] } ?? []) + found)]
+        let names = Set(hits.map(\.path))
+        text = text.filter { !names.contains($0.path) }
+        let status = status.map { [ResultSection(title: nil, items: [$0])] } ?? []
+        guard !hits.isEmpty || !text.isEmpty else {
+            shown = status + [ResultSection(title: nil, items: [Items.note("No files match", symbol: "doc.text.magnifyingglass")])]
+            return shown
+        }
+        let both = !hits.isEmpty && !text.isEmpty
+        shown = status + [ResultSection(title: both ? "Names" : nil, items: hits.prefix(60).map(Items.file)),
+                          ResultSection(title: both ? "Text" : nil, items: text.prefix(40).map(Items.text))].filter { !$0.items.isEmpty }
         return shown
     }
 }

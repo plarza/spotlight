@@ -82,7 +82,7 @@ struct LauncherView: View {
             ResultList(model: model)
         case .split:
             HStack(spacing: 0) {
-                ResultList(model: model).frame(width: 300)
+                ResultList(model: model).frame(width: 340)
                 Divider().opacity(0.5)
                 PreviewPane(preview: model.selected?.preview, item: model.selected)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -497,11 +497,35 @@ private struct PreviewPane: View {
     let item: Item?
 
     var body: some View {
+        VStack(spacing: 0) {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            // What it is and where it came from; a file says so itself.
+            if let item, !item.subtitle.isEmpty, !isFile {
+                Divider().opacity(0.5)
+                Text(item.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            }
+        }
+    }
+
+    private var isFile: Bool {
+        if case .file = preview { return true }
+        return false
+    }
+
+    @ViewBuilder private var content: some View {
         Group {
             switch preview {
             case .text(let text):
                 ScrollView {
-                    Text(text)
+                    // A screenful and more: drawing all of a very long text
+                    // would hold up the launcher.
+                    Text(text.count > 6000 ? text.prefix(6000) + "…" : text)
                         .font(.system(size: 12.5, design: text.looksLikeCode ? .monospaced : .default))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -532,6 +556,7 @@ private struct PreviewPane: View {
 private struct Thumbnail: View {
     let url: URL
     @State private var image: NSImage?
+    @State private var failed = false
 
     var body: some View {
         Group {
@@ -539,12 +564,24 @@ private struct Thumbnail: View {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+            } else if failed {
+                // Moved or deleted since it was copied.
+                VStack(spacing: 8) {
+                    Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30)).foregroundStyle(.tertiary)
+                    Text(FileManager.default.fileExists(atPath: url.path) ? "No preview" : "The file is gone")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
             } else {
                 ProgressView().controlSize(.small)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: url) { image = await Thumbnails.image(for: url, size: CGSize(width: 400, height: 360)) }
+        .task(id: url) {
+            image = nil
+            failed = false
+            image = await Thumbnails.image(for: url, size: CGSize(width: 400, height: 360))
+            failed = image == nil
+        }
     }
 }
 

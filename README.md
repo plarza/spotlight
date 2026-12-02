@@ -26,7 +26,7 @@ what you type for what it means before matching names:
 | `awake 2h`, `awake 1h 30m`, `awake until 3pm tokyo`, `awake off` | keep the Mac awake |
 | `:heart`, `emoji party` | emoji inline |
 | `clip invoice` | clipboard history inline |
-| `file readme`, `spotlight readme` | files from the index |
+| `file readme`, `spotlight readme`, `file baby driver` | files from the index, by name and by what they say |
 | `~/Downloads/inv`, `github.com` | paths (⇥ goes in) and web addresses |
 | `left half`, `pick color`, `focus follows` | any command, or a feature switched on or off |
 
@@ -38,9 +38,9 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 
 | Search tool | What it does |
 | --- | --- |
-| Clipboard history (⌃⌘V) | Text, links, colors, pictures and files you copy, searchable, pictures by the words in them. Passwords are never kept. |
+| Clipboard history (⌃⌘V) | Text, links, colors, pictures and files you copy, searchable, pictures (and copied picture files, such as screenshots) by the words in them, with the selected clip in full beside the list. Passwords are never kept. |
 | Emoji (⌃⌘Space) | Every emoji macOS draws, by name and keyword, with skin tones and your most used first. |
-| File search | A private index of your files, memory-mapped so it costs the app almost nothing, kept current by FSEvents. Needs Full Disk Access. |
+| File search | A private index of your files, by name and by the text inside them, memory-mapped so it costs the app almost nothing, kept current by FSEvents. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A search by text reads only the files holding every three-letter run of what you typed, fresh from disk, and shows the line it is on. Needs Full Disk Access. |
 | Dictionary | Definitions from the Mac's dictionaries, laid out in full. |
 | Uninstaller | An app with its caches, preferences and containers, to the Trash. |
 
@@ -100,13 +100,19 @@ of them. `--bench --render
 <folder>` saves pictures of the launcher's screens, drawn off screen;
 `--bench --ocr <picture>` times reading the text in a picture;
 `--bench --webp <file>` times encoding a screenshot of the main display and
-writes it to the file.
+writes it to the file; `--bench --contents <folder> <queries>…` indexes a
+folder on its own and prints what the Files screen finds for each query.
 
 `Tests/switcher.sh` checks the switcher's order end to end: it builds the
 app, which opens real windows in two helper apps, brings them forward,
 switches, minimizes and hides them, and checks after each step that ⌘Tab
 lists them as Windows' Alt-Tab would. It takes about 20 seconds, with the
 helper windows on screen.
+
+`Tests/contents.sh` checks file search by text end to end: it builds the
+app, writes a folder of text, Markdown, Word, RTF and PDF files and the kinds
+that must be left out, has the app index it and checks what each search
+finds. It takes about a minute, most of it the build.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
 emoji list and CLDR's English keywords; see the script for the sources.
@@ -150,7 +156,7 @@ growing search again while the launcher is open.
 
 Everything runs on the main actor unless it says otherwise, and the
 compiler checks it (Swift 6). What runs elsewhere is marked: the file index
-build and its searches, dictionary lookups, OCR, window previews, the
+build (names, then text) and its searches, dictionary lookups, OCR, window previews, the
 window watcher, and the input taps, each on a thread of its own.
 
 One accessibility observer per app, on one thread, serves the switcher's

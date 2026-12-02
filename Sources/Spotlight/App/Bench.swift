@@ -46,7 +46,13 @@ enum Bench {
             return
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--build-to") {
-            print(FileIndex.buildForBench(scopes: benchScopes, to: URL(fileURLWithPath: CommandLine.arguments[flag + 1])))
+            print(FileIndex.buildForBench(scopes: benchScopes, to: URL(fileURLWithPath: CommandLine.arguments[flag + 1])).0)
+            return
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--contents"), CommandLine.arguments.indices.contains(flag + 1) {
+            // A folder indexed on its own, then searched as the Files screen
+            // does, for each query after it: for checking file search end to end.
+            contents(of: CommandLine.arguments[flag + 1], queries: Array(CommandLine.arguments[(flag + 2)...]))
             return
         }
         if CommandLine.arguments.contains("--files") {
@@ -205,7 +211,7 @@ enum Bench {
         var entries = 0
         for _ in 0..<3 {
             let cpu = cpuSeconds()
-            builds.append(time { entries = FileIndex.buildForBench(scopes: scopes, to: scratch) })
+            builds.append(time { entries = FileIndex.buildForBench(scopes: scopes, to: scratch).0 })
             buildCPU.append(cpuSeconds() - cpu)
         }
         try? FileManager.default.removeItem(at: scratch)
@@ -213,10 +219,49 @@ enum Bench {
         report("index.build_ms", median(builds))
         report("index.build_cpu_s", median(buildCPU))
 
+        // The text in those files: built once, then searched.
+        let text = FileManager.default.temporaryDirectory.appendingPathComponent("bench-contents.idx")
+        var docs = 0
+        let cpu = cpuSeconds()
+        report("contents.build_ms", time { docs = FileIndex.buildForBench(scopes: scopes, to: scratch, text: text).1 })
+        report("contents.build_cpu_s", cpuSeconds() - cpu)
+        report("contents.files", Double(docs))
+        report("contents.size_mb", Double((try? text.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) / 1_048_576)
+        if let map = ContentIndex.open(text) {
+            var searches: [Double] = []
+            for query in ["copyright", "the", "license agreement", "zzqxj", "kCFBundle", "return value"] {
+                var times: [Double] = []
+                for _ in 0..<5 { times.append(time { _ = ContentIndex.search(query, in: map, fresh: [], limit: 30) { false } }) }
+                report("contents.search[\(query)]_ms", median(times))
+                searches += times
+            }
+            report("contents.search.median_ms", median(searches))
+        }
+        try? FileManager.default.removeItem(at: scratch)
+        try? FileManager.default.removeItem(at: text)
+
         report("end.cpu_s", cpuSeconds() - started)
         report("end.footprint_mb", footprintMB())
         report("end.peak_footprint_mb", peakFootprintMB())
         if ProcessInfo.processInfo.environment["BENCH_HOLD"] != nil { sleep(20) }
+    }
+
+    private static func contents(of folder: String, queries: [String]) {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("check-\(getpid())")
+        let (names, text) = (scratch.appendingPathExtension("files.idx"), scratch.appendingPathExtension("contents.idx"))
+        defer { [names, text].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let (entries, docs) = FileIndex.buildForBench(scopes: [folder], to: names, text: text)
+        print("indexed \(entries) files, the text of \(docs)")
+        CLI.wait { await FileIndex.shared.openForBench(names, text: text) }
+        let screen = FilesScreen()
+        for query in queries {
+            print("» \(query)")
+            let sections = CLI.wait { await screen.later(for: query, filter: nil) ?? [] }
+            for section in sections {
+                if let title = section.title { print("  [\(title)]") }
+                for item in section.items { print("    - \(item.title)\(item.subtitle.isEmpty ? "" : " — " + item.subtitle)") }
+            }
+        }
     }
 
     /// What the index build is timed on: on the sealed system volume, so
@@ -266,6 +311,16 @@ enum Bench {
         model.pop()
         model.push(ClipboardScreen())
         shot("9-clipboard")
+        // The first picture, previewed.
+        if let picture = model.items.firstIndex(where: { if case .thumbnail = $0.icon { true } else { false } }) {
+            model.hover(picture)
+            CLI.wait(upTo: 2) { false }
+            shot("10-clipboard-picture")
+        }
+        model.pop()
+        model.push(FilesScreen(query: "baby driver"))
+        CLI.wait(upTo: 10) { model.pending == nil }
+        shot("11-files-text")
         panel.orderOut(nil)
     }
 

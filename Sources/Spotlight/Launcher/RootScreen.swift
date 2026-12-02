@@ -100,8 +100,13 @@ final class RootScreen: Screen {
         var hits: [FileIndex.Hit]?
         if let files, (try? await Task.sleep(for: .milliseconds(60))) != nil {
             // In the launcher only strong matches, and no apps: they are above.
-            hits = await FileIndex.shared.find(files.text, limit: files.limit + 4, strong: !files.first)
+            // Asked for files ("file baby driver"): those that say it too.
+            async let said = files.first ? FileIndex.shared.findText(files.text, limit: 8) : []
+            let named = await FileIndex.shared.find(files.text, limit: files.limit + 4, strong: !files.first)
                 .filter { files.first || !$0.path.hasSuffix(".app") }.prefix(files.limit).map { $0 }
+            let paths = Set(named.map(\.path))
+            let text = await said.filter { !paths.contains($0.path) }.prefix(max(4, files.limit - named.count))
+            hits = named + text.map { FileIndex.Hit(path: $0.path, isDirectory: false, score: 0, modified: $0.modified, line: $0.line) }
         }
         _ = await defined
         let clipped = await found

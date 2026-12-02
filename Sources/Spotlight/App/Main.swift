@@ -12,6 +12,10 @@ enum Main {
             QueryTool.run(Array(CommandLine.arguments[(index + 1)...]))
             exit(0)
         }
+        // The file text index build, run apart by the app itself.
+        if let index = CommandLine.arguments.firstIndex(of: "--build-contents"), CommandLine.arguments.indices.contains(index + 1) {
+            exit(ContentIndex.buildFromList(CommandLine.arguments[index + 1]) >= 0 ? 0 : 1)
+        }
         if let index = CommandLine.arguments.firstIndex(of: "--check-switcher"), CommandLine.arguments.indices.contains(index + 1) {
             SwitcherCheck.run(report: CommandLine.arguments[index + 1])
         }

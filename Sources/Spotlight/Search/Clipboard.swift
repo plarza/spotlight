@@ -110,8 +110,16 @@ import UniformTypeIdentifiers
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
             let paths = urls.map(\.path)
-            add(kind: .files, text: paths.joined(separator: "\n"), files: paths, source: source,
-                digest: Self.digest(paths.joined(separator: "\n")))
+            let digest = Self.digest(paths.joined(separator: "\n"))
+            add(kind: .files, text: paths.joined(separator: "\n"), files: paths, source: source, digest: digest)
+            // A picture file (a screenshot) is found by the words in it too.
+            if paths.count == 1, Self.isPicture(paths[0]) {
+                let url = urls[0]
+                Task {
+                    guard let picture = await Self.picture(at: url) else { return }
+                    recognize(picture, digest: digest)
+                }
+            }
             return
         }
         if let type = [NSPasteboard.PasteboardType.png, .tiff, NSPasteboard.PasteboardType("public.jpeg"),
@@ -169,19 +177,34 @@ import UniformTypeIdentifiers
     }
 
     /// Pictures are written to disk off the main thread and only then
-    /// listed; their text is read after, at low priority, unless it was read
-    /// when the same picture was copied before.
+    /// listed; their text is read after.
     private func addImage(_ data: Data, source: (String?, String?)) {
-        let recognize = Pref.clipboardRecognizeText.value
         Task {
             guard let (name, picture, digest) = await Self.store(data, in: folder) else { return }
             add(kind: .image, text: nil, blob: name, size: (picture.width, picture.height), source: source, digest: digest)
-            guard recognize, clips.first(where: { $0.digest == digest })?.recognized == nil else { return }
+            recognize(picture, digest: digest)
+        }
+    }
+
+    /// Reads the text in a clip's picture at low priority, unless it was
+    /// read when the same picture was copied before.
+    private func recognize(_ picture: CGImage, digest: String) {
+        guard Pref.clipboardRecognizeText.value, clips.first(where: { $0.digest == digest })?.recognized == nil else { return }
+        Task {
             let text = await TextRecognizer.shared.text(in: picture, fast: true)
             guard !text.isEmpty, let index = clips.firstIndex(where: { $0.digest == digest }) else { return }
             clips[index].recognized = text
             changed()
         }
+    }
+
+    nonisolated static func isPicture(_ path: String) -> Bool {
+        ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "tif", "bmp"].contains((path as NSString).pathExtension.lowercased())
+    }
+
+    @concurrent private nonisolated static func picture(at url: URL) async -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     /// The picture as a file named by its digest: in the form it came in,

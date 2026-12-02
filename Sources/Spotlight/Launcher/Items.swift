@@ -288,8 +288,15 @@ enum Items {
             icon = history.imageURL(clip).map(ItemIcon.thumbnail) ?? .symbol("photo")
             preview = history.imageURL(clip).map(Preview.image) ?? .text("")
         case .files:
-            icon = (clip.files?.first).map(ItemIcon.file) ?? .symbol("doc")
-            preview = (clip.files?.first).map { .file(URL(fileURLWithPath: $0)) } ?? .text("")
+            // A picture of the file, as Finder shows it; a copied picture
+            // file (a screenshot) is previewed as the picture itself.
+            let url = (clip.files?.first).map(URL.init(fileURLWithPath:))
+            icon = url.map(ItemIcon.thumbnail) ?? .symbol("doc")
+            if let url, clip.files?.count == 1, ClipboardHistory.isPicture(url.path) {
+                preview = .image(url)
+            } else {
+                preview = url.map(Preview.file) ?? .text("")
+            }
         }
         let kind = ["text": "Text", "link": "Link", "color": "Color", "image": "Image", "files": "File"][clip.kind.rawValue] ?? ""
         let when = Calendar.current.isDateInToday(clip.date) ? clip.date.formatted(date: .omitted, time: .shortened)
@@ -367,8 +374,13 @@ enum Items {
         details.append(url.deletingLastPathComponent().path.abbreviatingTilde)
         let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "pdf"]
         let icon: ItemIcon = pictures.contains(url.pathExtension.lowercased()) ? .thumbnail(url) : .file(hit.path)
-        return Item(id: id, title: url.lastPathComponent, subtitle: details.joined(separator: " · "), icon: icon, actions: actions,
+        return Item(id: id, title: url.lastPathComponent, subtitle: hit.line ?? details.joined(separator: " · "), icon: icon, actions: actions,
                     learns: false, preview: .file(url))
+    }
+
+    /// A file found by what it says: the line it says it on.
+    static func text(_ hit: ContentIndex.Hit) -> Item {
+        file(FileIndex.Hit(path: hit.path, isDirectory: false, score: 0, modified: hit.modified, line: hit.line))
     }
 
     // MARK: Small parts
