@@ -72,6 +72,13 @@ import Synchronization
     }
 
     @ObservationIgnored private var stream: FSEventStreamRef?
+    /// The scopes watched folder by folder (see `watching`), each with a watch on its own top level and what was
+    /// there when last looked.
+    @ObservationIgnored private var tops: [(source: DispatchSourceFileSystemObject, scope: String, entries: Set<String>)] = []
+    /// Scopes and ignored folders to watch in place of the settings' (the bench's watch check).
+    @ObservationIgnored private var watchOverride: (scopes: [String], ignored: [String])?
+    /// Paths the stream has delivered, for the bench's watch check.
+    nonisolated let heardCount = Mutex(0)
     /// FSEvents delivers on a queue.
     @ObservationIgnored private let events = DispatchQueue(label: "file index", qos: .utility)
     @ObservationIgnored private var building = false
@@ -119,12 +126,7 @@ import Synchronization
         running = false
         accessTimer?.invalidate()
         accessTimer = nil
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-        }
-        stream = nil
+        unwatch()
         index.withLock { $0 = Index() }
         state = .off
         contents = .none
@@ -133,7 +135,14 @@ import Synchronization
     func refresh() {
         // Scopes or ignored folders may have changed.
         let signature = (Pref.filesScopes.value + ["|"] + Pref.filesIgnored.value).joined(separator: "\u{1}")
-        if signature != lastSignature, lastSignature != nil, running { rebuild() }
+        if signature != lastSignature, lastSignature != nil, running {
+            // Watched where the index now looks, not where it did.
+            if stream != nil {
+                unwatch()
+                watch()
+            }
+            rebuild()
+        }
         lastSignature = signature
     }
 
@@ -450,9 +459,18 @@ import Synchronization
 
     // MARK: Watching
 
+    /// Watches a folder's changes as it watches the scopes, for the bench's watch check.
+    func watchForBench(scopes: [String], ignored: [String]) {
+        watchOverride = (scopes, ignored)
+        unwatch()
+        watch()
+    }
+
     private func watch() {
         guard stream == nil else { return }
-        let paths = Self.scopes as CFArray
+        let (scopes, ignoredList) = watchOverride ?? (Self.scopes, Pref.filesIgnored.value)
+        let (paths, split) = Self.watching(scopes: scopes, ignored: ignoredList)
+        guard !paths.isEmpty else { return }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
             let index = Unmanaged<FileIndex>.fromOpaque(info!).takeUnretainedValue()
@@ -461,15 +479,102 @@ import Synchronization
         }
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes
                                              | kFSEventStreamCreateFlagIgnoreSelf)
-        guard let stream = FSEventStreamCreate(nil, callback, &context, paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+        guard let stream = FSEventStreamCreate(nil, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
                                                1.5, flags) else { return }
+        // Ignored folders deeper down (given as paths) aren't sent either: fseventsd drops them before this app wakes.
+        let ignored = Ignore(ignoredList).paths.filter { path in paths.contains { path.hasPrefix($0 + "/") } }
+        if !ignored.isEmpty { FSEventStreamSetExclusionPaths(stream, Array(ignored.sorted().prefix(8)) as CFArray) }
         FSEventStreamSetDispatchQueue(stream, events)
         FSEventStreamStart(stream)
         self.stream = stream
+        for scope in split { watchTop(of: scope) }
+    }
+
+    private func unwatch() {
+        if let stream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
+        stream = nil
+        for top in tops { top.source.cancel() }
+        tops = []
+    }
+
+    /// What the stream watches. A scope holding folders the index never does (a home folder: ~/Library and its
+    /// dot folders, which never stop changing) is watched folder by folder, only the folders the index holds, so
+    /// what goes on in the rest never wakes this app; the scope's own top level is watched apart, which costs
+    /// nothing until something there is added, removed or renamed. Any other scope is watched whole.
+    nonisolated static func watching(scopes: [String], ignored: [String]) -> (paths: [String], split: [String]) {
+        let ignore = Ignore(ignored)
+        var paths: [String] = [], split: [String] = []
+        for scope in scopes {
+            let children = (try? FileManager.default.contentsOfDirectory(atPath: scope)) ?? []
+            let left = children.filter { name in
+                name.hasPrefix(".") || ignore.names.contains(name) || ignore.paths.contains(scope + "/" + name)
+            }
+            guard left.contains(where: { name in
+                var isDirectory: ObjCBool = false
+                return FileManager.default.fileExists(atPath: scope + "/" + name, isDirectory: &isDirectory) && isDirectory.boolValue
+            }) else {
+                paths.append(scope)
+                continue
+            }
+            split.append(scope)
+            paths += folders(in: scope, ignore: ignore)
+        }
+        return (paths, split)
+    }
+
+    /// The folders at the top of a scope the index looks inside: not hidden, not ignored, not packages.
+    private nonisolated static func folders(in scope: String, ignore: Ignore) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: scope)) ?? []).sorted().compactMap { name in
+            guard !name.hasPrefix("."), !ignore.skips(name: name, path: scope + "/" + name),
+                  !packageExtensions.contains((name as NSString).pathExtension.lowercased()) else { return nil }
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: scope + "/" + name, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+            return scope + "/" + name
+        }
+    }
+
+    /// Hears a scope's own top level: a file put there or taken away goes into the index as the stream's would,
+    /// and a folder added, removed or renamed there starts the stream again on the new list.
+    private func watchTop(of scope: String) {
+        let fd = Darwin.open(scope, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: events)
+        let entries = Set((try? FileManager.default.contentsOfDirectory(atPath: scope)) ?? [])
+        source.setEventHandler { @Sendable [weak self] in
+            Task { @MainActor in self?.topChanged(scope) }
+        }
+        source.setCancelHandler { @Sendable in Darwin.close(fd) }
+        source.resume()
+        tops.append((source, scope, entries))
+    }
+
+    private func topChanged(_ scope: String) {
+        guard let i = tops.firstIndex(where: { $0.scope == scope }) else { return }
+        let now = Set((try? FileManager.default.contentsOfDirectory(atPath: scope)) ?? [])
+        let changed = now.symmetricDifference(tops[i].entries)
+        tops[i].entries = now
+        guard !changed.isEmpty else { return }
+        let paths = changed.filter { !$0.hasPrefix(".") }.map { scope + "/" + $0 }
+        events.async { @Sendable [self] in heard(paths, flags: paths.map { _ in 0 }) }
+        // A folder came, or something went (it may have been a folder): watch the new list.
+        let restart = changed.contains { name in
+            guard !name.hasPrefix(".") else { return false }
+            var isDirectory: ObjCBool = false
+            return !now.contains(name) || (FileManager.default.fileExists(atPath: scope + "/" + name, isDirectory: &isDirectory) && isDirectory.boolValue)
+        }
+        if restart {
+            unwatch()
+            watch()
+        }
     }
 
     /// On the FSEvents queue.
     private nonisolated func heard(_ paths: [String], flags: [FSEventStreamEventFlags]) {
+        heardCount.withLock { $0 += paths.count }
         let ignore = Ignore(Pref.filesIgnored.value)
         var rescan = false
         let overflow = index.withLock { index in

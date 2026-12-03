@@ -40,7 +40,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | --- | --- |
 | Clipboard history (⌃⌘V) | Text, links, colors, pictures and files you copy, searchable, pictures (and copied picture files, such as screenshots) by the words in them, with the selected clip in full beside the list. Passwords are never kept. |
 | Emoji (⌃⌘Space) | Every emoji macOS draws, by name and keyword, with skin tones and your most used first. |
-| File search | A private index of your files, by name and by the text inside them, memory-mapped so it costs the app almost nothing, kept current by FSEvents. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A search by text reads only the files holding every three-letter run of what you typed, fresh from disk, and shows the line it is on. Needs Full Disk Access. |
+| File search | A private index of your files, by name and by the text inside them, memory-mapped so it costs the app almost nothing, kept current by FSEvents. Only the folders it holds are watched: ~/Library and the dot folders in your home folder, which change all day, never wake the app. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A search by text reads only the files holding every three-letter run of what you typed, fresh from disk, and shows the line it is on. Needs Full Disk Access. |
 | Dictionary | Definitions from the Mac's dictionaries, laid out in full. |
 | Uninstaller | An app with its caches, preferences and containers, to the Trash. |
 
@@ -113,6 +113,13 @@ helper windows on screen.
 app, writes a folder of text, Markdown, Word, RTF and PDF files and the kinds
 that must be left out, has the app index it and checks what each search
 finds. It takes about a minute, most of it the build.
+
+`Tests/watch.sh` checks the file index's watch end to end: it builds the
+app, which indexes and watches a folder with a hidden folder and an ignored
+one in it, then makes files there from another process. What's added (deep
+down, at the top, in a folder made since) is found, what's removed goes, and
+nothing written in the hidden and ignored folders reaches the app. It takes
+about a minute, most of it the build.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
 emoji list and CLDR's English keywords; see the script for the sources.

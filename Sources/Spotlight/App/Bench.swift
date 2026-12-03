@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import Darwin
 import Private
+import Synchronization
 
 /// `Spotlight --bench`: times the launcher's search and drawing, and reports
 /// the memory and CPU it took, then exits. The same run on two builds shows
@@ -53,6 +54,12 @@ enum Bench {
             // A folder indexed on its own, then searched as the Files screen
             // does, for each query after it: for checking file search end to end.
             contents(of: CommandLine.arguments[flag + 1], queries: Array(CommandLine.arguments[(flag + 2)...]))
+            return
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--watch"), CommandLine.arguments.indices.contains(flag + 1) {
+            // A folder watched as the file index watches your files, changed, and searched after each change:
+            // for checking end to end that what's added is found and what's left out never wakes the app.
+            watching(CommandLine.arguments[flag + 1])
             return
         }
         if CommandLine.arguments.contains("--files") {
@@ -262,6 +269,59 @@ enum Bench {
                 for item in section.items { print("    - \(item.title)\(item.subtitle.isEmpty ? "" : " — " + item.subtitle)") }
             }
         }
+    }
+
+    private static func watching(_ folder: String) {
+        let manager = FileManager.default
+        // By another process: the stream doesn't tell the app of its own writes, and files come from other apps.
+        func shell(_ command: String) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", command]
+            try? process.run()
+            process.waitUntilExit()
+        }
+        func write(_ path: String) {
+            let file = folder + "/" + path
+            shell("mkdir -p '\((file as NSString).deletingLastPathComponent)' && echo words > '\(file)'")
+        }
+        // Long enough for FSEvents (a second and a half) and the index after it.
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(3.5)) }
+        func found(_ name: String) -> Bool { FileIndex.shared.search(name).contains { ($0.path as NSString).lastPathComponent == name } }
+        let heard = { FileIndex.shared.heardCount.withLock { $0 } }
+        write("notes/kept.txt")
+        write(".hidden/kept.txt")
+        write("Library/kept.txt")
+        let scratch = manager.temporaryDirectory.appendingPathComponent("watch-\(getpid())")
+        let (names, text) = (scratch.appendingPathExtension("files.idx"), scratch.appendingPathExtension("contents.idx"))
+        defer { [names, text].forEach { try? manager.removeItem(at: $0) } }
+        print("indexed \(FileIndex.buildForBench(scopes: [folder], to: names).0) files")
+        CLI.wait { await FileIndex.shared.openForBench(names, text: text) }
+        FileIndex.shared.watchForBench(scopes: [folder], ignored: [folder + "/Library", "node_modules"])
+        settle()
+
+        let before = heard()
+        shell("for i in $(seq 0 49); do echo x > '\(folder)/.hidden/churn'$i.txt; echo x > '\(folder)/Library/churn'$i.txt; done")
+        settle()
+        print("paths heard from a hidden folder and an ignored one: \(heard() - before)")
+        // A folder ignored by name, deep inside one that's watched, is heard and left out.
+        shell("mkdir -p '\(folder)/notes/node_modules' && for i in $(seq 0 49); do echo x > '\(folder)/notes/node_modules/churn'$i.txt; done")
+        settle()
+        write("notes/nested-new.txt")
+        write("top-new.txt")
+        settle()
+        print("nested-new.txt found: \(found("nested-new.txt"))")
+        print("top-new.txt found: \(found("top-new.txt"))")
+        shell("mkdir '\(folder)/Fresh'")
+        settle()
+        write("Fresh/in-fresh.txt")
+        settle()
+        print("in-fresh.txt found: \(found("in-fresh.txt"))")
+        shell("rm '\(folder)/notes/nested-new.txt' '\(folder)/top-new.txt'")
+        settle()
+        print("nested-new.txt found after removal: \(found("nested-new.txt"))")
+        print("top-new.txt found after removal: \(found("top-new.txt"))")
+        print("churn in hidden or ignored folders found: \(found("churn7.txt"))")
     }
 
     /// What the index build is timed on: on the sealed system volume, so
