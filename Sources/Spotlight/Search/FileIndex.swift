@@ -579,12 +579,19 @@ import Synchronization
         var rescan = false
         let overflow = index.withLock { index in
         for (path, flag) in zip(paths, flags) {
-            if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 { rescan = true; continue }
             let components = path.split(separator: "/")
             // Inside something not indexed: hidden folders, ignored ones, packages.
             if components.dropLast().contains(where: { $0.hasPrefix(".") || $0.hasSuffix(".noindex") || ignore.names.contains(String($0))
                 || Self.packageExtensions.contains(($0 as NSString).pathExtension.lowercased()) }) { continue }
             if ignore.paths.contains(where: { path.hasPrefix($0 + "/") || path == $0 }) { continue }
+            // Events came too fast to be told one by one: the folder is walked again, but only a folder the index
+            // holds. (A build writing thousands of files into its own ignored folder rebuilt the whole index.)
+            if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
+                let name = String(components.last ?? "")
+                if name.hasPrefix(".") || name.hasSuffix(".noindex") || ignore.names.contains(name) { continue }
+                rescan = true
+                continue
+            }
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) {
                 index.removed.remove(path)
