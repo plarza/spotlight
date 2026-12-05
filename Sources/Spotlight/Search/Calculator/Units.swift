@@ -235,6 +235,12 @@ enum Units {
             "Mb": "MB", "Gb": "GB", "Mbps": "MB/s", "Gbps": "MB/s",
             "min": "s", "h": "min", "s": "ms", "day": "h", "week": "day", "month": "day", "year": "day",
         ]
+        // An area or volume of lengths: m² is ft², km² is mi².
+        if let mark = unit.symbol.last, let power = ["²": 2, "³": 3][mark],
+           let length = named(String(unit.symbol.dropLast())), length.dims == .length,
+           let name = pairs[length.symbol], let other = named(name) {
+            return other.power(power)
+        }
         guard let name = pairs[unit.symbol] else { return nil }
         return named(name)
     }

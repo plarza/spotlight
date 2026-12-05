@@ -66,9 +66,13 @@ struct Expression {
         guard let tokens = Self.lex(text), !tokens.isEmpty else { return nil }
         self.tokens = tokens
         self.options = options
-        hasNumber = tokens.contains {
-            switch $0 {
-            case .number, .moment, .clock: return true
+        // The power of a unit ("m2", "ft^2") is not a number typed.
+        hasNumber = tokens.indices.contains { i in
+            switch tokens[i] {
+            case .number:
+                if i >= 2, tokens[i - 1] == .op("^"), case .word = tokens[i - 2] { return false }
+                return true
+            case .moment, .clock: return true
             default: return false
             }
         }
@@ -93,8 +97,8 @@ struct Expression {
             let c = chars[i]
             if c.isWhitespace { i += 1; continue }
             // A day or a time, at the start of a word: "dec 25", "3pm".
-            let boundary = i == 0 || !(chars[i - 1].isLetter || chars[i - 1].isNumber || chars[i - 1] == ".")
-            if boundary, c.isLetter || c.isNumber, let (literal, length) = DateLiterals.match(Substring(String(chars[i...]))) {
+            let boundary = i == 0 || !(chars[i - 1].isLetter || chars[i - 1].isDigit || chars[i - 1] == ".")
+            if boundary, c.isLetter || c.isDigit, let (literal, length) = DateLiterals.match(Substring(String(chars[i...]))) {
                 switch literal {
                 case .moment(let moment): tokens.append(.moment(moment))
                 case .clock(let h, let m, let s): tokens.append(.clock(h, m, s))
@@ -102,7 +106,7 @@ struct Expression {
                 i += length
                 continue
             }
-            if c.isNumber || (c == "." && (peek(1)?.isNumber ?? false)) {
+            if c.isDigit || (c == "." && (peek(1)?.isDigit ?? false)) {
                 // 0x1F, 0b101, 0o17
                 if c == "0", let base = peek(1), "xbo".contains(base.lowercased()) {
                     let radix = base.lowercased() == "x" ? 16 : base.lowercased() == "b" ? 2 : 8
@@ -120,13 +124,13 @@ struct Expression {
                 var j = i, digits = ""
                 while j < chars.count {
                     let d = chars[j]
-                    if d.isNumber || d == "." { digits.append(d); j += 1 }
+                    if d.isDigit || d == "." { digits.append(d); j += 1 }
                     else if d == "_" { j += 1 }
                     // A comma between groups of three: 1,000,000.
-                    else if d == ",", (1...3).allSatisfy({ j + $0 < chars.count && chars[j + $0].isNumber }),
-                            !(j + 4 < chars.count && chars[j + 4].isNumber) { j += 1 }
+                    else if d == ",", (1...3).allSatisfy({ j + $0 < chars.count && chars[j + $0].isDigit }),
+                            !(j + 4 < chars.count && chars[j + 4].isDigit) { j += 1 }
                     else if (d == "e" || d == "E"), j + 1 < chars.count,
-                            chars[j + 1].isNumber || ((chars[j + 1] == "-" || chars[j + 1] == "+") && j + 2 < chars.count && chars[j + 2].isNumber) {
+                            chars[j + 1].isDigit || ((chars[j + 1] == "-" || chars[j + 1] == "+") && j + 2 < chars.count && chars[j + 2].isDigit) {
                         digits.append("e")
                         j += 1
                         if chars[j] == "-" || chars[j] == "+" { digits.append(chars[j]); j += 1 }
@@ -185,7 +189,7 @@ struct Expression {
                 }
                 tokens.append(.word(word))
                 // "m2", "cm3": a unit squared or cubed.
-                if j < chars.count, chars[j] == "2" || chars[j] == "3", !(j + 1 < chars.count && (chars[j + 1].isLetter || chars[j + 1].isNumber)),
+                if j < chars.count, chars[j] == "2" || chars[j] == "3", !(j + 1 < chars.count && (chars[j + 1].isLetter || chars[j + 1].isDigit)),
                    Units.named(word)?.dims == .length {
                     tokens.append(.op("^"))
                     tokens.append(.number(chars[j] == "2" ? 2 : 3, digits: 1))
@@ -269,7 +273,13 @@ struct Expression {
     }
 
     private mutating func parse(_ minimum: Int) throws -> Value {
+        let start = index
         var left = try prefix()
+        // A unit with no number before it: "t" in "t3" is a name, not a tonne.
+        let loneUnit: Bool = {
+            guard case .word = tokens[start], left.quantity?.unit != nil else { return false }
+            return index == start + 1 || (index == start + 3 && tokens[start + 1] == .op("^"))
+        }()
         while let token = peek() {
             // A conversion, when what follows it is something to convert to
             // and the line goes on sensibly after it. Otherwise "in" may be
@@ -359,7 +369,7 @@ struct Expression {
                 if let unit = try unitWord(word) {
                     guard 35 >= minimum else { return left }
                     index += 1
-                    left = .quantity(try apply(unit, to: q))
+                    left = .quantity(try apply(poweredUnit(unit), to: q))
                     continue
                 }
             case .moment(let m):
@@ -392,8 +402,10 @@ struct Expression {
             case .word(let w): startsValue = Self.functions.contains(w.lowercased()) || Self.constants[w] != nil
             default: startsValue = false
             }
-            guard startsValue, 20 >= minimum, let a = left.quantity else { break }
-            guard let b = try parse(21).quantity else { throw CalcError.invalid }
+            guard startsValue, !loneUnit, 20 >= minimum, let a = left.quantity else { break }
+            guard var b = try parse(21).quantity else { throw CalcError.invalid }
+            // "1h 30m": minutes, after a time.
+            if a.isTime, b.unit?.symbol == "m", let minutes = Units.named("min") { b.unit = minutes }
             if let u = a.unit, let v = b.unit, u.dims == v.dims, !u.isTemperature {
                 left = try combine(left, "+", .quantity(b))
             } else {
@@ -521,7 +533,7 @@ struct Expression {
         }
         // A unit alone means one of it: "mile in km".
         if let unit = try unitWord(word) {
-            return .quantity(Quantity(value: 1, unit: unit))
+            return .quantity(Quantity(value: 1, unit: poweredUnit(unit)))
         }
         throw CalcError.invalid
     }
@@ -865,6 +877,14 @@ struct Expression {
         return nil
     }
 
+    /// The power written after a unit belongs to the unit alone: "5 m^2"
+    /// is five square metres, not twenty-five.
+    private mutating func poweredUnit(_ unit: Unit) -> Unit {
+        guard peek() == .op("^"), case .number(let power, _) = peek(1), power == power.rounded(), abs(power) <= 4 else { return unit }
+        index += 2
+        return unit.power(Int(power))
+    }
+
     private func apply(_ unit: Unit, to value: Quantity) throws -> Quantity {
         if let existing = value.unit {
             // "5 km h": km·h, rarely meant.
@@ -973,4 +993,9 @@ struct Expression {
         }
         return q
     }
+}
+
+private extension Character {
+    /// 0 to 9: "²" and "½" count as numbers to Swift, but are not digits to type.
+    var isDigit: Bool { isASCII && isNumber }
 }

@@ -114,6 +114,10 @@ app, writes a folder of text, Markdown, Word, RTF and PDF files and the kinds
 that must be left out, has the app index it and checks what each search
 finds. It takes about a minute, most of it the build.
 
+`Tests/calculator.sh` checks the calculator end to end: it builds the app
+and checks what each search answers, and that names like `t3` and `m3` are
+left alone. It takes about a minute, most of it the build.
+
 `Tests/watch.sh` checks the file index's watch end to end: it builds the
 app, which indexes and watches a folder with a hidden folder and an ignored
 one in it, then makes files there from another process. What's added (deep
