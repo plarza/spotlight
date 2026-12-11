@@ -123,7 +123,8 @@ import UniformTypeIdentifiers
             return
         }
         if let type = [NSPasteboard.PasteboardType.png, .tiff, NSPasteboard.PasteboardType("public.jpeg"),
-                       NSPasteboard.PasteboardType("org.webmproject.webp"), NSPasteboard.PasteboardType("public.heic")]
+                       NSPasteboard.PasteboardType("org.webmproject.webp"), NSPasteboard.PasteboardType("public.avif"),
+                       NSPasteboard.PasteboardType("public.heic")]
             .first(where: { types.contains($0.rawValue) }),
            let data = pasteboard.data(forType: type) {
             addImage(data, source: source)
@@ -199,7 +200,7 @@ import UniformTypeIdentifiers
     }
 
     nonisolated static func isPicture(_ path: String) -> Bool {
-        ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "tif", "bmp"].contains((path as NSString).pathExtension.lowercased())
+        ["png", "jpg", "jpeg", "heic", "gif", "webp", "avif", "tiff", "tif", "bmp"].contains((path as NSString).pathExtension.lowercased())
     }
 
     @concurrent private nonisolated static func picture(at url: URL) async -> CGImage? {

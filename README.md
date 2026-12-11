@@ -61,7 +61,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 
 | Feature | What it does |
 | --- | --- |
-| Area screenshot (⇧⌘S) | Saved as WebP in the macOS screenshot folder and copied. |
+| Area screenshot (⇧⌘S) | Saved as full-colour AVIF in the macOS screenshot folder and copied. |
 | Capture text (⇧⌘2) | Drag over text anywhere on screen; it is read on the Mac and copied. |
 | Pick color | An eyedropper; the color is copied as HEX, RGB or HSL. |
 | Keep awake | Until off, for a while, or until a time; the menu bar icon becomes a cup. |
@@ -99,7 +99,7 @@ change did. It reads your settings, history and file index and writes none
 of them. `--bench --render
 <folder>` saves pictures of the launcher's screens, drawn off screen;
 `--bench --ocr <picture>` times reading the text in a picture;
-`--bench --webp <file>` times encoding a screenshot of the main display and
+`--bench --avif <file>` times encoding a screenshot of the main display and
 writes it to the file; `--bench --contents <folder> <queries>…` indexes a
 folder on its own and prints what the Files screen finds for each query.
 

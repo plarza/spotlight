@@ -100,7 +100,7 @@ final class FilesScreen: Screen {
     let filters = ["All", "Folders", "Documents", "Images", "PDFs", "Code"]
     private static let kinds: [String: Set<String>] = [
         "Documents": ["doc", "docx", "pages", "txt", "md", "rtf", "key", "numbers", "xlsx", "xls", "ppt", "pptx", "csv", "odt"],
-        "Images": ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "svg", "raw", "psd"],
+        "Images": ["png", "jpg", "jpeg", "heic", "gif", "webp", "avif", "tiff", "svg", "raw", "psd"],
         "PDFs": ["pdf"],
         "Code": ["swift", "py", "js", "ts", "tsx", "jsx", "go", "rs", "c", "h", "cpp", "m", "java", "kt", "rb", "sh", "json", "yml",
                  "yaml", "toml", "html", "css", "sql"],

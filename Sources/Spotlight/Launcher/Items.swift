@@ -372,7 +372,7 @@ enum Items {
         var details: [String] = []
         if let modified = hit.modified { details.append(modified.formatted(date: .numeric, time: .shortened)) }
         details.append(url.deletingLastPathComponent().path.abbreviatingTilde)
-        let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "pdf"]
+        let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "avif", "tiff", "pdf"]
         let icon: ItemIcon = pictures.contains(url.pathExtension.lowercased()) ? .thumbnail(url) : .file(hit.path)
         return Item(id: id, title: url.lastPathComponent, subtitle: hit.line ?? details.joined(separator: " · "), icon: icon, actions: actions,
                     learns: false, preview: .file(url))
