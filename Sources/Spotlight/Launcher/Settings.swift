@@ -191,9 +191,9 @@ enum Settings {
         add(.flag("acceleration", "Disable Mouse Acceleration", "Same distance at any speed, at your tracking speed; mice only", .mouse, key: Pref.mouseAcceleration))
 
         // Capture
-        add(.flag("screenshot", "Area Screenshot", "Saved as AVIF and copied", .capture, key: Pref.screenshot))
+        add(.flag("screenshot", "Area Screenshot", "Saved as WebP and copied", .capture, key: Pref.screenshot))
         add(.keys("capture.screenshot", "Area Screenshot", .capture))
-        add(S(id: "screenshot.quality", title: "Screenshot Quality", detail: "AVIF compression", section: .capture,
+        add(S(id: "screenshot.quality", title: "Screenshot Quality", detail: "WebP compression", section: .capture,
               kind: .choice(key: Pref.screenshotQuality.key, options: [("Lossless", AnyHashable(101.0))] + [95.0, 90, 80, 70].map { ("\(Int($0))%", AnyHashable($0)) })))
         add(.flag("captureText", "Capture Text", "Copies the text in an area of the screen", .capture, key: Pref.captureText, keywords: ["ocr"]))
         add(.keys("capture.text", "Capture Text", .capture))

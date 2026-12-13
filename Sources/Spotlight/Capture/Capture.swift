@@ -1,9 +1,9 @@
 import AppKit
 import Private
 import Vision
-import libavif
+import libwebp
 
-/// Taking things off the screen: an area as a picture (saved as AVIF in the
+/// Taking things off the screen: an area as a picture (saved as WebP in the
 /// macOS screenshot folder and put on the clipboard), the text in an area
 /// (recognised on the Mac and put on the clipboard), or a color.
 ///
@@ -17,7 +17,7 @@ final class Capture {
 
     static let commands: [Command] = [
         Command(id: "capture.screenshot", title: "Screenshot Area", group: "Capture", symbol: "camera.viewfinder",
-                keywords: ["screen", "capture", "snap", "grab", "avif", "picture"],
+                keywords: ["screen", "capture", "snap", "grab", "webp", "picture"],
                 defaultShortcut: Shortcut(key: 1, [.command, .shift]), setting: Pref.screenshot,
                 needsAccessibility: false, run: { shared.begin(.screenshot) }),
         Command(id: "capture.text", title: "Capture Text", group: "Capture", symbol: "text.viewfinder",
@@ -73,14 +73,14 @@ final class Capture {
 
     private func save(_ image: CGImage) {
         // Quality above 100 means lossless.
-        let quality = Int(Pref.screenshotQuality.value)
+        let quality = Float(Pref.screenshotQuality.value)
         let url = Self.destination()
         Task {
             guard let data = await Self.write(image, lossless: quality > 100, quality: quality, to: url) else { return NSSound.beep() }
-            // The file, for apps that take files, and the AVIF itself.
+            // The file, for apps that take files, and the WebP itself.
             let item = NSPasteboardItem()
             if data.saved { item.setString(url.absoluteString, forType: .fileURL) }
-            item.setData(data.avif, forType: NSPasteboard.PasteboardType("public.avif"))
+            item.setData(data.webp, forType: NSPasteboard.PasteboardType("org.webmproject.webp"))
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects([item])
             // A file that could not be written is not passed off as taken.
@@ -92,9 +92,9 @@ final class Capture {
         }
     }
 
-    @concurrent private nonisolated static func write(_ image: CGImage, lossless: Bool, quality: Int, to url: URL) async
-        -> (avif: Data, saved: Bool)? {
-        guard let data = AVIF.encode(image, lossless: lossless, quality: quality) else { return nil }
+    @concurrent private nonisolated static func write(_ image: CGImage, lossless: Bool, quality: Float, to url: URL) async
+        -> (webp: Data, saved: Bool)? {
+        guard let data = WebP.encode(image, lossless: lossless, quality: quality) else { return nil }
         return (data, (try? data.write(to: url, options: .atomic)) != nil)
     }
 
@@ -119,7 +119,7 @@ final class Capture {
 
     /// A full-resolution still of every display. The window server hands
     /// back the screen as it is in a few milliseconds, in the display's own
-    /// colors, which the AVIF keeps, with the display's profile.
+    /// colors, which the WebP keeps, with the display's profile.
     private func captureDisplays() -> [(NSScreen, CGImage)] {
         NSScreen.screens.compactMap { screen in
             SPWindowListCreateImage(screen.frame.flipped, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
@@ -150,10 +150,10 @@ final class Capture {
 
     private static func destination() -> URL {
         let name = "Screenshot \(Date().formatted(stamp))"
-        var url = folder.appendingPathComponent("\(name).avif")
+        var url = folder.appendingPathComponent("\(name).webp")
         var copy = 2
         while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent("\(name) \(copy).avif")
+            url = folder.appendingPathComponent("\(name) \(copy).webp")
             copy += 1
         }
         return url
@@ -205,12 +205,10 @@ actor TextRecognizer {
     }
 }
 
-nonisolated enum AVIF {
-    /// Encodes with libavif and libaom, compiled into the app, in full
-    /// colour (4:4:4: no halving of colour that smears coloured text) and in
-    /// the picture's own colours: a P3 screen stays P3. Quality runs 0–100;
-    /// lossless keeps every pixel exactly.
-    static func encode(_ image: CGImage, lossless: Bool, quality: Int) -> Data? {
+nonisolated enum WebP {
+    /// Encodes with libwebp, which is compiled into the app, in the
+    /// picture's own colours with its profile embedded: a P3 screen stays P3.
+    static func encode(_ image: CGImage, lossless: Bool, quality: Float) -> Data? {
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let width = image.width, height = image.height, stride = width * 4
         var pixels = [UInt8](repeating: 0, count: stride * height)
@@ -219,49 +217,38 @@ nonisolated enum AVIF {
             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        // Screens are opaque: no alpha plane unless a pixel needs one.
-        let opaque = !Swift.stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] != 255 }
-
-        guard let picture = avifImageCreate(UInt32(width), UInt32(height), 8, AVIF_PIXEL_FORMAT_YUV444) else { return nil }
-        defer { avifImageDestroy(picture) }
-        picture.pointee.yuvRange = AVIF_RANGE_FULL
-        // Lossless keeps RGB as it is; lossy turns it into luma and colour.
-        picture.pointee.matrixCoefficients = lossless ? avifMatrixCoefficients(AVIF_MATRIX_COEFFICIENTS_IDENTITY)
-            : avifMatrixCoefficients(AVIF_MATRIX_COEFFICIENTS_BT601)
-        // The two spaces screens use are named in a few bytes; others carry their profile.
-        if space.name == CGColorSpace.sRGB || space.name == CGColorSpace.displayP3 {
-            picture.pointee.colorPrimaries = space.name == CGColorSpace.sRGB
-                ? avifColorPrimaries(AVIF_COLOR_PRIMARIES_BT709) : avifColorPrimaries(AVIF_COLOR_PRIMARIES_SMPTE432)
-            picture.pointee.transferCharacteristics = avifTransferCharacteristics(AVIF_TRANSFER_CHARACTERISTICS_SRGB)
-        } else if let profile = space.copyICCData() as Data? {
-            let set = profile.withUnsafeBytes { avifImageSetProfileICC(picture, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
-            guard set == AVIF_RESULT_OK else { return nil }
+        // Drawn premultiplied, as CoreGraphics draws; WebP keeps straight alpha.
+        for pixel in Swift.stride(from: 0, to: pixels.count, by: 4) where pixels[pixel + 3] != 255 && pixels[pixel + 3] != 0 {
+            let alpha = UInt32(pixels[pixel + 3])
+            for channel in pixel..<(pixel + 3) { pixels[channel] = UInt8(min(255, (UInt32(pixels[channel]) * 255 + alpha / 2) / alpha)) }
         }
 
-        var rgb = avifRGBImage()
-        avifRGBImageSetDefaults(&rgb, picture)
-        rgb.format = AVIF_RGB_FORMAT_RGBA
-        rgb.depth = 8
-        rgb.ignoreAlpha = opaque ? AVIF_TRUE : AVIF_FALSE
-        rgb.alphaPremultiplied = AVIF_TRUE
-        rgb.rowBytes = UInt32(stride)
-        let converted = pixels.withUnsafeMutableBufferPointer { buffer in
-            rgb.pixels = buffer.baseAddress
-            return avifImageRGBToYUV(picture, &rgb)
-        }
-        guard converted == AVIF_RESULT_OK else { return nil }
+        var output: UnsafeMutablePointer<UInt8>?
+        let size = lossless
+            ? WebPEncodeLosslessRGBA(pixels, Int32(width), Int32(height), Int32(stride), &output)
+            : WebPEncodeRGBA(pixels, Int32(width), Int32(height), Int32(stride), quality, &output)
+        guard let output, size > 0 else { return nil }
+        defer { WebPFree(output) }
+        let picture = Data(bytes: output, count: size)
+        guard space.name != CGColorSpace.sRGB, let profile = space.copyICCData() as Data? else { return picture }
+        return withProfile(picture, profile)
+    }
 
-        guard let encoder = avifEncoderCreate() else { return nil }
-        defer { avifEncoderDestroy(encoder) }
-        // Speed 6: a full 4K screen in under half a second, at a third of 9's size.
-        encoder.pointee.speed = 6
-        encoder.pointee.maxThreads = Int32(ProcessInfo.processInfo.activeProcessorCount)
-        encoder.pointee.quality = lossless ? AVIF_QUALITY_LOSSLESS : Int32(min(max(quality, 0), 99))
-        encoder.pointee.qualityAlpha = AVIF_QUALITY_LOSSLESS
-        var output = avifRWData()
-        defer { avifRWDataFree(&output) }
-        guard avifEncoderWrite(encoder, picture, &output) == AVIF_RESULT_OK, let bytes = output.data else { return nil }
-        return Data(bytes: bytes, count: output.size)
+    /// The picture with its colour profile as the file's ICCP chunk.
+    private static func withProfile(_ picture: Data, _ profile: Data) -> Data? {
+        guard let mux = WebPMuxNew() else { return nil }
+        defer { WebPMuxDelete(mux) }
+        return picture.withUnsafeBytes { picture in
+            profile.withUnsafeBytes { profile in
+                var image = WebPData(bytes: picture.bindMemory(to: UInt8.self).baseAddress, size: picture.count)
+                var icc = WebPData(bytes: profile.bindMemory(to: UInt8.self).baseAddress, size: profile.count)
+                var out = WebPData()
+                guard WebPMuxSetImage(mux, &image, 0) == WEBP_MUX_OK, WebPMuxSetChunk(mux, "ICCP", &icc, 0) == WEBP_MUX_OK,
+                      WebPMuxAssemble(mux, &out) == WEBP_MUX_OK else { return nil }
+                defer { WebPDataClear(&out) }
+                return Data(bytes: out.bytes, count: out.size)
+            }
+        }
     }
 }
 

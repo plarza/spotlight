@@ -9,7 +9,6 @@ STEP="${1:-app}"
 APP="build/Spotlight.app"
 VERSION="$(cat VERSION)"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 0)"
-Scripts/avif.sh
 swift build -c release --product Spotlight
 BIN="$(swift build -c release --show-bin-path)/Spotlight"
 
