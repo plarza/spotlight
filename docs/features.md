@@ -1,0 +1,65 @@
+# Spotlight features
+
+## The launcher (⌘Space)
+
+One search for apps, System Settings panes and every Spotlight command. It reads
+what you type for what it means before matching names:
+
+| Type | Get |
+| --- | --- |
+| `12% of 80`, `2^10`, `sqrt(2)`, `80 + 20%` | the answer |
+| `5 ft 11 in in cm`, `100 f to c`, `60 mph`, `300 kWh / 5 h` | conversions; a lone measurement is shown in the other system, and units that work out to another are named as it (60 kW) |
+| `€50`, `100 usd in yen`, `0.5 btc` | money and crypto at live rates; a lone amount in your currency |
+| `0xff in binary`, `255 in hex` | number bases |
+| `time in tokyo`, `3pm london in new york` | time zones |
+| `days until christmas`, `today + 3 weeks`, `friday 5pm`, `1700000000` | dates and timestamps |
+| `100 usd to yen * 10`, `(christmas - today) in weeks`, `3pm london in tokyo + 2h`, `0xff in binary * 2` | any of these chained: every answer is a value the next operation takes, and what follows a conversion works on what it gave |
+| `define serendipity`, `ephemeral meaning`, `define serindipity` | the definition, spelling forgiven |
+| `#ff5733`, `rgb(10, 20, 30)` | the color in every notation |
+| `quit safari`, `force quit zoom`, `restart finder`, `uninstall spotify` | the app, acted on |
+| `quit slack, zoom and discord`, `quit all except safari`, `hide others` | several apps at once |
+| `awake 2h`, `awake 1h 30m`, `awake until 3pm tokyo`, `awake off` | keep the Mac awake |
+| `:heart`, `emoji party` | emoji inline |
+| `clip invoice` | clipboard history inline |
+| `file readme`, `spotlight readme`, `file baby driver` | files from the index, by name and by what they say |
+| `~/Downloads/inv`, `github.com` | paths (⇥ goes in) and web addresses |
+| `left half`, `pick color`, `focus follows` | any command, or a feature switched on or off |
+
+What you pick for what you type is learned and ranked higher next time,
+though never above an exact name. The pointer selects what it moves onto;
+⌘↑ and ⌘↓ go to the first and last. Esc goes back a screen to where you
+left it. ⌘K lists every action for the selection, ⇧⌘A sets an alias, ⇧⌘K a
+global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an entry.
+
+| Search tool | What it does |
+| --- | --- |
+| Clipboard history (⌃⌘V) | Text, links, colors, pictures and files you copy, searchable, pictures (and copied picture files, such as screenshots) by the words in them, with the selected clip in full beside the list. Passwords are never kept. |
+| Emoji (⌃⌘Space) | Every emoji macOS draws, by name and keyword, with skin tones and your most used first. |
+| File search | A private index of your files, by name and by the text inside them, memory-mapped so it costs the app almost nothing, kept current by FSEvents. Only the folders it holds are watched: ~/Library and the dot folders in your home folder, which change all day, never wake the app. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A search by text reads only the files holding every three-letter run of what you typed, fresh from disk, and shows the line it is on. Needs Full Disk Access. |
+| Dictionary | Definitions from the Mac's dictionaries, laid out in full. |
+| Uninstaller | An app with its caches, preferences and containers, to the Trash. |
+
+## Windows and Spaces
+
+| Feature | What it does |
+| --- | --- |
+| Window switcher | ⌘Tab through every window on every Space in the order Windows' Alt-Tab keeps: the window you are in, then the rest by when they were last brought to the front, with a live preview of each. Focus follows mouse moving the keyboard does not reorder it; a minimized window or a hidden app's go last. Apps with no window come last. The ✕ on a card closes that window (or quits a windowless app). |
+| Window management | Halves (press again for ⅔ and ⅓), quarters, thirds, maximize, center, other displays, restore: ⌃⌥ with arrows and letters, or from the launcher. |
+| Green-button maximize | The green button fills the screen instead of going full screen; it shares Restore's memory. |
+| Instant Space switching | Changes Spaces with no slide animation: by shortcut (⌃← ⌃→ ⌃1–9) and by trackpad swipe. |
+| Dock preview | Hover a Dock icon to see that app's windows from every Space. |
+| Dock clicks | Clicking the Dock icon of the app in front hides it. |
+| Quit on close | Closing an app's last window quits the app. |
+| Focus follows mouse | The window under the pointer gets the keyboard. |
+
+## Everything else
+
+| Feature | What it does |
+| --- | --- |
+| Area screenshot (⇧⌘S) | Saved as WebP in the macOS screenshot folder and copied. |
+| Capture text (⇧⌘2) | Drag over text anywhere on screen; it is read on the Mac and copied. |
+| Pick color | An eyedropper; the color is copied as HEX, RGB or HSL. |
+| Keep awake | Until off, for a while, or until a time; the menu bar icon becomes a cup. |
+| Invert mouse scrolling | Reverses the mouse wheel; the trackpad is left alone. |
+| Disable mouse acceleration | For mice only. |
+| Settings backup | Every setting, shortcut, alias and favorite in one file. |
