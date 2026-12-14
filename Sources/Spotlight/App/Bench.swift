@@ -46,6 +46,10 @@ enum Bench {
             render(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--showcase") {
+            showcase(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--build-to") {
             print(FileIndex.buildForBench(scopes: benchScopes, to: URL(fileURLWithPath: CommandLine.arguments[flag + 1])).0)
             return
@@ -332,23 +336,9 @@ enum Bench {
     /// Pictures of the launcher on its screens, as PNGs in `folder`: to look
     /// at a change without opening the launcher on the screen.
     private static func render(into folder: URL) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        RootScreen.shared.prepare()
-        let model = LauncherModel()
-        let panel = LauncherPanel(model: model)
-        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        panel.orderFrontRegardless()
+        let (model, panel, shot) = offscreen(into: folder)
         let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
                                     characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_DownArrow))!
-        func shot(_ name: String) {
-            for _ in 0..<5 { draw(panel); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-            // As the window server composites it, glass and all. The panel is
-            // far off every display, so nothing shows.
-            guard let image = SPWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(panel.windowNumber),
-                                                       [.boundsIgnoreFraming, .bestResolution]) else { return }
-            let rep = NSBitmapImageRep(cgImage: image)
-            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
-        }
         model.reset(to: [RootScreen.shared])
         model.search()
         shot("1-idle")
@@ -382,6 +372,43 @@ enum Bench {
         CLI.wait(upTo: 10) { model.pending == nil }
         shot("11-files-text")
         panel.orderOut(nil)
+    }
+
+    /// The README's pictures: searches that show what the launcher reads,
+    /// none of them touching your clipboard, files or history.
+    private static func showcase(into folder: URL) {
+        let (model, panel, shot) = offscreen(into: folder)
+        model.reset(to: [RootScreen.shared])
+        for (name, query) in [("1-money", "100 usd in yen * 10"), ("2-define", "define serendipity"),
+                              ("3-time", "3pm london in tokyo"), ("4-color", "#ff5733"), ("5-units", "5 ft 11 in in cm")] {
+            model.setQuery(query)
+            CLI.wait(upTo: 8) { model.pending == nil }
+            // What came later on the first row, selected, as when it was there at once.
+            model.search(select: .first)
+            CLI.wait(upTo: 8) { model.pending == nil }
+            shot(name)
+        }
+        panel.orderOut(nil)
+    }
+
+    /// A launcher panel far off every display, and what saves a picture of it.
+    private static func offscreen(into folder: URL) -> (LauncherModel, NSPanel, (String) -> Void) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        RootScreen.shared.prepare()
+        let model = LauncherModel()
+        let panel = LauncherPanel(model: model)
+        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        panel.orderFrontRegardless()
+        func shot(_ name: String) {
+            for _ in 0..<5 { draw(panel); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            // As the window server composites it, glass and all. The panel is
+            // far off every display, so nothing shows.
+            guard let image = SPWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(panel.windowNumber),
+                                                       [.boundsIgnoreFraming, .bestResolution]) else { return }
+            let rep = NSBitmapImageRep(cgImage: image)
+            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        return (model, panel, shot)
     }
 
     /// Lets SwiftUI take the change, then lays out and draws the panel.
