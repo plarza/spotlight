@@ -1,5 +1,6 @@
 import AppKit
 import Private
+import Synchronization
 import Vision
 import libwebp
 
@@ -223,13 +224,21 @@ nonisolated enum WebP {
             for channel in pixel..<(pixel + 3) { pixels[channel] = UInt8(min(255, (UInt32(pixels[channel]) * 255 + alpha / 2) / alpha)) }
         }
 
-        var output: UnsafeMutablePointer<UInt8>?
-        let size = lossless
-            ? WebPEncodeLosslessRGBA(pixels, Int32(width), Int32(height), Int32(stride), &output)
-            : WebPEncodeRGBA(pixels, Int32(width), Int32(height), Int32(stride), quality, &output)
-        guard let output, size > 0 else { return nil }
-        defer { WebPFree(output) }
-        let picture = Data(bytes: output, count: size)
+        // Lossy WebP keeps colour at half resolution and blurs edges, which
+        // smears text; text and flat colour often compress losslessly to no
+        // more than lossy. Both are encoded, at once, and the smaller kept.
+        let straight = pixels
+        let encodings = Mutex<[Data?]>([nil, nil])
+        DispatchQueue.concurrentPerform(iterations: lossless ? 1 : 2) { index in
+            var output: UnsafeMutablePointer<UInt8>?
+            let size = index == 0
+                ? WebPEncodeLosslessRGBA(straight, Int32(width), Int32(height), Int32(stride), &output)
+                : WebPEncodeRGBA(straight, Int32(width), Int32(height), Int32(stride), quality, &output)
+            guard let output else { return }
+            defer { WebPFree(output) }
+            if size > 0 { encodings.withLock { $0[index] = Data(bytes: output, count: size) } }
+        }
+        guard let picture = encodings.withLock({ $0.compactMap(\.self).min { $0.count < $1.count } }) else { return nil }
         guard space.name != CGColorSpace.sRGB, let profile = space.copyICCData() as Data? else { return picture }
         return withProfile(picture, profile)
     }

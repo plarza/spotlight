@@ -56,8 +56,8 @@ change did. It reads your settings, history and file index and writes none
 of them. `--bench --render
 <folder>` saves pictures of the launcher's screens, drawn off screen;
 `--bench --ocr <picture>` times reading the text in a picture;
-`--bench --webp <file>` times encoding a screenshot of the main display and
-writes it to the file; `--bench --contents <folder> <queries>…` indexes a
+`--bench --webp <file> [<picture>]` times encoding the picture (or else a
+screenshot of the main display) lossless and at 80%, and writes both; `--bench --contents <folder> <queries>…` indexes a
 folder on its own and prints what the Files screen finds for each query.
 
 `Tests/switcher.sh` checks the switcher's order end to end: it builds the

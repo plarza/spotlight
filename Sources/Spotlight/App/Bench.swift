@@ -30,15 +30,20 @@ enum Bench {
             return
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--webp") {
-            // The main display, encoded as an area screenshot is, into a file.
-            guard let screen = NSScreen.screens.first,
-                  let still = SPWindowListCreateImage(screen.frame.flipped, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
+            // A picture, or else the main display, encoded as an area
+            // screenshot is, lossless and at 80%, into <file> and <file>.q80.webp.
+            let picture = CommandLine.arguments.indices.contains(flag + 2) ? CommandLine.arguments[flag + 2] : nil
+            guard let still = picture.map({ NSImage(contentsOfFile: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) })
+                    ?? NSScreen.screens.first.flatMap({
+                        SPWindowListCreateImage($0.frame.flipped, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
+                    })
             else { return }
+            let file = CommandLine.arguments[flag + 1]
             for lossless in [true, false] {
                 var data: Data?
-                report("webp.\(lossless ? "lossless" : "q90")_ms", time { data = WebP.encode(still, lossless: lossless, quality: 90) })
-                report("webp.\(lossless ? "lossless" : "q90")_kb", Double(data?.count ?? 0) / 1024)
-                if lossless { try? data?.write(to: URL(fileURLWithPath: CommandLine.arguments[flag + 1])) }
+                report("webp.\(lossless ? "lossless" : "q80")_ms", time { data = WebP.encode(still, lossless: lossless, quality: 80) })
+                report("webp.\(lossless ? "lossless" : "q80")_kb", Double(data?.count ?? 0) / 1024)
+                try? data?.write(to: URL(fileURLWithPath: lossless ? file : file + ".q80.webp"))
             }
             return
         }
