@@ -13,6 +13,11 @@ enum Calculator {
         /// The answer as plain text to copy: "8.04672".
         var plain: String
         var label = "Calculator"
+        /// The unit at the end of `value`, which reads better set apart from the number.
+        var unit = ""
+        /// What helps to read the answer: the rate it was worked out at, whose clock it is.
+        var note = ""
+        fileprivate var currency = ""
         /// Waiting for exchange rates.
         var isPending = false
     }
@@ -40,6 +45,7 @@ enum Calculator {
         case .quantity(let quantity):
             guard var result = answer(quantity, parser: parser, question: original) else { return nil }
             if parser.usesTime, quantity.isTime || quantity.format == .plain { result.label = "Date" }
+            if result.label == "Currency", let code = Money.code(result.currency) { result.note = Money.rate(from: parser.currencies, to: code) }
             return result
         }
     }
@@ -214,11 +220,12 @@ enum Calculator {
         if let code = unit.currency, code != "SAT" {
             let shown = Money.format(quantity.value, code: unit.symbol == "¢" ? "USD" : code)
             let plain = format(quantity.value, significant: 8, grouping: false)
-            return Result(value: shown, question: asked, plain: plain, label: "Currency")
+            return Result(value: shown, question: asked, plain: plain, label: "Currency", currency: code)
         }
         let number = format(quantity.value, significant: 6)
-        return Result(value: Units.written(number, quantity.value, unit), question: asked,
-                      plain: format(quantity.value, significant: 6, grouping: false), label: "Conversion")
+        let written = Units.written(number, quantity.value, unit)
+        return Result(value: written, question: asked, plain: format(quantity.value, significant: 6, grouping: false), label: "Conversion",
+                      unit: String(written.dropFirst(number.count)))
     }
 
     private static func result(_ moment: Moment, question: String) -> Result {
@@ -230,7 +237,8 @@ enum Calculator {
         let shown = TimeText.value(moment)
         return Result(value: shown, question: context.isEmpty ? "\(question) =" : "\(question) (\(context))",
                       plain: TimeText.plain(moment),
-                      label: moment.zone != nil || moment.readZone != nil ? "Time Zone" : "Date")
+                      label: moment.zone != nil || moment.readZone != nil ? "Time Zone" : "Date",
+                      note: [moment.place ?? "", context].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 
     // MARK: Numbers

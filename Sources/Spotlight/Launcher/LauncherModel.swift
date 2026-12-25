@@ -224,8 +224,7 @@ import SwiftUI
     static let margin: CGFloat = 30
     static let fieldHeight: CGFloat = 54
     static let rowHeight: CGFloat = 48
-    static let answerHeight: CGFloat = 68
-    static let headerHeight: CGFloat = 26
+    static let headerHeight: CGFloat = 30
     static let chipsHeight: CGFloat = 42
     static let maxContent: CGFloat = 460
 
@@ -247,7 +246,7 @@ import SwiftUI
             var content: CGFloat = 12
             for section in sections {
                 if section.title != nil { content += headerHeight }
-                for item in section.items { content += item.answer != nil ? answerHeight : rowHeight }
+                for item in section.items { content += item.height }
                 if content >= maxContent { break }
             }
             return min(content, maxContent)
@@ -263,7 +262,7 @@ import SwiftUI
     /// The name of the top result, shown faintly after what was typed, as
     /// macOS's Spotlight does: what ↩ will open.
     var completion: String? {
-        guard levels.count == 1, !query.isEmpty, selection == 0, let first = items.first, first.answer == nil, first.learns,
+        guard levels.count == 1, !query.isEmpty, selection == 0, let first = items.first, first.rich == nil, first.learns,
               !first.title.isEmpty, first.title.lowercased() != query.lowercased() else { return nil }
         return first.title
     }

@@ -39,12 +39,16 @@ struct LauncherView: View {
     /// The mode's symbol, the field with the top result after it, and ⋯.
     private var fieldRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: model.screen?.symbol ?? "magnifyingglass")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-                .onTapGesture { if model.levels.count > 1 { model.pop() } }
+            Button { if model.levels.count > 1 { model.pop() } } label: {
+                Image(systemName: model.screen?.symbol ?? "magnifyingglass")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.7))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(model.levels.count > 1 ? "Back" : "")
+            .accessibilityLabel("Back").accessibilityHidden(model.levels.count < 2)
             ZStack(alignment: .leading) {
                 SearchField(controller: field, placeholder: model.screen?.placeholder ?? "Search")
                     .frame(height: 30)
@@ -53,22 +57,18 @@ struct LauncherView: View {
                         Color.clear.frame(width: field.textWidth(model.query) + 6)
                         Text("— \(completion)")
                             .font(.system(size: 22))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.primary.opacity(0.55))
                             .lineLimit(1)
                     }
                     .allowsHitTesting(false)
                 }
             }
             if model.isRecordingShortcut {
-                Text("Press the new shortcut").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Press the new shortcut").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7))
             }
             if model.showsResults, (model.selected?.actions.count ?? 0) > 1 {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 34, height: 34)
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.showActions() }
+                Button("Actions", systemImage: "ellipsis") { model.showActions() }
+                    .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.extraLarge)
                     .help("Actions (⌘K)")
             }
         }
@@ -91,7 +91,7 @@ struct LauncherView: View {
             ResultGrid(model: model, columns: columns)
         case .document:
             if case .definition(let entry)? = model.selected?.preview {
-                DefinitionView(entry: entry)
+                DefinitionView(page: entry)
             } else {
                 EmptyState(text: model.items.isEmpty ? "No definition found" : "")
             }
@@ -109,14 +109,17 @@ private struct Chips: View {
             HStack(spacing: 8) {
                 ForEach(filters, id: \.self) { filter in
                     let chosen = (model.filter ?? filters.first) == filter
-                    Text(filter)
-                        .font(.system(size: 13))
-                        .foregroundStyle(chosen ? .primary : .secondary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(.primary.opacity(chosen ? 0.13 : 0.05)))
-                        .contentShape(Capsule())
-                        .onTapGesture { model.choose(filter: filter) }
+                    Button { model.choose(filter: filter) } label: {
+                        Text(filter)
+                            .font(.system(size: 13, weight: chosen ? .semibold : .regular))
+                            .foregroundStyle(.primary.opacity(chosen ? 1 : 0.7))
+                            .padding(.horizontal, 10.5)
+                            .frame(height: 28)
+                            .background(Capsule().fill(.primary.opacity(chosen ? 0.16 : 0.06)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 16)
@@ -129,7 +132,7 @@ private struct Chips: View {
 private struct EmptyState: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        Text(text).font(.system(size: 13)).foregroundStyle(.primary.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -153,16 +156,21 @@ private struct ResultList: View {
                     ForEach(Array(model.sections.enumerated()), id: \.offset) { sectionIndex, section in
                         if let title = section.title {
                             Text(title)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 12)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.primary.opacity(0.7))
+                                .padding(.horizontal, 10.5)
+                                .padding(.bottom, 4)
                                 .frame(height: LauncherModel.headerHeight, alignment: .bottomLeading)
                         }
                         ForEach(Array(section.items.enumerated()), id: \.offset) { itemIndex, item in
                             let index = offsets[sectionIndex] + itemIndex
                             Group {
-                                if let answer = item.answer {
-                                    AnswerRow(item: item, answer: answer, isSelected: index == model.selection)
+                                if let rich = item.rich {
+                                    AnyView(rich)
+                                        .padding(.horizontal, 10)
+                                        .frame(maxWidth: .infinity, minHeight: item.height, maxHeight: item.height, alignment: .leading)
+                                        .background { if index == model.selection { Highlight() } }
+                                        .accessibilityElement(children: .ignore).accessibilityLabel(rich.spoken)
                                 } else {
                                     ResultRow(item: item, isSelected: index == model.selection)
                                 }
@@ -170,6 +178,9 @@ private struct ResultList: View {
                             .id(index)
                             .contentShape(Rectangle())
                             .onTapGesture { model.activate(index) }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(index == model.selection ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { model.activate(index) }
                         }
                     }
                 }
@@ -204,7 +215,7 @@ private struct ResultList: View {
         for section in sections {
             if section.title != nil { top += LauncherModel.headerHeight }
             for item in section.items {
-                let height = item.answer != nil ? LauncherModel.answerHeight : LauncherModel.rowHeight
+                let height = item.height
                 if y >= top, y < top + height { return index }
                 top += height
                 index += 1
@@ -240,7 +251,7 @@ struct ResultRow: View {
                 if !item.subtitle.isEmpty {
                     Text(item.subtitle)
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary.opacity(0.7))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -249,7 +260,7 @@ struct ResultRow: View {
             if !item.accessory.isEmpty {
                 Text(item.accessory)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -263,49 +274,14 @@ struct ResultRow: View {
         .padding(.horizontal, 10)
         .frame(height: LauncherModel.rowHeight)
         .background {
-            if isSelected { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.08)) }
+            if isSelected { Highlight() }
         }
     }
 }
 
-/// A calculation, definition or color, answered right in the list.
-private struct AnswerRow: View {
-    let item: Item
-    let answer: Answer
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let color = answer.color {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color(nsColor: color))
-                    .frame(width: 40, height: 40)
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.15)))
-            } else {
-                IconView(icon: item.icon, size: 40)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(answer.value)
-                    .font(.system(size: 22, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .textSelection(.enabled)
-                if !answer.detail.isEmpty {
-                    Text(answer.detail)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
-            Spacer(minLength: 8)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: LauncherModel.answerHeight)
-        .background {
-            if isSelected { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.08)) }
-        }
-    }
+/// Behind the selected row.
+struct Highlight: View {
+    var body: some View { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.125)) }
 }
 
 // MARK: Grid
@@ -351,7 +327,7 @@ private struct ResultGrid: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(model.sections.enumerated()), id: \.offset) { sectionIndex, section in
                         if let title = section.title {
-                            Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+                            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.7))
                                 .padding(.horizontal, 10).padding(.top, 6)
                         } else if sectionIndex > 0 {
                             Divider().padding(.horizontal, 10).padding(.vertical, 6).opacity(0.6)
@@ -412,7 +388,7 @@ private struct GridCell: View {
         }
         .frame(maxWidth: .infinity)
         .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isSelected ? AnyShapeStyle(.primary.opacity(0.12)) : AnyShapeStyle(.clear))
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isSelected ? AnyShapeStyle(Color.primary.opacity(0.125)) : AnyShapeStyle(.clear))
         }
         .help(item.title)
     }
@@ -504,7 +480,7 @@ private struct PreviewPane: View {
                 Divider().opacity(0.5)
                 Text(item.subtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 14)
@@ -545,7 +521,7 @@ private struct PreviewPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .definition(let entry):
-                DefinitionView(entry: entry)
+                DefinitionView(page: entry)
             case nil:
                 EmptyState(text: item == nil ? "Nothing here yet" : "")
             }
@@ -567,9 +543,9 @@ private struct Thumbnail: View {
             } else if failed {
                 // Moved or deleted since it was copied.
                 VStack(spacing: 8) {
-                    Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30)).foregroundStyle(.tertiary)
+                    Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30)).foregroundStyle(.primary.opacity(0.55))
                     Text(FileManager.default.fileExists(atPath: url.path) ? "No preview" : "The file is gone")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7))
                 }
             } else {
                 ProgressView().controlSize(.small)
@@ -594,10 +570,10 @@ private struct FilePreview: View {
             Image(nsImage: thumbnail ?? Icons.icon(for: url.path)).resizable().aspectRatio(contentMode: .fit)
                 .frame(maxWidth: 220, maxHeight: 200)
             Text(url.lastPathComponent).font(.system(size: 14, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
-            Text(url.deletingLastPathComponent().path.abbreviatingTilde).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(url.deletingLastPathComponent().path.abbreviatingTilde).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
                 .lineLimit(2).multilineTextAlignment(.center).truncationMode(.middle)
             if let details = details {
-                Text(details).font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text(details).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.55))
             }
         }
         .padding(16)
@@ -634,66 +610,6 @@ enum Thumbnails {
         let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: 2, representationTypes: .thumbnail)
         guard let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return nil }
         return thumbnail.nsImage
-    }
-}
-
-// MARK: Definition
-
-struct DefinitionView: View {
-    let entry: Definitions.Entry
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(entry.word).font(.system(size: 26, weight: .bold, design: .serif))
-                    if let pronunciation = entry.pronunciation {
-                        Text("| \(pronunciation) |").font(.system(size: 14)).foregroundStyle(.secondary)
-                    }
-                }
-                ForEach(Array(entry.blocks.enumerated()), id: \.offset) { _, block in
-                    switch block {
-                    case .heading(let text):
-                        Text(text).font(.system(size: 13, weight: .semibold)).italic().foregroundStyle(.secondary).padding(.top, 6)
-                    case .sense(let number, let text):
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            if let number { Text(number).font(.system(size: 13, weight: .bold)).frame(width: 16, alignment: .trailing) }
-                            senseText(text)
-                        }
-                    case .subsense(let text):
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("•").foregroundStyle(.tertiary).frame(width: 16, alignment: .trailing)
-                            senseText(text)
-                        }
-                        .padding(.leading, 16)
-                    case .section(let title, let text):
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(title.uppercased()).font(.system(size: 10.5, weight: .bold)).foregroundStyle(.secondary).tracking(0.6)
-                            Text(text).font(.system(size: 13)).foregroundStyle(.secondary)
-                        }
-                        .padding(.top, 8)
-                    }
-                }
-            }
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
-        }
-    }
-
-    /// The definition, then its examples after the colon, softer.
-    private func senseText(_ text: String) -> some View {
-        let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
-        var line = AttributedString(parts[0] + (parts.count > 1 ? ":" : ""))
-        line.font = .system(size: 14)
-        if parts.count > 1 {
-            var example = AttributedString(" " + parts[1].trimmed)
-            example.font = .system(size: 13.5).italic()
-            example.foregroundColor = .secondary
-            line += example
-        }
-        return Text(line).fixedSize(horizontal: false, vertical: true)
     }
 }
 

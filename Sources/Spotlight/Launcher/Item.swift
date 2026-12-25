@@ -49,14 +49,6 @@ struct LauncherAction {
     }
 }
 
-/// A big answer at the top: a calculation, a definition, a color.
-struct Answer {
-    let value: String
-    var detail: String = ""
-    var label: String = ""
-    var color: NSColor?
-}
-
 struct Item: Identifiable {
     /// Stable across searches and launches: the key for ranking, aliases
     /// and favorites.
@@ -69,13 +61,15 @@ struct Item: Identifiable {
     var actions: [LauncherAction]
     /// Counts toward what the launcher learns about your choices.
     var learns = true
-    var answer: Answer?
+    /// How the row is drawn, if not as a plain one.
+    var rich: (any RichRow)?
     /// A setting that is on or off, shown as a switch.
     var toggle: Bool?
     /// Extra text a preview pane shows.
     var preview: Preview?
 
     var primary: LauncherAction? { actions.first }
+    var height: CGFloat { rich.map(RichRows.height) ?? LauncherModel.rowHeight }
 }
 
 enum Preview {
@@ -83,7 +77,7 @@ enum Preview {
     case image(URL)
     case file(URL)
     case color(NSColor, [String])
-    case definition(Definitions.Entry)
+    case definition(Definitions.Page)
 }
 
 struct ResultSection: Identifiable {

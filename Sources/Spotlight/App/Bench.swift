@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import Carbon.HIToolbox
 import Darwin
@@ -51,34 +52,16 @@ enum Bench {
             render(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--review") {
+            review(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--drive") {
+            drive(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--showcase") {
             showcase(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
-            return
-        }
-        if let flag = CommandLine.arguments.firstIndex(of: "--build-to") {
-            print(FileIndex.buildForBench(scopes: benchScopes, to: URL(fileURLWithPath: CommandLine.arguments[flag + 1])).0)
-            return
-        }
-        if let flag = CommandLine.arguments.firstIndex(of: "--contents"), CommandLine.arguments.indices.contains(flag + 1) {
-            // A folder indexed on its own, then searched as the Files screen
-            // does, for each query after it: for checking file search end to end.
-            contents(of: CommandLine.arguments[flag + 1], queries: Array(CommandLine.arguments[(flag + 2)...]))
-            return
-        }
-        if let flag = CommandLine.arguments.firstIndex(of: "--watch"), CommandLine.arguments.indices.contains(flag + 1) {
-            // A folder watched as the file index watches your files, changed, and searched after each change:
-            // for checking end to end that what's added is found and what's left out never wakes the app.
-            watching(CommandLine.arguments[flag + 1])
-            return
-        }
-        if CommandLine.arguments.contains("--files") {
-            // What file search finds, to compare two builds by.
-            for query in ["readme", "spotlight readme", "png", "app", "main.swift", "set", "invoice", "bench"] {
-                for strong in [true, false] {
-                    print("» \(query) strong=\(strong)")
-                    for hit in FileIndex.shared.search(query, limit: strong ? 9 : 30, strong: strong) { print("  \(hit.path)") }
-                }
-            }
             return
         }
         report("ready.prepare_ms", time { root.prepare() })
@@ -105,21 +88,6 @@ enum Bench {
         report("search.root.median_ms", median(all))
         report("search.root.p95_ms", percentile(all, 0.95))
         report("search.root.total_ms", all.reduce(0, +))
-
-        // File search, as the launcher asks (strong matches) and the Files screen.
-        var files: [Double] = []
-        for query in ["read", "readme", "settings", "spotlight readme", "png", "swift", "main", "invoice", "set", "app"] {
-            var times: [Double] = []
-            for _ in 0..<5 { times.append(time { _ = FileIndex.shared.search(query, limit: 9, strong: true) }) }
-            report("search.files.strong[\(query)]_ms", median(times))
-            files += times
-            times = []
-            for _ in 0..<5 { times.append(time { _ = FileIndex.shared.search(query, limit: 60) }) }
-            report("search.files.all[\(query)]_ms", median(times))
-            files += times
-        }
-        report("search.files.median_ms", median(files))
-        report("search.files.total_ms", files.reduce(0, +))
 
         // Other screens.
         func screen(_ name: String, _ make: () -> Screen, _ queries: [String]) {
@@ -219,124 +187,11 @@ enum Bench {
             report("pointer.click_lookup_ms", median(clicks))
         }
 
-        // Building the file index, of folders every Mac has, into a file of its own.
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("bench-files.idx")
-        let scopes = benchScopes
-        var builds: [Double] = []
-        var buildCPU: [Double] = []
-        var entries = 0
-        for _ in 0..<3 {
-            let cpu = cpuSeconds()
-            builds.append(time { entries = FileIndex.buildForBench(scopes: scopes, to: scratch).0 })
-            buildCPU.append(cpuSeconds() - cpu)
-        }
-        try? FileManager.default.removeItem(at: scratch)
-        report("index.entries", Double(entries))
-        report("index.build_ms", median(builds))
-        report("index.build_cpu_s", median(buildCPU))
-
-        // The text in those files: built once, then searched.
-        let text = FileManager.default.temporaryDirectory.appendingPathComponent("bench-contents.idx")
-        var docs = 0
-        let cpu = cpuSeconds()
-        report("contents.build_ms", time { docs = FileIndex.buildForBench(scopes: scopes, to: scratch, text: text).1 })
-        report("contents.build_cpu_s", cpuSeconds() - cpu)
-        report("contents.files", Double(docs))
-        report("contents.size_mb", Double((try? text.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) / 1_048_576)
-        if let map = ContentIndex.open(text) {
-            var searches: [Double] = []
-            for query in ["copyright", "the", "license agreement", "zzqxj", "kCFBundle", "return value"] {
-                var times: [Double] = []
-                for _ in 0..<5 { times.append(time { _ = ContentIndex.search(query, in: map, fresh: [], limit: 30) { false } }) }
-                report("contents.search[\(query)]_ms", median(times))
-                searches += times
-            }
-            report("contents.search.median_ms", median(searches))
-        }
-        try? FileManager.default.removeItem(at: scratch)
-        try? FileManager.default.removeItem(at: text)
-
         report("end.cpu_s", cpuSeconds() - started)
         report("end.footprint_mb", footprintMB())
         report("end.peak_footprint_mb", peakFootprintMB())
         if ProcessInfo.processInfo.environment["BENCH_HOLD"] != nil { sleep(20) }
     }
-
-    private static func contents(of folder: String, queries: [String]) {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("check-\(getpid())")
-        let (names, text) = (scratch.appendingPathExtension("files.idx"), scratch.appendingPathExtension("contents.idx"))
-        defer { [names, text].forEach { try? FileManager.default.removeItem(at: $0) } }
-        let (entries, docs) = FileIndex.buildForBench(scopes: [folder], to: names, text: text)
-        print("indexed \(entries) files, the text of \(docs)")
-        CLI.wait { await FileIndex.shared.openForBench(names, text: text) }
-        let screen = FilesScreen()
-        for query in queries {
-            print("» \(query)")
-            let sections = CLI.wait { await screen.later(for: query, filter: nil) ?? [] }
-            for section in sections {
-                if let title = section.title { print("  [\(title)]") }
-                for item in section.items { print("    - \(item.title)\(item.subtitle.isEmpty ? "" : " — " + item.subtitle)") }
-            }
-        }
-    }
-
-    private static func watching(_ folder: String) {
-        let manager = FileManager.default
-        // By another process: the stream doesn't tell the app of its own writes, and files come from other apps.
-        func shell(_ command: String) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", command]
-            try? process.run()
-            process.waitUntilExit()
-        }
-        func write(_ path: String) {
-            let file = folder + "/" + path
-            shell("mkdir -p '\((file as NSString).deletingLastPathComponent)' && echo words > '\(file)'")
-        }
-        // Long enough for FSEvents (a second and a half) and the index after it.
-        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(3.5)) }
-        func found(_ name: String) -> Bool { FileIndex.shared.search(name).contains { ($0.path as NSString).lastPathComponent == name } }
-        let heard = { FileIndex.shared.heardCount.withLock { $0 } }
-        write("notes/kept.txt")
-        write(".hidden/kept.txt")
-        write("Library/kept.txt")
-        let scratch = manager.temporaryDirectory.appendingPathComponent("watch-\(getpid())")
-        let (names, text) = (scratch.appendingPathExtension("files.idx"), scratch.appendingPathExtension("contents.idx"))
-        defer { [names, text].forEach { try? manager.removeItem(at: $0) } }
-        print("indexed \(FileIndex.buildForBench(scopes: [folder], to: names).0) files")
-        CLI.wait { await FileIndex.shared.openForBench(names, text: text) }
-        FileIndex.shared.watchForBench(scopes: [folder], ignored: [folder + "/Library", "node_modules"])
-        settle()
-
-        let before = heard()
-        shell("for i in $(seq 0 49); do echo x > '\(folder)/.hidden/churn'$i.txt; echo x > '\(folder)/Library/churn'$i.txt; done")
-        settle()
-        print("paths heard from a hidden folder and an ignored one: \(heard() - before)")
-        // A folder ignored by name, deep inside one that's watched, is heard and left out.
-        shell("mkdir -p '\(folder)/notes/node_modules' && for i in $(seq 0 49); do echo x > '\(folder)/notes/node_modules/churn'$i.txt; done")
-        settle()
-        write("notes/nested-new.txt")
-        write("top-new.txt")
-        settle()
-        print("nested-new.txt found: \(found("nested-new.txt"))")
-        print("top-new.txt found: \(found("top-new.txt"))")
-        shell("mkdir '\(folder)/Fresh'")
-        settle()
-        write("Fresh/in-fresh.txt")
-        settle()
-        print("in-fresh.txt found: \(found("in-fresh.txt"))")
-        shell("rm '\(folder)/notes/nested-new.txt' '\(folder)/top-new.txt'")
-        settle()
-        print("nested-new.txt found after removal: \(found("nested-new.txt"))")
-        print("top-new.txt found after removal: \(found("top-new.txt"))")
-        print("churn in hidden or ignored folders found: \(found("churn7.txt"))")
-    }
-
-    /// What the index build is timed on: on the sealed system volume, so
-    /// the same on every Mac with the same macOS, and about as big as a
-    /// person's files. (Apps and frameworks are packages, not gone into.)
-    private static let benchScopes = ["/System/Library", "/usr/share"]
 
     /// Pictures of the launcher on its screens, as PNGs in `folder`: to look
     /// at a change without opening the launcher on the screen.
@@ -394,6 +249,123 @@ enum Bench {
             shot(name)
         }
         panel.orderOut(nil)
+    }
+
+    /// The design review's pictures: searches, settings and an invented clipboard, in the look asked for (`--look dark`).
+    private static func review(into folder: URL) {
+        if let flag = CommandLine.arguments.firstIndex(of: "--look") { NSApp.appearance = NSAppearance(named: CommandLine.arguments[flag + 1] == "dark" ? .darkAqua : .aqua) }
+        let (model, panel, shot) = offscreen(into: folder)
+        // Something behind the glass, as there is on a desktop.
+        if let content = panel.contentView, let frame = content.superview {
+            let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let back = NSHostingView(rootView: LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.12)] : [Color(red: 0.86, green: 0.91, blue: 0.96), Color(red: 0.95, green: 0.95, blue: 0.93)], startPoint: .top, endPoint: .bottom))
+            back.frame = content.frame; back.autoresizingMask = [.width, .height]
+            frame.addSubview(back, positioned: .below, relativeTo: content)
+        }
+        model.reset(to: [RootScreen.shared])
+        if let flag = CommandLine.arguments.firstIndex(of: "--words") {
+            for word in CommandLine.arguments[(flag + 1)...] {
+                model.setQuery("define " + word)
+                CLI.wait(upTo: 8) { model.pending == nil }
+                model.search(select: .first)
+                shot(word.replacingOccurrences(of: " ", with: "-"))
+                if CommandLine.arguments.contains("--pages") { model.push(DefinitionScreen(word: word)); CLI.wait(upTo: 8) { model.pending == nil }; shot(word + "-page"); model.pop() }
+            }
+            panel.orderOut(nil)
+            return
+        }
+        // Exchange rates arrive after the first question about money.
+        model.setQuery("1 usd in yen"); CLI.wait(upTo: 8) { (model.items.first?.rich as? Answer).map { $0.value.contains("¥") } ?? false }
+        for (name, query) in [("money", "100 usd in yen * 10"), ("define", "define serendipity"), ("time", "3pm london in tokyo"),
+                              ("color", "#ff5733"), ("half", "left half"), ("app", "calcul")] {
+            model.setQuery(query)
+            CLI.wait(upTo: 8) { model.pending == nil }
+            model.search(select: .first)
+            CLI.wait(upTo: 8) { model.pending == nil }
+            shot(name)
+        }
+        model.reset(to: [RootScreen.shared, SampleClips()]); model.search(select: .first); shot("clipboard")
+        model.reset(to: [RootScreen.shared, EmojiScreen()]); model.search(select: .first); CLI.wait(upTo: 4) { model.pending == nil }; shot("emoji")
+        model.reset(to: [RootScreen.shared, SettingsScreen()]); model.search(select: .first); shot("settings")
+        panel.orderOut(nil)
+    }
+
+    /// Presses every new button and key in a panel off every display. The events are made here and handed to the
+    /// panel itself: nothing goes through the Mac's pointer or keyboard, and no window becomes key.
+    private static func drive(into folder: URL) {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, pointer = NSEvent.mouseLocation
+        let (model, panel, shot) = offscreen(into: folder)
+        guard let launcher = panel as? LauncherPanel else { return }
+        launcher.takesKeys = false
+        func settle() { for _ in 0..<6 { draw(panel); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } }
+        func say(_ what: String, _ works: Bool, _ more: String = "") { print("USE | \(what) | \(works ? "works" : "FAILS") | \(more)") }
+        /// From the panel's top left, in its glass.
+        func click(_ x: CGFloat, _ y: CGFloat) {
+            let at = NSPoint(x: LauncherModel.margin + x, y: panel.frame.height - LauncherModel.margin - y)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else { return }
+                panel.sendEvent(event); RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            settle()
+        }
+        func press(_ key: Int, _ flags: NSEvent.ModifierFlags = []) {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(key)) else { return }
+            if !model.handle(event) { panel.sendEvent(event) }
+            settle()
+        }
+        func open(_ screens: [Screen], _ query: String = "") {
+            model.reset(to: screens); if !query.isEmpty { model.setQuery(query) }
+            CLI.wait(upTo: 8) { model.pending == nil }; model.search(select: .first); CLI.wait(upTo: 8) { model.pending == nil }; settle()
+        }
+        let row = LauncherModel.fieldHeight / 2, right = LauncherView.width - 34
+        // Actions is the system's menu, which would come up on screen: that it was asked for is what counts here.
+        var asked = 0
+        model.onShowActions = { asked += 1 }
+        // The pointer.
+        open([RootScreen.shared, SampleClips()])
+        let chips = LauncherModel.fieldHeight + 1 + LauncherModel.chipsHeight / 2
+        click(80, chips); say("Click a filter", model.filter == "Text", model.filter ?? "none"); shot("filter")
+        click(30, chips); say("Click All", model.filter == nil || model.filter == "All", model.filter ?? "none")
+        click(right, row); say("Click Actions", asked == 1)
+        click(30, row); say("Click Back", model.levels.count == 1, "\(model.levels.count) deep")
+        open([RootScreen.shared, SettingsScreen()])
+        click(200, LauncherModel.fieldHeight + 1 + 12 + LauncherModel.rowHeight / 2); say("Click a setting", model.levels.count == 3, "\(model.levels.count) deep")
+        // The keyboard.
+        open([RootScreen.shared, SampleClips()])
+        press(kVK_DownArrow); say("Down arrow", model.selection == 1); shot("selected")
+        press(kVK_UpArrow); say("Up arrow", model.selection == 0)
+        press(kVK_Tab); say("Tab, the next filter", model.filter == "Text", model.filter ?? "none")
+        press(kVK_Tab, .shift); say("Shift Tab, the one before", model.filter == nil || model.filter == "All", model.filter ?? "none")
+        press(kVK_ANSI_K, .command); say("Command K, actions", asked == 2)
+        press(kVK_Escape); say("Escape goes back one", model.levels.count == 1)
+        open([RootScreen.shared, SettingsScreen(), SampleClips()])
+        press(kVK_Escape, .command); say("Command Escape, all the way", model.levels.count == 1)
+        press(kVK_ANSI_Comma, .command); say("Command comma, settings", model.levels.count == 2)
+        open([RootScreen.shared], "define serendipity"); shot("definition")
+        press(kVK_Return); say("Return opens the definition", model.levels.count == 2, "\(model.levels.count) deep, on \(model.selected?.title ?? "nothing")")
+        say("Never the key window, never the active app", !panel.isKeyWindow && !NSApp.isActive, "key \(panel.isKeyWindow), active \(NSApp.isActive)")
+        print("NOTE | front app \(NSWorkspace.shared.frontmostApplication?.processIdentifier == front ? "the same" : "changed by someone") | pointer \(NSEvent.mouseLocation == pointer ? "still" : "moved by someone")")
+        panel.orderOut(nil)
+    }
+
+    /// Clipboard history's screen with things nobody copied.
+    private final class SampleClips: Screen {
+        let title = "Clipboard History", symbol = "doc.on.clipboard", layout = ScreenLayout.split
+        let filters = ["All", "Text", "Links", "Images", "Files", "Colors"]
+        func results(for query: String, filter: String?) -> [ResultSection] {
+            func clip(_ text: String, _ from: String, _ symbol: String, _ color: NSColor) -> Item {
+                Item(id: text, title: text.split(separator: "\n").first.map(String.init) ?? text, subtitle: from, icon: .tile(symbol, color),
+                     actions: [LauncherAction("Paste", symbol: "doc.on.clipboard") { .stay }, LauncherAction("Copy", symbol: "doc.on.doc") { .stay }], preview: .text(text))
+            }
+            return [ResultSection(title: "Pinned", items: [clip("Harbour Tides, 12 Wharf Road\nBuzzer 4, second floor", "Text · from Notes", "text.alignleft", .systemOrange)]),
+                    ResultSection(title: "Today", items: [
+                        clip("https://example.org/tides", "Link · from Browser", "link", .systemBlue),
+                        clip("The harbour empties twice a day. By six the boats lean on their keels.", "Text · from Browser", "text.alignleft", .systemGray),
+                        clip("let tide = tides.first { $0.height > 1.8 }", "Text · from Xcode", "text.alignleft", .systemGray)]),
+                    ResultSection(title: "Yesterday", items: [clip("Slow bread: 500 g flour, 350 g water, 10 g salt", "Text · from Notes", "text.alignleft", .systemGray)])]
+        }
     }
 
     /// A launcher panel far off every display, and what saves a picture of it.

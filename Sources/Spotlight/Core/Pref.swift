@@ -105,6 +105,6 @@ nonisolated enum Pref {
 
     static var defaults: [String: Any] { Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0.initialObject) }) }
 
-    static var store: UserDefaults { .standard }
+    nonisolated(unsafe) static let store = Store.isInstalled ? UserDefaults.standard : UserDefaults(suiteName: "network.aza.spotlight.lab")!
     static func string(_ key: String) -> String { store.string(forKey: key) ?? "" }
 }

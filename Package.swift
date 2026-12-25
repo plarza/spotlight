@@ -13,9 +13,13 @@ let package = Package(
         // Declarations for the window-server, accessibility and HID calls that
         // the public SDK leaves out.
         .systemLibrary(name: "Private", path: "Sources/Private"),
+        // The file index: no AppKit in it, so it can be tested and measured without an app.
+        .target(name: "CFiles", path: "Sources/CFiles", cSettings: [.unsafeFlags(["-O3"])]),
+        .target(name: "Files", dependencies: ["CFiles"], path: "Sources/Files"),
+        .executableTarget(name: "files-lab", dependencies: ["Files"], path: "Lab/files"),
         .executableTarget(
             name: "Spotlight",
-            dependencies: ["Private", .product(name: "libwebp", package: "libwebp-Xcode")],
+            dependencies: ["Private", "Files", .product(name: "libwebp", package: "libwebp-Xcode")],
             path: "Sources/Spotlight",
             swiftSettings: [
                 // Panels, menus and settings: the main actor, unless marked.

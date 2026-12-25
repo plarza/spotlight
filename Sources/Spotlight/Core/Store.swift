@@ -1,11 +1,21 @@
+@_exported import Files
 import Foundation
 
 /// Spotlight's own folder, for what is too big or too structured for the
 /// defaults: the launcher's memory, clipboard history, the file index.
 nonisolated enum Store {
+    static let isInstalled = Bundle.main.bundleIdentifier == "network.aza.spotlight"
+
     static let folder: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let url = base.appendingPathComponent("Spotlight", isDirectory: true)
+        // Any copy but the installed app keeps to a folder it is given: a test can't reach what is yours.
+        let url: URL
+        if isInstalled {
+            url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Spotlight", isDirectory: true)
+        } else if let lab = ProcessInfo.processInfo.environment["SPOTLIGHT_LAB"] {
+            url = URL(fileURLWithPath: lab, isDirectory: true)
+        } else {
+            fatalError("A copy that isn't the app needs SPOTLIGHT_LAB, a folder of its own")
+        }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
@@ -41,9 +51,6 @@ nonisolated enum Store {
 }
 
 nonisolated extension String {
-    /// Lowercased, without accents: the form text is compared in.
-    var folded: String { folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
-
     var expandingTilde: String { (self as NSString).expandingTildeInPath }
     var abbreviatingTilde: String { (self as NSString).abbreviatingWithTildeInPath }
 

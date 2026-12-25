@@ -85,9 +85,7 @@ final class RootScreen: Screen {
 
     func results(for raw: String, filter: String?) -> [ResultSection] { sections(raw.trimmed) }
 
-    /// What takes longer: definitions (the Mac's dictionaries), files (the
-    /// index, after a short pause, since typing fast should not search every
-    /// letter) and clips, off the main thread; then everything again.
+    /// What takes longer: definitions (the Mac's dictionaries), files (the index) and clips, off the main thread; then everything again.
     func later(for raw: String, filter: String?) async -> [ResultSection]? {
         let query = raw.trimmed
         let words = Pref.dictionary.value ? [Definitions.intent(query) ?? (Self.isWord(query) ? query : nil)].compactMap { $0 } : []
@@ -97,16 +95,16 @@ final class RootScreen: Screen {
         guard !unknown.isEmpty || files != nil || clips != nil else { return nil }
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
         async let found = clips == nil ? nil : ClipboardHistory.shared.search(clips!)
-        var hits: [FileIndex.Hit]?
-        if let files, (try? await Task.sleep(for: .milliseconds(60))) != nil {
+        var hits: [Item]?
+        if let files {
             // In the launcher only strong matches, and no apps: they are above.
             // Asked for files ("file baby driver"): those that say it too.
             async let said = files.first ? FileIndex.shared.findText(files.text, limit: 8) : []
             let named = await FileIndex.shared.find(files.text, limit: files.limit + 4, strong: !files.first)
-                .filter { files.first || !$0.path.hasSuffix(".app") }.prefix(files.limit).map { $0 }
+                .filter { files.first || !$0.path.hasSuffix(".app") }.prefix(files.limit)
             let paths = Set(named.map(\.path))
-            let text = await said.filter { !paths.contains($0.path) }.prefix(max(4, files.limit - named.count))
-            hits = named + text.map { FileIndex.Hit(path: $0.path, isDirectory: false, score: 0, modified: $0.modified, line: $0.line) }
+            hits = named.map { Items.file($0.path, modified: $0.modified) }
+                + (await said).filter { !paths.contains($0.path) }.prefix(max(4, files.limit - named.count)).map(Items.line)
         }
         _ = await defined
         let clipped = await found
@@ -134,7 +132,7 @@ final class RootScreen: Screen {
         return (query, 5, false)
     }
 
-    private func sections(_ query: String, files: ((text: String, limit: Int, first: Bool), [FileIndex.Hit])? = nil,
+    private func sections(_ query: String, files: ((text: String, limit: Int, first: Bool), [Item])? = nil,
                           clips: (String, [ClipboardHistory.Clip])? = nil) -> [ResultSection] {
         guard !query.isEmpty else { return empty() }
         var answers: [Item] = []
@@ -192,7 +190,7 @@ final class RootScreen: Screen {
 
         // Files, from the index: first when asked for, else before the fallbacks.
         if let (wanted, hits) = files, wanted.first || answers.isEmpty {
-            let section = ResultSection(title: "Files", items: hits.map(Items.file) + [
+            let section = ResultSection(title: "Files", items: hits + [
                 Items.more("Search files for “\(wanted.text)”", symbol: "doc.text.magnifyingglass") { .push(FilesScreen(query: wanted.text)) }])
             sections.insert(section, at: wanted.first ? 0 : sections.count - 1)
         }
@@ -437,7 +435,7 @@ enum Intents {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }.prefix(12)
         return matches.map { name in
             let path = (folder as NSString).appendingPathComponent(name)
-            var item = Items.file(FileIndex.Hit(path: path, isDirectory: false, score: 0, modified: nil))
+            var item = Items.file(path)
             var isDirectory: ObjCBool = false
             if fm.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue, !NSWorkspace.shared.isFilePackage(atPath: path) {
                 let typed = path.abbreviatingTilde + "/"

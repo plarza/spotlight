@@ -122,6 +122,14 @@ enum Money {
         }
     }
 
+    /// "1 USD = 156.32 JPY · Rates of today, 10:32", for the first currency typed that isn't the answer's.
+    static func rate(from typed: [String], to code: String) -> String {
+        guard let from = typed.first(where: { $0 != code }), let a = unit(from), let b = unit(code), let fetched = Rates.shared.table?.fetched else { return "" }
+        let when = Calendar.current.isDateInToday(fetched) ? "today, " + fetched.formatted(date: .omitted, time: .shortened)
+            : fetched.formatted(date: .abbreviated, time: .shortened)
+        return "1 \(from) = \(Calculator.format(a.factor / b.factor, significant: 5)) \(code) · Rates of \(when)"
+    }
+
     static func format(_ value: Double, code: String) -> String {
         if Rates.crypto[code] != nil || code == "SAT" {
             return Calculator.format(value, significant: 8) + " " + code

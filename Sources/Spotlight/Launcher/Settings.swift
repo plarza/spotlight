@@ -130,7 +130,7 @@ enum Settings {
         add(S(id: "files.ignored", title: "Skip", detail: "Folder names or paths left out", section: .files,
               kind: .list(summary: { count(Pref.filesIgnored.value.count, "folder") },
                           screen: { StringListScreen(Pref.filesIgnored, title: "Skip", placeholder: "A folder name or ~/path") })))
-        add(S(id: "files.rebuild", title: "Rebuild the Index", detail: "Done by itself twice a day", section: .files,
+        add(S(id: "files.rebuild", title: "Rebuild the Index", detail: "It keeps itself up to date; this reads every file again", section: .files,
               kind: .action(summary: { indexStatus }, run: {
                   FileIndex.shared.rebuild()
                   return .refresh

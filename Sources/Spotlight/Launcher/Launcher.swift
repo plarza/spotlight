@@ -95,6 +95,7 @@ final class Launcher: Feature {
 
     private func show() {
         RootScreen.shared.prepare()
+        FileIndex.shared.opening()
         model.search(select: .first)
         let screen = NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]
         panel.place(on: screen)
@@ -226,7 +227,9 @@ final class LauncherPanel: NSPanel {
         contentView = host
     }
 
-    override var canBecomeKey: Bool { true }
+    /// Off while a test presses its buttons: a click would hand it the Mac's keyboard.
+    var takesKeys = true
+    override var canBecomeKey: Bool { takesKeys }
     override var canBecomeMain: Bool { false }
 
     /// Where macOS's Spotlight sits: a little under a quarter of the way down the

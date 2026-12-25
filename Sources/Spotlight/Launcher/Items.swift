@@ -227,7 +227,8 @@ enum Items {
                 LauncherAction("Copy Answer", symbol: "doc.on.doc") { Paste.copy(result.value); return .close },
                 LauncherAction("Copy Number", symbol: "number", key: .command(kVK_Return)) { Paste.copy(result.plain); return .close },
                 LauncherAction("Paste Answer", symbol: "doc.on.clipboard", key: .command(kVK_Return, .shift)) { Paste.text(result.value); return .close },
-             ], learns: false, answer: Answer(value: result.value, detail: result.question, label: result.label))
+             ], learns: false, rich: Answer(value: result.value, detail: result.question, label: result.label, unit: result.unit, note: result.note,
+                                                icon: result.label == "Time Zone" ? Apps.clock : result.label == "Date" ? Apps.calendar : Apps.calculator))
     }
 
     static func color(_ color: ColorValue) -> Item {
@@ -236,21 +237,16 @@ enum Items {
             LauncherAction("Copy HEX", symbol: "number") { Paste.copy(color.hex); return .close },
             LauncherAction("Copy RGB", symbol: "paintpalette", key: .command(kVK_Return)) { Paste.copy(color.rgb); return .close },
             LauncherAction("Copy HSL", symbol: "paintpalette", key: .command(kVK_Return, .shift)) { Paste.copy(color.hsl); return .close },
-        ], learns: false, answer: Answer(value: color.hex, detail: values.dropFirst().joined(separator: "   ·   "), label: "Color", color: color.color),
+        ], learns: false, rich: Answer(value: color.hex, detail: values.dropFirst().joined(separator: "   ·   "), label: "Color", color: color.color),
            preview: .color(color.color, values))
     }
 
-    static func definition(_ entry: Definitions.Entry) -> Item {
-        let detail = [entry.pronunciation.map { "| \($0) |" }, entry.blocks.first.flatMap { block -> String? in
-            if case .heading(let text) = block { return text.components(separatedBy: "  ").first }
-            return nil
-        }].compactMap { $0 }.joined(separator: "  ")
-        return Item(id: "answer:define:\(entry.word)", title: entry.word, icon: .file(Apps.dictionary), actions: [
-            LauncherAction("Show Definition", symbol: "character.book.closed") { .push(DefinitionScreen(word: entry.word)) },
-            LauncherAction("Copy Definition", symbol: "doc.on.doc", key: .command(kVK_Return)) { Paste.copy(entry.raw); return .close },
-            LauncherAction("Open in Dictionary", symbol: "book", key: .command(kVK_ANSI_D)) { Definitions.openInDictionary(entry.word); return .close },
-        ], learns: false, answer: Answer(value: entry.word + "  —  " + entry.summary, detail: detail.isEmpty ? "Definition" : detail, label: "Dictionary"),
-           preview: .definition(entry))
+    static func definition(_ page: Definitions.Page) -> Item {
+        Item(id: "answer:define:\(page.word)", title: page.word, icon: .file(Apps.dictionary), actions: [
+            LauncherAction("Show Definition", symbol: "character.book.closed") { .push(DefinitionScreen(word: page.word)) },
+            LauncherAction("Copy Definition", symbol: "doc.on.doc", key: .command(kVK_Return)) { Paste.copy(page.plain); return .close },
+            LauncherAction("Open in Dictionary", symbol: "book", key: .command(kVK_ANSI_D)) { Definitions.openInDictionary(page.word); return .close },
+        ], learns: false, rich: DefinitionRow(page: page), preview: .definition(page))
     }
 
     // MARK: Emoji, clips and files
@@ -338,15 +334,16 @@ enum Items {
                     accessory: clip.pinned ? "Pinned" : "", actions: actions, learns: false, preview: preview)
     }
 
-    static func file(_ hit: FileIndex.Hit) -> Item {
-        let url = URL(fileURLWithPath: hit.path)
+    /// `line`: for a file found by what it says, the line it says it on.
+    static func file(_ path: String, modified: Date? = nil, line: String? = nil) -> Item {
+        let url = URL(fileURLWithPath: path)
         let memory = LauncherMemory.shared
-        let id = "file:" + hit.path
+        let id = "file:" + path
         var actions = [
             LauncherAction("Open", symbol: "arrow.up.forward.square") { NSWorkspace.shared.open(url); return .close },
             LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_Return)) {
                 NSWorkspace.shared.activateFileViewerSelecting([url]); return .close },
-            LauncherAction("Copy Path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(hit.path); return .close },
+            LauncherAction("Copy Path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(path); return .close },
             LauncherAction("Copy File", symbol: "doc.on.clipboard", key: .command(kVK_ANSI_C, .option)) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.writeObjects([url as NSURL])
@@ -355,7 +352,7 @@ enum Items {
             LauncherAction("Quick Look", symbol: "eye", key: .command(kVK_ANSI_Y)) {
                 let task = Process()
                 task.executableURL = URL(fileURLWithPath: "/usr/bin/qlmanage")
-                task.arguments = ["-p", hit.path]
+                task.arguments = ["-p", path]
                 task.standardOutput = FileHandle.nullDevice
                 task.standardError = FileHandle.nullDevice
                 try? task.run()
@@ -370,18 +367,15 @@ enum Items {
         })
         // As macOS's Spotlight lists files: when it changed and where it is.
         var details: [String] = []
-        if let modified = hit.modified { details.append(modified.formatted(date: .numeric, time: .shortened)) }
+        if let modified { details.append(modified.formatted(date: .numeric, time: .shortened)) }
         details.append(url.deletingLastPathComponent().path.abbreviatingTilde)
         let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "avif", "tiff", "pdf"]
-        let icon: ItemIcon = pictures.contains(url.pathExtension.lowercased()) ? .thumbnail(url) : .file(hit.path)
-        return Item(id: id, title: url.lastPathComponent, subtitle: hit.line ?? details.joined(separator: " · "), icon: icon, actions: actions,
+        let icon: ItemIcon = pictures.contains(url.pathExtension.lowercased()) ? .thumbnail(url) : .file(path)
+        return Item(id: id, title: url.lastPathComponent, subtitle: line ?? details.joined(separator: " · "), icon: icon, actions: actions,
                     learns: false, preview: .file(url))
     }
 
-    /// A file found by what it says: the line it says it on.
-    static func text(_ hit: ContentIndex.Hit) -> Item {
-        file(FileIndex.Hit(path: hit.path, isDirectory: false, score: 0, modified: hit.modified, line: hit.line))
-    }
+    static func line(_ hit: FileIndex.Line) -> Item { file(hit.path, modified: hit.modified, line: hit.line) }
 
     // MARK: Small parts
 

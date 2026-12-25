@@ -12,9 +12,10 @@ enum Main {
             QueryTool.run(Array(CommandLine.arguments[(index + 1)...]))
             exit(0)
         }
-        // The file text index build, run apart by the app itself.
-        if let index = CommandLine.arguments.firstIndex(of: "--build-contents"), CommandLine.arguments.indices.contains(index + 1) {
-            exit(ContentIndex.buildFromList(CommandLine.arguments[index + 1]) >= 0 ? 0 : 1)
+        // Reading PDFs and documents, run apart by the app itself.
+        if CommandLine.arguments.contains("--read-documents") {
+            Documents.run()
+            exit(0)
         }
         if let index = CommandLine.arguments.firstIndex(of: "--check-switcher"), CommandLine.arguments.indices.contains(index + 1) {
             SwitcherCheck.run(report: CommandLine.arguments[index + 1])
@@ -26,6 +27,8 @@ enum Main {
             Bench.run()
             exit(0)
         }
+        // A test copy would take ⌘Space and the rest from the app in use.
+        guard Store.isInstalled else { fatalError("Only the installed app runs as an app; a test copy takes --query or --bench") }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -196,13 +199,15 @@ enum QueryTool {
             model.setQuery(query)
             // The fuller results, and answers waiting on rates.
             CLI.wait(upTo: 10) {
-                model.pending == nil && !model.sections.contains { $0.items.contains { $0.answer?.value == "…" } }
+                model.pending == nil && !model.sections.contains { $0.items.contains { ($0.rich as? Answer)?.value == "…" } }
             }
             for section in model.sections {
                 if let title = section.title { print("  [\(title)]") }
                 for item in section.items.prefix(6) {
-                    if let answer = item.answer {
+                    if let answer = item.rich as? Answer {
                         print("    = \(answer.value)    (\(answer.detail)) [\(answer.label)]")
+                    } else if let rich = item.rich {
+                        print("    = \(rich.spoken)")
                     } else {
                         let state = item.toggle.map { $0 ? "  [on]" : "  [off]" } ?? ""
                         print("    - \(item.title)\(item.subtitle.isEmpty ? "" : " — " + item.subtitle)  \(item.accessory)\(state)")
@@ -229,10 +234,13 @@ enum CLI {
         return result!
     }
 
-    /// The apps and the file index, as the launcher has them when it opens.
+    /// The apps, and the files of `SPOTLIGHT_LAB_FILES`, as the launcher has them when it opens.
     static func loadCatalogs() {
         AppCatalog.shared.start()
         wait(upTo: 5) { !AppCatalog.shared.apps.isEmpty }
-        wait { await FileIndex.shared.openForBench() }
+        if let folder = ProcessInfo.processInfo.environment["SPOTLIGHT_LAB_FILES"], !Store.isInstalled {
+            FileIndex.shared.open(Scope(folders: [folder], ignored: Pref.filesIgnored.value), in: Store.folder("Files"))
+            wait(upTo: 60) { if case .ready = FileIndex.shared.state, case .ready = FileIndex.shared.contents { true } else { false } }
+        }
     }
 }

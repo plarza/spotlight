@@ -62,6 +62,11 @@ struct Expression {
         }
     }
 
+    /// The currencies typed, by code.
+    var currencies: [String] {
+        tokens.compactMap { if case .word(let word) = $0 { Money.code(word).map { $0 == "USD_CENT" ? "USD" : $0 } } else { nil } }
+    }
+
     init?(_ text: String, options: Options = Options()) {
         guard let tokens = Self.lex(text), !tokens.isEmpty else { return nil }
         self.tokens = tokens

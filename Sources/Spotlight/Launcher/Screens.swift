@@ -140,17 +140,14 @@ final class FilesScreen: Screen {
         if case .building(let count) = FileIndex.shared.state {
             return Items.note(count > 0 ? "Indexing… \(count.formatted()) files so far" : "Indexing your files…", symbol: "hourglass")
         }
-        if case .building(let done, let total) = FileIndex.shared.contents {
+        if case .reading(let done, let total) = FileIndex.shared.contents {
             return Items.note("Reading the text in your files… \(done.formatted()) of \(total.formatted())", symbol: "hourglass")
         }
         return nil
     }
 
     func later(for query: String, filter: String?) async -> [ResultSection]? {
-        guard !query.trimmed.isEmpty, FileIndex.shared.state.count != nil,
-              // A short pause first: typing fast should not search every letter.
-              (try? await Task.sleep(for: .milliseconds(40))) != nil
-        else { return nil }
+        guard !query.trimmed.isEmpty, FileIndex.shared.state.count != nil else { return nil }
         // By name and by what they say, at once.
         async let named = FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
         async let said = filter == "Folders" ? [] : FileIndex.shared.findText(query, limit: filter == nil ? 40 : 200)
@@ -171,8 +168,8 @@ final class FilesScreen: Screen {
             return shown
         }
         let both = !hits.isEmpty && !text.isEmpty
-        shown = status + [ResultSection(title: both ? "Names" : nil, items: hits.prefix(60).map(Items.file)),
-                          ResultSection(title: both ? "Text" : nil, items: text.prefix(40).map(Items.text))].filter { !$0.items.isEmpty }
+        shown = status + [ResultSection(title: both ? "Names" : nil, items: hits.prefix(60).map { Items.file($0.path, modified: $0.modified) }),
+                          ResultSection(title: both ? "Text" : nil, items: text.prefix(40).map(Items.line))].filter { !$0.items.isEmpty }
         return shown
     }
 }
