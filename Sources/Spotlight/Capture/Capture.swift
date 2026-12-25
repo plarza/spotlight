@@ -82,8 +82,8 @@ final class Capture {
             let item = NSPasteboardItem()
             if data.saved { item.setString(url.absoluteString, forType: .fileURL) }
             item.setData(data.webp, forType: NSPasteboard.PasteboardType("org.webmproject.webp"))
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.writeObjects([item])
+            Paste.board.clearContents()
+            Paste.board.writeObjects([item])
             // A file that could not be written is not passed off as taken.
             if data.saved {
                 NSSound(contentsOfFile: Self.shutterSound, byReference: true)?.play()
@@ -106,8 +106,8 @@ final class Capture {
         Task {
             let text = await TextRecognizer.shared.text(in: image, fast: false)
             guard !text.isEmpty else { return Toast.show("No text found", symbol: "text.viewfinder") }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            Paste.board.clearContents()
+            Paste.board.setString(text, forType: .string)
             let lines = text.split(separator: "\n").count
             Toast.show(lines == 1 ? "Copied “\(text.prefix(40))”" : "Copied \(lines) lines of text", symbol: "text.viewfinder")
         }

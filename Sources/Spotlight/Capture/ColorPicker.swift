@@ -19,8 +19,8 @@ enum ColorPicker {
         Overlay.isPresenting = false
         guard let color, let rgb = color.usingColorSpace(.sRGB) else { return }
         let text = format(rgb, as: Pref.colorFormat.value)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        Paste.board.clearContents()
+        Paste.board.setString(text, forType: .string)
         Toast.show("Copied \(text)", color: rgb)
     }
 

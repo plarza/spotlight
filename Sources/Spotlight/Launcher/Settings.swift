@@ -113,6 +113,11 @@ enum Settings {
         add(S(id: "clipboard.ignored", title: "Never Keep From", detail: "Apps whose copies are not kept", section: .clipboard,
               kind: .list(summary: { count(Pref.clipboardIgnoredApps.value.count, "app") },
                           screen: { AppListScreen(Pref.clipboardIgnoredApps, title: "Never Keep From") })))
+        add(S(id: "clipboard.where", title: "Where It Is Kept", detail: "In a folder on this Mac only you can read; encrypted only by FileVault", section: .clipboard,
+              kind: .action(summary: { "Show" }, run: {
+                  NSWorkspace.shared.activateFileViewerSelecting([Store.folder("Clipboard")])
+                  return .close
+              }), keywords: ["privacy", "storage", "folder"]))
         add(S(id: "clipboard.clear", title: "Clear Clipboard History", detail: "Pinned items stay", section: .clipboard,
               kind: .action(summary: { "" }, run: {
                   ClipboardHistory.shared.clear()

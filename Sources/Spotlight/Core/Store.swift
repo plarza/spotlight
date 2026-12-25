@@ -30,7 +30,10 @@ nonisolated enum Store {
 
     static func load<T: Decodable>(_ type: T.Type, from name: String) -> T? {
         guard let data = try? Data(contentsOf: url(name)) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+        if let value = try? JSONDecoder().decode(type, from: data) { return value }
+        // Damaged: put aside, not written over by the empty one that takes its place.
+        try? FileManager.default.moveItem(at: url(name), to: url(name + ".damaged"))
+        return nil
     }
 
     /// Encoded and written off the main thread, atomically, in the order

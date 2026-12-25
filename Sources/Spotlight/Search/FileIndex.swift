@@ -45,6 +45,7 @@ import PDFKit
             }
             return
         }
+        Import.tidy(Store.folder)
         open(Self.wanted, in: Store.folder("Files"))
     }
 

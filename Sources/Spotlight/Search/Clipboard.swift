@@ -48,18 +48,20 @@ import UniformTypeIdentifiers
     private(set) var clips: [Clip] = []
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var lastChange = NSPasteboard.general.changeCount
+    @ObservationIgnored private var lastChange = Paste.board.changeCount
     /// Writes Spotlight makes itself (pasting from history) are not new clips.
     @ObservationIgnored private var ownChange: Int?
-    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private let log: ClipLog
+    @ObservationIgnored private let texts = ClipText()
     private let folder = Store.folder("Clipboard")
 
-    private static let indexFile = "Clipboard/history.json"
+    init() { log = ClipLog(folder) }
+
     private static let longText = 32_000
 
     func start() {
         load()
-        lastChange = NSPasteboard.general.changeCount
+        lastChange = Paste.board.changeCount
         // The pasteboard sends no notification; its change count is cheap to
         // read. Twice a second, with room for macOS to batch the wakeups.
         timer = .onMain(every: 0.5, tolerance: 0.25) { [weak self] in self?.poll() }
@@ -68,22 +70,15 @@ import UniformTypeIdentifiers
     func stop() {
         timer?.invalidate()
         timer = nil
+        log.settle()
     }
 
     private func load() {
         guard !loaded else { return }
         loaded = true
-        clips = Store.load([Clip].self, from: Self.indexFile) ?? []
+        Import.clips(from: folder, into: log)
+        clips = log.load()
         prune()
-    }
-
-    /// Saved once things go quiet for a second, encoded off the main thread.
-    private func changed() {
-        saving?.cancel()
-        saving = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(1))) != nil, let self else { return }
-            Store.save(self.clips, to: Self.indexFile)
-        }
     }
 
     // MARK: Watching
@@ -95,7 +90,7 @@ import UniformTypeIdentifiers
     ]
 
     private func poll() {
-        let pasteboard = NSPasteboard.general
+        let pasteboard = Paste.board
         let count = pasteboard.changeCount
         guard count != lastChange else { return }
         lastChange = count
@@ -158,8 +153,9 @@ import UniformTypeIdentifiers
             var clip = clips.remove(at: index)
             clip.date = Date()
             clips.insert(clip, at: 0)
+            log.put(clip)
             if let blob, blob != clip.blob { try? FileManager.default.removeItem(at: folder.appendingPathComponent(blob)) }
-            return changed()
+            return
         }
         var stored = text
         var storedBlob = blob
@@ -173,8 +169,8 @@ import UniformTypeIdentifiers
         let clip = Clip(id: UUID(), kind: kind, text: stored, blob: storedBlob, files: files, appName: source.0, appPath: source.1,
                         date: Date(), width: size?.0, height: size?.1, digest: digest)
         clips.insert(clip, at: 0)
+        log.put(clip)
         prune()
-        changed()
     }
 
     /// Pictures are written to disk off the main thread and only then
@@ -195,7 +191,7 @@ import UniformTypeIdentifiers
             let text = await TextRecognizer.shared.text(in: picture, fast: true)
             guard !text.isEmpty, let index = clips.firstIndex(where: { $0.digest == digest }) else { return }
             clips[index].recognized = text
-            changed()
+            log.put(clips[index])
         }
     }
 
@@ -242,6 +238,7 @@ import UniformTypeIdentifiers
         }
         guard !removed.isEmpty else { return }
         clips = kept
+        log.expire(removed.map(\.id))
         deleteFiles(of: removed)
     }
 
@@ -259,20 +256,16 @@ import UniformTypeIdentifiers
         return clips.filter(\.pinned) + clips.filter { !$0.pinned }
     }
 
-    /// The clips holding the text, read off the main thread: a thousand
-    /// clips of up to 32 KB each.
-    func search(_ text: String) async -> [Clip] { await Self.matching(all, text.trimmed) }
+    /// The clips holding the text, looked for off the main thread.
+    func search(_ text: String) async -> [Clip] { await Self.matching(all, text.trimmed, texts) }
 
-    @concurrent private nonisolated static func matching(_ clips: [Clip], _ query: String) async -> [Clip] {
+    @concurrent private nonisolated static func matching(_ clips: [Clip], _ query: String, _ texts: ClipText) async -> [Clip] {
         guard !query.isEmpty else { return clips }
         // "image", "link", "color", "file" narrow by kind.
         let kinds: [String: Kind] = ["image": .image, "images": .image, "link": .link, "links": .link, "color": .color,
                                      "colors": .color, "file": .files, "files": .files]
         if let kind = kinds[query.lowercased()] { return clips.filter { $0.kind == kind } }
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        return clips.filter { clip in
-            [clip.text, clip.recognized, clip.appName].contains { $0?.range(of: query, options: options) != nil }
-        }
+        return texts.matching(clips, query)
     }
 
     func fullText(_ clip: Clip) -> String? {
@@ -288,7 +281,7 @@ import UniformTypeIdentifiers
 
     /// Puts a clip back on the clipboard.
     func copy(_ clip: Clip, plain: Bool = false) {
-        let pasteboard = NSPasteboard.general
+        let pasteboard = Paste.board
         pasteboard.clearContents()
         switch clip.kind {
         case .text, .link, .color:
@@ -316,7 +309,7 @@ import UniformTypeIdentifiers
             var moved = clips.remove(at: index)
             moved.date = Date()
             clips.insert(moved, at: 0)
-            changed()
+            log.put(moved)
         }
     }
 
@@ -331,13 +324,13 @@ import UniformTypeIdentifiers
     func togglePin(_ clip: Clip) {
         guard let index = clips.firstIndex(where: { $0.id == clip.id }) else { return }
         clips[index].pinned.toggle()
-        changed()
+        log.put(clips[index])
     }
 
     func delete(_ clip: Clip) {
         clips.removeAll { $0.id == clip.id }
         deleteFiles(of: [clip])
-        changed()
+        log.remove([clip.id])
     }
 
     func clear() {
@@ -345,6 +338,6 @@ import UniformTypeIdentifiers
         let removed = clips.filter { !$0.pinned }
         clips = clips.filter(\.pinned)
         deleteFiles(of: removed)
-        changed()
+        log.remove(removed.map(\.id))
     }
 }
