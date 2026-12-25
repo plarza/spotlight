@@ -104,7 +104,7 @@ final class RootScreen: Screen {
                 .filter { files.first || !$0.path.hasSuffix(".app") }.prefix(files.limit)
             let paths = Set(named.map(\.path))
             hits = named.map { Items.file($0.path, modified: $0.modified) }
-                + (await said).filter { !paths.contains($0.path) }.prefix(max(4, files.limit - named.count)).map(Items.line)
+                + (await said).filter { !paths.contains($0.path) }.prefix(max(4, files.limit - named.count)).map { Items.line($0, typed: files.text) }
         }
         _ = await defined
         let clipped = await found

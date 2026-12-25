@@ -29,6 +29,8 @@ import SwiftUI
     /// The root search with nothing typed shows only the bar, as macOS's Spotlight
     /// does; ↓ opens favorites and suggestions under it.
     private(set) var expanded = false
+    /// A screen has opened and its first results are a moment away.
+    private(set) var isWaiting = false
 
     @ObservationIgnored var onClose: () -> Void = {}
     /// ⋯ and ⌘K: the launcher shows the selection's actions as a menu.
@@ -54,6 +56,8 @@ import SwiftUI
     /// Counts searches: a result for an older one is dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var nextLevel = 0
+    /// The level the results on screen belong to.
+    @ObservationIgnored private var shownLevel: Int?
     /// The search's fuller results, on their way.
     @ObservationIgnored private(set) var pending: Task<Void, Never>?
 
@@ -192,7 +196,20 @@ import SwiftUI
                 self.search()
             }
         }
-        show(results, select: select)
+        // A search that takes a moment says so only if it does: most are there within a frame or two, and a note
+        // that flashes by is worse than what was there before.
+        let waiting = results.count == 1 && results[0].items.first?.id == Items.searching.items[0].id
+        if !waiting { show(results, select: select) } else if levels.last?.id != shownLevel {
+            // Another screen's results don't belong here; the panel keeps its size for those to come.
+            (items, sections, isWaiting) = ([], [], true)
+        }
+        if waiting {
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(256))
+                guard let self, self.generation == current, self.pending != nil else { return }
+                self.show(results, select: select)
+            }
+        }
         pending = Task { [weak self] in
             let later = await screen.later(for: query, filter: filter)
             guard let self, self.generation == current else { return }
@@ -211,6 +228,8 @@ import SwiftUI
         items = flat
         contentHeight = Self.height(of: filtered, layout: layout)
         sections = filtered
+        isWaiting = false
+        shownLevel = levels.last?.id
         if selection != index {
             selectionFromPointer = false
             selection = index
@@ -223,7 +242,7 @@ import SwiftUI
     /// Clear room around the glass for its shadow.
     static let margin: CGFloat = 30
     static let fieldHeight: CGFloat = 54
-    static let rowHeight: CGFloat = 48
+    nonisolated static let rowHeight: CGFloat = 48
     static let headerHeight: CGFloat = 30
     static let chipsHeight: CGFloat = 42
     static let maxContent: CGFloat = 460
@@ -236,7 +255,7 @@ import SwiftUI
 
     var showsResults: Bool {
         guard !isIdle else { return false }
-        return !items.isEmpty || layout != .list
+        return !items.isEmpty || layout != .list || isWaiting
     }
 
     /// The height of what is listed under the field.

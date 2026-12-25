@@ -36,6 +36,13 @@ final class ClipboardScreen: Screen {
         return shown
     }
 
+    private static func day(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) || date > .now { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        return date.timeIntervalSinceNow > -7 * 86400 ? "Last 7 Days" : "Earlier"
+    }
+
     private func sections(_ found: [ClipboardHistory.Clip], query: String, filter: String?) -> [ResultSection] {
         var clips = found
         if let kind = filter.flatMap({ Self.kinds[$0] }) { clips = clips.filter { $0.kind == kind } }
@@ -44,9 +51,14 @@ final class ClipboardScreen: Screen {
                                                                 symbol: "doc.on.clipboard")])]
         }
         let pinned = clips.filter(\.pinned).map(Items.clip)
-        let rest = clips.filter { !$0.pinned }.prefix(300).map(Items.clip)
-        return [ResultSection(title: pinned.isEmpty ? nil : "Pinned", items: pinned),
-                ResultSection(title: pinned.isEmpty ? nil : "Recent", items: Array(rest))]
+        var sections = [ResultSection(title: "Pinned", items: pinned)]
+        // By day, newest first.
+        for clip in clips where !clip.pinned {
+            let day = Self.day(clip.date)
+            if sections[sections.count - 1].title != day { sections.append(ResultSection(title: day, items: [])) }
+            sections[sections.count - 1].items.append(Items.clip(clip))
+        }
+        return sections
     }
 }
 
@@ -169,7 +181,7 @@ final class FilesScreen: Screen {
         }
         let both = !hits.isEmpty && !text.isEmpty
         shown = status + [ResultSection(title: both ? "Names" : nil, items: hits.prefix(60).map { Items.file($0.path, modified: $0.modified) }),
-                          ResultSection(title: both ? "Text" : nil, items: text.prefix(40).map(Items.line))].filter { !$0.items.isEmpty }
+                          ResultSection(title: both ? "Text" : nil, items: text.prefix(40).map { Items.line($0, typed: query.trimmed) })].filter { !$0.items.isEmpty }
         return shown
     }
 }

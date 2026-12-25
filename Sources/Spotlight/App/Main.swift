@@ -23,6 +23,10 @@ enum Main {
         if CommandLine.arguments.contains("--window-host") {
             WindowHostTool.run()
         }
+        if CommandLine.arguments.contains("--check") {
+            _ = NSApplication.shared
+            exit(Check.run())
+        }
         if CommandLine.arguments.contains("--bench") {
             Bench.run()
             exit(0)

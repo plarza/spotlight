@@ -59,13 +59,12 @@ extension Names {
                 let count = files_find(part.text, at, end, find, k, places.baseAddress, 1024, &at)
                 for place in places[..<count] {
                     // The entry the place is in: a little further on than the last.
+                    if part.starts[i] > place { continue }  // this name's first place has been had
                     if part.starts[i + 1] <= place {
                         var step = 1
                         while i + step < range.upperBound, part.starts[i + step] <= place { i += step; step *= 2 }
                         var high = min(i + step, range.upperBound)
                         while high - i > 1 { let middle = (i + high) / 2; if part.starts[middle] <= place { i = middle } else { high = middle } }
-                    } else if part.starts[i] > place {
-                        continue  // this name's first place has been had
                     }
                     let start = Int(part.starts[i]), length = Int(part.starts[i + 1]) - start - 1
                     defer { i += 1 }

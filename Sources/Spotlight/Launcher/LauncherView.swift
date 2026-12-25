@@ -6,6 +6,8 @@ struct LauncherView: View {
     var model: LauncherModel
     let field: SearchFieldController
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     static let width: CGFloat = 680
     static let radius: CGFloat = LauncherModel.fieldHeight / 2
 
@@ -26,7 +28,7 @@ struct LauncherView: View {
                 // screen was left.
                 content
                     .id(model.level?.id)
-                    .animation(.smooth(duration: 0.16)) { $0.frame(height: model.contentHeight, alignment: .top) }
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.16)) { $0.frame(height: model.contentHeight, alignment: .top) }
             }
         }
         .frame(width: Self.width)
@@ -88,12 +90,20 @@ struct LauncherView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         case .grid(let columns):
-            ResultGrid(model: model, columns: columns)
+            VStack(spacing: 0) {
+                ResultGrid(model: model, columns: columns)
+                // A picture alone doesn't say what it is.
+                if columns > 8, let selected = model.selected {
+                    Divider().opacity(0.5)
+                    Text(selected.title).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
+                        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
+                }
+            }
         case .document:
             if case .definition(let entry)? = model.selected?.preview {
                 DefinitionView(page: entry)
             } else {
-                EmptyState(text: model.items.isEmpty ? "No definition found" : "")
+                EmptyState(text: model.items.isEmpty && !model.isWaiting ? "No definition found" : "")
             }
         }
     }
@@ -497,16 +507,12 @@ private struct PreviewPane: View {
     @ViewBuilder private var content: some View {
         Group {
             switch preview {
+            case .clip(let clip):
+                LongText(text: ClipboardHistory.shared.fullText(clip) ?? "")
             case .text(let text):
-                ScrollView {
-                    // A screenful and more: drawing all of a very long text
-                    // would hold up the launcher.
-                    Text(text.count > 6000 ? text.prefix(6000) + "…" : text)
-                        .font(.system(size: 12.5, design: text.looksLikeCode ? .monospaced : .default))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                }
+                LongText(text: text)
+            case nil:
+                EmptyState(text: item == nil ? "Nothing here yet" : "")
             case .image(let url):
                 Thumbnail(url: url)
                     .padding(14)
@@ -522,9 +528,22 @@ private struct PreviewPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .definition(let entry):
                 DefinitionView(page: entry)
-            case nil:
-                EmptyState(text: item == nil ? "Nothing here yet" : "")
             }
+        }
+    }
+}
+
+private struct LongText: View {
+    let text: String
+
+    var body: some View {
+        ScrollView {
+            // A screenful and more: drawing all of a very long text would hold up the launcher.
+            Text(text.count > 6000 ? text.prefix(6000) + "…" : text)
+                .font(.system(size: 12.5, design: text.looksLikeCode ? .monospaced : .default))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
         }
     }
 }

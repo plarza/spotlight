@@ -274,7 +274,7 @@ enum Items {
         let icon: ItemIcon
         let preview: Preview
         switch clip.kind {
-        case .text: icon = .image(Self.textIcon); preview = .text(history.fullText(clip) ?? "")
+        case .text: icon = .image(Self.textIcon); preview = .clip(clip)
         case .link: icon = .image(Self.linkIcon); preview = .text(clip.text ?? "")
         case .color:
             let value = ColorValue.parse(clip.text ?? "")
@@ -295,9 +295,8 @@ enum Items {
             }
         }
         let kind = ["text": "Text", "link": "Link", "color": "Color", "image": "Image", "files": "File"][clip.kind.rawValue] ?? ""
-        let when = Calendar.current.isDateInToday(clip.date) ? clip.date.formatted(date: .omitted, time: .shortened)
-            : clip.date.formatted(.relative(presentation: .named))
-        let subtitle = [kind, "Copied \(when)", clip.appName].compactMap { $0 }.joined(separator: " · ")
+        let from = clip.appName.map { "\(kind) from \($0)" } ?? kind
+        let subtitle = "\(from) · \(when(clip.date))"
         var actions = [
             LauncherAction("Paste", symbol: "doc.on.clipboard") {
                 history.copy(clip)
@@ -334,8 +333,7 @@ enum Items {
                     accessory: clip.pinned ? "Pinned" : "", actions: actions, learns: false, preview: preview)
     }
 
-    /// `line`: for a file found by what it says, the line it says it on.
-    static func file(_ path: String, modified: Date? = nil, line: String? = nil) -> Item {
+    static func file(_ path: String, modified: Date? = nil) -> Item {
         let url = URL(fileURLWithPath: path)
         let memory = LauncherMemory.shared
         let id = "file:" + path
@@ -365,17 +363,30 @@ enum Items {
             try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
             return .refresh
         })
-        // As macOS's Spotlight lists files: when it changed and where it is.
-        var details: [String] = []
-        if let modified { details.append(modified.formatted(date: .numeric, time: .shortened)) }
-        details.append(url.deletingLastPathComponent().path.abbreviatingTilde)
+        // Where it is, then when it changed: two files of one name are told apart by their folders.
+        var details = [url.deletingLastPathComponent().path.abbreviatingTilde]
+        if let modified { details.append(when(modified)) }
         let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "avif", "tiff", "pdf"]
         let icon: ItemIcon = pictures.contains(url.pathExtension.lowercased()) ? .thumbnail(url) : .file(path)
-        return Item(id: id, title: url.lastPathComponent, subtitle: line ?? details.joined(separator: " · "), icon: icon, actions: actions,
+        return Item(id: id, title: url.lastPathComponent, subtitle: details.joined(separator: " · "), icon: icon, actions: actions,
                     learns: false, preview: .file(url))
     }
 
-    static func line(_ hit: FileIndex.Line) -> Item { file(hit.path, modified: hit.modified, line: hit.line) }
+    static func line(_ hit: FileIndex.Line, typed: String) -> Item {
+        var item = file(hit.path, modified: hit.modified)
+        item.rich = FoundRow(path: hit.path, line: hit.line, typed: typed)
+        return item
+    }
+
+    /// "10:41", "Yesterday, 10:41", "Tuesday, 10:41", "3 March", "3 March 2024".
+    static func when(_ date: Date) -> String {
+        let calendar = Calendar.current, time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return time }
+        if calendar.isDateInYesterday(date) { return "Yesterday, " + time }
+        if date < .now, date.timeIntervalSinceNow > -6 * 86400 { return date.formatted(.dateTime.weekday(.wide)) + ", " + time }
+        let year = calendar.isDate(date, equalTo: .now, toGranularity: .year)
+        return date.formatted(year ? .dateTime.day().month(.wide) : .dateTime.day().month(.wide).year())
+    }
 
     // MARK: Small parts
 

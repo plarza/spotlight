@@ -74,6 +74,8 @@ struct Item: Identifiable {
 
 enum Preview {
     case text(String)
+    /// A copied text, read when it is shown: a long one is in a file of its own.
+    case clip(ClipboardHistory.Clip)
     case image(URL)
     case file(URL)
     case color(NSColor, [String])

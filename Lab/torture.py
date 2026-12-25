@@ -26,23 +26,26 @@ class Index:
             if got == want: return time.time() - start
             if time.time() - start > 20: break
             time.sleep(0.1)
-        print('FAIL after', what, '| missing', sorted(want - got)[:5], len(want - got), '| extra', sorted(got - want)[:5], len(got - want)); s.kill(); sys.exit(1)
+        print('FAIL after', what, '| missing', sorted(want - got)[:5], len(want - got), '| extra', sorted(got - want)[:5], len(got - want)); print('log', [l for l in log[-60:]]); print({ascii(d): os.listdir(d) for d in {os.path.dirname(x) for x in got ^ want} if os.path.isdir(d)}); s.kill(); sys.exit(1)
 def folders(): return [d for d, _, _ in os.walk(tree)]
 def name(): return rng.choice(['a', 'b', 'Notes', 'notes', 'é', 'e\u0301', '東京', 'x.app', 'deck.key', '.hidden', 'node_modules', 'q.noindex']) + (str(rng.randrange(40)) if rng.random() < .7 else '')
+log = []
+def pick(entries): e = rng.choice(entries); log.append(ascii(e[len(tree):])); return e
 def step():
     k = rng.randrange(12); d = rng.choice(folders()); p = d + '/' + name()
+    log.append((k, ascii(p[len(tree):])))
     entries = [d + '/' + e for e in os.listdir(d) if d != tree or e != 'Library']
     try:
         if k < 3: open(p, 'w').write('x' * rng.randrange(99)); return 'write'
         if k < 5: os.makedirs(p + '/deep/er', exist_ok=True); open(p + '/deep/er/file', 'w').close(); return 'folders'
-        if k == 5 and entries: os.rename(rng.choice(entries), p); return 'rename'
+        if k == 5 and entries: os.rename(pick(entries), p); return 'rename'
         if k == 6 and entries:
-            e = rng.choice(entries); shutil.rmtree(e) if os.path.isdir(e) and not os.path.islink(e) else os.remove(e); return 'remove'
-        if k == 7 and entries: subprocess.run(['cp', '-Rc', rng.choice(entries), p], capture_output=True); return 'clone'
-        if k == 8 and entries: os.rename(rng.choice(entries), base + '/away'); shutil.rmtree(base + '/away', True) if os.path.isdir(base + '/away') else os.remove(base + '/away'); return 'move out'
+            e = pick(entries); shutil.rmtree(e) if os.path.isdir(e) and not os.path.islink(e) else os.remove(e); return 'remove'
+        if k == 7 and entries: subprocess.run(['cp', '-Rc', pick(entries), p], capture_output=True); return 'clone'
+        if k == 8 and entries: os.rename(pick(entries), base + '/away'); shutil.rmtree(base + '/away', True) if os.path.isdir(base + '/away') else os.remove(base + '/away'); return 'move out'
         if k == 9: os.makedirs(base + '/in/sub', exist_ok=True); open(base + '/in/sub/f', 'w').close(); os.rename(base + '/in', p); return 'move in'
         if k == 10: [open(f'{d}/burst{i}', 'w').close() for i in range(200)]; return 'burst'
-        if k == 11 and entries: e = rng.choice(entries); os.rename(e, d + '/' + os.path.basename(e).swapcase()); return 'case'
+        if k == 11 and entries: e = pick(entries); os.rename(e, d + '/' + os.path.basename(e).swapcase()); return 'case'
     except OSError: pass
     return 'nothing'
 index = Index(); index.check('start'); times = []; kills = stops = away = 0

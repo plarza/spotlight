@@ -53,9 +53,12 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var ownChange: Int?
     @ObservationIgnored private let log: ClipLog
     @ObservationIgnored private let texts = ClipText()
-    private let folder = Store.folder("Clipboard")
+    private let folder: URL
 
-    init() { log = ClipLog(folder) }
+    init(folder: URL = Store.folder("Clipboard")) {
+        self.folder = folder
+        log = ClipLog(folder)
+    }
 
     private static let longText = 32_000
 
@@ -89,7 +92,7 @@ import UniformTypeIdentifiers
         "Pasteboard generator type", "com.apple.is-remote-clipboard",
     ]
 
-    private func poll() {
+    func poll() {
         let pasteboard = Paste.board
         let count = pasteboard.changeCount
         guard count != lastChange else { return }

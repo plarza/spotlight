@@ -265,6 +265,19 @@ enum Bench {
         model.reset(to: [RootScreen.shared])
         if let flag = CommandLine.arguments.firstIndex(of: "--ask") {
             for query in CommandLine.arguments[(flag + 1)...] {
+                // "@files harbour": a screen, with something typed.
+                if query.hasPrefix("@") {
+                    let words = query.dropFirst().split(separator: " ", maxSplits: 1).map(String.init), typed = words.count > 1 ? words[1] : ""
+                    let screens: [String: () -> Screen] = ["files": { FilesScreen(query: typed) }, "clipboard": { ClipboardScreen(query: typed) }, "emoji": { EmojiScreen(query: typed) },
+                                                           "apps": { AppsScreen() }, "actions": { ActionsScreen() }, "settings": { SettingsScreen() },
+                                                           "section": { SettingsSectionScreen(section: SettingsSection(rawValue: typed)!) }]
+                    model.reset(to: [RootScreen.shared, screens[words[0]]!()])
+                    model.search(select: .first)
+                    CLI.wait(upTo: 8) { model.pending == nil }
+                    shot(query.dropFirst().replacingOccurrences(of: " ", with: "-"))
+                    model.reset(to: [RootScreen.shared])
+                    continue
+                }
                 model.setQuery(query)
                 // Rates, definitions and files come a moment later.
                 CLI.wait(upTo: 8) { model.pending == nil && (model.items.first?.rich as? Answer)?.value != "…" }
