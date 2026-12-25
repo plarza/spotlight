@@ -160,6 +160,7 @@ struct DefinitionView: View {
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
         }
+        .scrollIndicators(.never)
     }
 
     @ViewBuilder private func view(_ line: Line) -> some View {

@@ -33,10 +33,11 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 
 | Search tool | What it does |
 | --- | --- |
-| Clipboard history (⌃⌘V) | Text, links, colors, pictures and files you copy, searchable, pictures (and copied picture files, such as screenshots) by the words in them, with the selected clip in full beside the list. Passwords are never kept. |
+| Clipboard history (⌃⌘V) | Text, links, colors, pictures and files you copy, searchable, pictures (and copied picture files, such as screenshots) by the words in them, with the selected clip in full beside the list. By day, with pins first. Passwords are never kept. |
 | Emoji (⌃⌘Space) | Every emoji macOS draws, by name and keyword, with skin tones and your most used first. |
-| File search | A private index of your files, by name and by the text inside them, memory-mapped so it costs the app almost nothing, kept current by FSEvents. Only the folders it holds are watched: ~/Library and the dot folders in your home folder, which change all day, never wake the app. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A search by text reads only the files holding every three-letter run of what you typed, fresh from disk, and shows the line it is on. Needs Full Disk Access. |
-| Dictionary | Definitions from the Mac's dictionaries, laid out in full. |
+| File search | A private index of your files, by name and by the text inside them, with the line it is on. It is right the moment a file changes, and does nothing while none does. ~/Library and the dot folders in your home folder, which change all day, never wake the app. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A disk that is unplugged keeps its place and is read again when it is back. Needs Full Disk Access. |
+| Dictionary | A word set as a dictionary sets it: how it is said, its senses, examples and translations. ↩ opens every dictionary you have on. |
+| All Applications, All Actions | Every app as a grid, every command with its shortcut. |
 | Uninstaller | An app with its caches, preferences and containers, to the Trash. |
 
 ## Windows and Spaces

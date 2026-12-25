@@ -91,6 +91,10 @@ case "serve":
             let i = usage()
             emit(["cpu": cpu(), "footprintMB": Double(i.ri_phys_footprint) / 1_048_576, "writtenMB": Double(i.ri_logical_writes) / 1_048_576,
                   "wakes": Int(i.ri_pkg_idle_wkups + i.ri_interrupt_wkups)])
+        case "busy":
+            // Stopped in the middle of reading everything.
+            index.rebuild(); usleep(20000)
+            emit(["ms": time { index.stop() }]); exit(0)
         case "stop": index.stop(); emit(["stopped": true]); exit(0)
         default: emit(["error": line])
         }

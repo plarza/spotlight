@@ -63,6 +63,8 @@ public final class FilesIndex: Sendable {
     private let file: URL
     public let scope: Scope
     private let quality: QualityOfService
+    /// Asked to stop: what is being read is left where it is, so quitting never waits for a whole disk.
+    private let stopping = Atomic(false)
     private let latency: Double
     private let told: @Sendable (State) -> Void
     private let reader: Files.Text.Reader
@@ -77,7 +79,8 @@ public final class FilesIndex: Sendable {
                 reader: @escaping @Sendable ([String]) -> [String] = { $0.map { _ in "" } }, tell: @escaping @Sendable (State) -> Void = { _ in }) {
         file = folder.appendingPathComponent("names.idx")
         (self.scope, self.quality, self.latency, self.reader, told, self.folder) = (scope, quality, latency, reader, tell, folder)
-        work = DispatchQueue(label: "files", qos: quality == .background ? .utility : .userInitiated)
+        // Emptied after each piece of work: what a walk leaves would otherwise stay for as long as the queue does.
+        work = DispatchQueue(label: "files", qos: quality == .background ? .utility : .userInitiated, autoreleaseFrequency: .workItem)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -97,6 +100,7 @@ public final class FilesIndex: Sendable {
 
     public func start() {
         work.async { [self] in
+            stopping.store(false, ordering: .relaxed)
             guard !watch.running else { return }
             watch.running = true
             unlink(file.path + ".part")
@@ -119,10 +123,13 @@ public final class FilesIndex: Sendable {
         }
     }
 
-    /// Stops, with everything known on the disk.
+    /// Stops, with everything known on the disk. Waits for that, but not for ever: a folder on a server that doesn't
+    /// answer must not keep the app from quitting. What isn't saved is found again at the next launch.
     public func stop() {
-        settle()
-        work.sync { [self] in
+        stopping.store(true, ordering: .relaxed)
+        let done = DispatchSemaphore(value: 0)
+        work.async { [self] in
+            defer { done.signal() }
             guard watch.running else { return }
             watch.running = false
             deafen()
@@ -133,6 +140,7 @@ public final class FilesIndex: Sendable {
             tell(Names.off)
             tell(Text.none)
         }
+        _ = done.wait(timeout: .now() + 2)
     }
 
     /// Reads the whole disk again.
@@ -198,8 +206,9 @@ public final class FilesIndex: Sendable {
         let seen = Mutex<[Walk.File]>([]), roots = scope.folders
         let columns = onThread { [self] in
             Walk.all(scope, threads: 4, progress: { count in self.work.async { if case .building = self.watch.state.names { self.tell(Names.building(count)) } } },
-                     see: { file in if Files.Text.wants(file, below: roots) { seen.withLock { $0.append(file) } } })
+                     cancelled: { self.stopping.load(ordering: .relaxed) }, see: { file in if Files.Text.wants(file, below: roots) { seen.withLock { $0.append(file) } } })
         }
+        guard !stopping.load(ordering: .relaxed) else { return }
         do {
             try columns.write(to: file, signature: scope.signature, walked: Date())
             guard let names = Files.Names(file) else { throw CocoaError(.fileReadCorruptFile) }
@@ -225,10 +234,11 @@ public final class FilesIndex: Sendable {
         nonisolated(unsafe) var result: T?
         nonisolated(unsafe) let body = body
         let done = DispatchSemaphore(value: 0)
-        let thread = Thread { result = body(); done.signal() }
+        let thread = Thread { autoreleasepool { result = body() }; done.signal() }
         thread.qualityOfService = quality
         thread.start()
         done.wait()
+        defer { result = nil }
         return result!
     }
 
@@ -242,7 +252,7 @@ public final class FilesIndex: Sendable {
     /// whole.
     private func reread(_ folder: UInt32, _ path: String, deep: Bool) {
         var stack = [(folder, path, deep)]
-        while let (folder, path, deep) = stack.popLast() {
+        while let (folder, path, deep) = stack.popLast(), !stopping.load(ordering: .relaxed) {
             read.add(1, ordering: .relaxed)
             // Can't be read (no permission, or gone meanwhile, which is told of): as if empty only if it isn't there.
             guard let listing = Listing(path, scope, buffer.bytes) ?? (access(path, F_OK) == 0 ? nil : Listing()) else { continue }
@@ -357,7 +367,7 @@ public final class FilesIndex: Sendable {
 
     /// Reads some of the files whose text isn't in a segment yet, then lets changes through before the next.
     private func readSome() {
-        guard watch.running else { return }
+        guard watch.running, !stopping.load(ordering: .relaxed) else { return }
         let due = shared.text.isDue ? Array(shared.text.due.prefix(1 << 13)) : []
         guard !due.isEmpty else {
             watch.reading = 0
@@ -373,7 +383,7 @@ public final class FilesIndex: Sendable {
         // Said for a real backlog, not for a few files changed.
         if watch.total > 1 << 10 { tell(Text.reading(done: watch.total - watch.reading, of: watch.total)) }
         do {
-            let made = try onThread { [self] in Result { try Segment.build(due, reader: reader, next: name, progress: { _ in }) } }.get()
+            let made = try onThread { [self] in Result { try Segment.build(due, reader: reader, next: name, cancelled: { self.stopping.load(ordering: .relaxed) }) } }.get()
             shared.lock.withLock { _ in shared.text.put(made, for: due) }
             while let old = shared.text.mergeable {
                 let new = try Segment.merge(old, to: name())

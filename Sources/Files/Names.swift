@@ -33,6 +33,7 @@ struct Names {
     private var flags: [UInt8] = []
     private var text: [UInt8] = []              // names as they are found by: each ends with a zero
     private(set) var folders: [Folder] = []     // all of them, the saved ones too
+    private var tops: [UInt32] = []             // the folders searched in
     private var added: [UInt32: [UInt32]] = [:] // a folder's entries since, by folder
     private var numbers: [UInt32: UInt32] = [:] // the folder an entry since is
     private var written: [UInt32: [UInt8]] = [:]// names not in ASCII, as they are written, of entries since
@@ -142,11 +143,8 @@ struct Names {
 
     /// The folders searched in: entries with no parent, whose name is a path.
     func roots() -> [(entry: UInt32, folder: UInt32, path: String)] {
-        var found: [(UInt32, UInt32, String)] = []
-        for (number, folder) in folders.enumerated() where parent(folder.entry) == Self.none && flag(folder.entry) & Self.gone == 0 {
-            found.append((folder.entry, UInt32(number), String(decoding: name(folder.entry), as: UTF8.self)))
-        }
-        return found
+        tops.filter { flag(folders[Int($0)].entry) & Self.gone == 0 }
+            .map { (folders[Int($0)].entry, $0, String(decoding: name(folders[Int($0)].entry), as: UTF8.self)) }
     }
 
     func path(_ entry: UInt32) -> String {
@@ -192,6 +190,7 @@ struct Names {
         }
         if own & Self.folder != 0 {
             numbers[entry] = UInt32(folders.count)
+            if parent == Self.none { tops.append(UInt32(folders.count)) }
             let look = parent == Self.none ? Rank.look(root: String(decoding: name, as: UTF8.self)) : Rank.look(folders[Int(parent)].look, name)
             folders.append(Folder(entry: entry, first: 0, count: 0, look: look))
         }
@@ -206,11 +205,6 @@ struct Names {
             if let number = number(of: next) { left += children(of: number) } else { tell(next) }
             set(next, flag: Self.gone)
             lost += 1
-            let up = parent(next)
-            if Int(next) >= saved, up != Self.none, var siblings = added[up] {
-                siblings.removeAll { $0 == next }
-                added[up] = siblings.isEmpty ? nil : siblings
-            }
         }
     }
 
@@ -345,6 +339,7 @@ extension Names {
         folders = Array(UnsafeBufferPointer(start: map.table, count: map.folders))
         (signature, walked) = (map.header.signature, Date(timeIntervalSinceReferenceDate: map.header.walked))
         self.map = map
+        tops = folders.indices.filter { map.parents[Int(folders[$0].entry)] == Self.none }.map(UInt32.init)
     }
 
     /// Everything that is there now, folder by folder and sorted, to be written as a new file.

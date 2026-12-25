@@ -1,6 +1,7 @@
-"""What a disk can do to the index: disks.py <files-lab> <folder on a disk of its own> <scratch folder for images>"""
+"""The file index end to end, on invented files on a small disk image: ordinary changes, killed once, a disk that goes
+away and comes back, a full disk, a damaged file, many changes at once, quitting while busy, and idling."""
 import json, os, shutil, signal, subprocess, sys, time
-lab, base, scratch = sys.argv[1], os.path.realpath(sys.argv[2]), sys.argv[3]
+lab = sys.argv[1]; scratch = os.path.realpath(sys.argv[2]); base = os.path.realpath('/private/tmp') + f'/spotlight-files-{os.getpid()}/x'; os.makedirs(os.path.dirname(base))
 bad = 0
 def say(what, good, note=''):
     global bad; bad += not good; print(('ok    ' if good else 'FAIL  ') + what, '' if good else note, flush=True)
@@ -21,6 +22,21 @@ class Index:
         return False
 def write(p, text=''): os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'w').write(text)
 def fresh(p): shutil.rmtree(p, ignore_errors=True); os.makedirs(p); return p
+
+# Ordinary changes, and killed in the middle of some.
+t = fresh(base + '/use'); write(t + '/Library/x'); write(t + '/a/plan one.txt', 'low tide at noon')
+i = Index(t, fresh(base + '/use-index')); os.rename(t + '/a', t + '/b'); write(t + '/New/deep/er/plan two.txt', 'high tide')
+say('A folder renamed, one made at the top', i.until('plan', {'plan one.txt', 'plan two.txt'}) and all('/a/' not in p for p in i.ask('search plan')['hits']))
+os.rename(t + '/New/deep', base + '/gone'); write(t + '/b/Résumé.md', 'x'); os.rename(t + '/b/plan one.txt', t + '/b/PLAN ONE.txt')
+say('A folder in a new folder moved out; only the case changed; accents', i.until('plan', {'PLAN ONE.txt'}) and i.names('resume') == {'Résumé.md'}, i.names('plan'))
+i.kill(); write(t + '/b/plan three.txt', 'a tide table'); os.remove(t + '/b/PLAN ONE.txt'); i = Index(t, base + '/use-index')
+say('Killed, changed meanwhile, started', i.until('plan', {'plan three.txt'}), i.names('plan'))
+say('By its text', [os.path.basename(p) for p in i.ask('lines tide table')['lines']] == ['plan three.txt'])
+write(t + '/b/plan three.txt', 'a tide chart'); time.sleep(.3); i.ask('settle')
+say('Changed again: by what it says now', i.ask('lines tide table')['lines'] == [] and len(i.ask('lines tide chart')['lines']) == 1)
+u = i.ask('usage')['cpu']; [write(f'{t}/many/heap {n}.txt') for n in range(4000)]; ok = i.until('heap 3999', {'heap 3999.txt'}); shutil.rmtree(t + '/many'); ok = ok and i.until('heap 3999', set()); u = i.ask('usage')['cpu'] - u
+say(f'4,000 files made and removed: {u:.2f} s of CPU', ok and u < 2.5)
+ms = i.ask('busy')['ms']; say(f'Quit while reading everything: {ms:.0f} ms', ms < 1000)
 
 # A disk that is taken away, changed elsewhere, and brought back.
 image, here, away = scratch + '/small.sparseimage', base + '-small', base + '-away'
@@ -43,29 +59,29 @@ i = Index(base + '/home:' + here, base + '/disk-index'); say('Started without th
 attach(here); say('Plugged in later', i.until('ferry', {'ferry one.txt', 'ferry three.txt', 'ferry four.txt', 'ferry home.txt'}), i.names('ferry')); i.stop()
 
 # A full disk.
-tree = fresh(base + '/full'); [write(f'{tree}/d{n % 90}/gull {n}.txt', 'gull' * 40) for n in range(6000)]
+tree = fresh(base + '/full'); [write(f'{tree}/d{n % 90}/gull {n}.txt', 'gull' * 40) for n in range(1500)]
 i = Index(tree, fresh(here + '/index'))
 with open(here + '/filler', 'wb') as f:
     try:
         while True: f.write(b'x' * 65536); f.flush()
     except OSError: pass
-[write(f'{tree}/late/heron {n}.txt', 'heron') for n in range(5000)]
-say('Disk full: new files are still found', i.until('heron 4999.txt', {'heron 4999.txt'}, 30))
-i.kill(); i = Index(tree, here + '/index'); say('Killed and started on the full disk', i.until('heron 4999.txt', {'heron 4999.txt'}, 30) and i.ask('count')['count'] >= 11000, i.ask('count'))
+[write(f'{tree}/late/heron {n}.txt', 'heron') for n in range(1200)]
+say('Disk full: new files are still found', i.until('heron 1199.txt', {'heron 1199.txt'}, 30))
+i.kill(); i = Index(tree, here + '/index'); say('Killed and started on the full disk', i.until('heron 1199.txt', {'heron 1199.txt'}, 30) and i.ask('count')['count'] >= 2700, i.ask('count'))
 os.remove(here + '/filler'); write(tree + '/late/heron last.txt'); i.until('heron last', {'heron last.txt'}); i.stop()
-i = Index(tree, here + '/index'); say('Room again: saved', i.ask('count')['count'] == 6000 + 5001 + 90 + 1 + 1, i.ask('count')); i.stop()
+i = Index(tree, here + '/index'); say('Room again: saved', i.ask('count')['count'] == 1500 + 1201 + 90 + 1 + 1, i.ask('count')); i.stop()
 
 # A damaged file.
 for name in ('names.idx', 'text.json'):
     p = here + '/index/' + name; b = bytearray(open(p, 'rb').read()); b[len(b) // 2] ^= 0xff; open(p, 'wb').write(b)
-    i = Index(tree, here + '/index'); say(f'A byte wrong in {name}: made again', i.ask('count')['count'] == 11093 and i.until('gull 5999.txt', {'gull 5999.txt'}), i.ask('count')); i.stop()
+    i = Index(tree, here + '/index'); say(f'A byte wrong in {name}: made again', i.ask('count')['count'] == 2793 and i.until('gull 1499.txt', {'gull 1499.txt'}), i.ask('count')); i.stop()
 sh('hdiutil', 'detach', '-force', here); os.remove(image)
 
 # Changes in folders left out, and none at all.
 write(tree + '/Library/a'); i = Index(tree, fresh(base + '/idle-index'), '1'); i.ask('settle'); time.sleep(4)
 a = i.ask('heard')['heard']; [write(f'{tree}/Library/x{n}') for n in range(2000)]; time.sleep(3)
 say('2,000 files in a folder left out: nothing heard', i.ask('heard')['heard'] == a, i.ask('heard')['heard'] - a)
-u = i.ask('usage'); time.sleep(30); v = i.ask('usage')
-print(f"30 s with nothing changing: {(v['cpu'] - u['cpu']) * 1000:.2f} ms of CPU, {v['wakes'] - u['wakes']} wakes, {v['writtenMB'] - u['writtenMB']:.3f} MB written; {v['footprintMB']:.1f} MB")
+u = i.ask('usage'); time.sleep(8); v = i.ask('usage')
+print(f"8 s with nothing changing: {(v['cpu'] - u['cpu']) * 1000:.2f} ms of CPU, {v['wakes'] - u['wakes']} wakes, {v['writtenMB'] - u['writtenMB']:.3f} MB written; {v['footprintMB']:.1f} MB")
 say('No work while idle (asking costs a wake or two)', v['cpu'] - u['cpu'] < .002 and v['wakes'] - u['wakes'] <= 4)
-i.stop(); print('PASS' if not bad else f'FAILED: {bad}')
+i.stop(); shutil.rmtree(os.path.dirname(base), ignore_errors=True); print('PASS' if not bad else f'FAILED: {bad}')

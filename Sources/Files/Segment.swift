@@ -180,7 +180,7 @@ final class Segment: @unchecked Sendable {
     private static let pairs = 1 << 22
 
     /// Reads files, several at once, into as many segments as they take. `next` gives each its name.
-    static func build(_ files: [Walk.File], reader: Text.Reader, next: () -> URL, progress: (Int) -> Void) throws -> [Segment] {
+    static func build(_ files: [Walk.File], reader: Text.Reader, next: () -> URL, cancelled: () -> Bool) throws -> [Segment] {
         var made: [Segment] = [], pairs: [UInt64] = [], table = Table()
         pairs.reserveCapacity(min(Self.pairs * 5 / 4, files.count * 2048 + 1024))
         func flush() throws {
@@ -209,6 +209,7 @@ final class Segment: @unchecked Sendable {
         var texts: [String: String] = [:]
         var waiting = files.filter { TextKinds.kind(name: ($0.path as NSString).lastPathComponent, size: $0.size) == true }.map(\.path)[...]
         for start in stride(from: 0, to: files.count, by: group) {
+            if cancelled() { throw CancellationError() }
             let batch = Array(files[start..<min(files.count, start + group)])
             let documents = batch.indices.filter { TextKinds.kind(name: (batch[$0].path as NSString).lastPathComponent, size: batch[$0].size) == true }
             var kept: [Int: String] = [:]
@@ -252,7 +253,6 @@ final class Segment: @unchecked Sendable {
                 if let kept = read.kept { kept.withUnsafeBufferPointer { table.add(path, modified: modified, stamp: file.stamp, kept: $0) } } else { table.add(path, modified: modified, stamp: file.stamp, kept: nil) }
             }
             if pairs.count >= Self.pairs || table.text.count > 1 << 30 { try flush() }
-            progress(start + batch.count)
         }
         try flush()
         return made

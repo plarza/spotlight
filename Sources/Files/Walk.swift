@@ -100,7 +100,8 @@ enum Walk {
     }
 
     /// `see` is told of every file, by any of the threads.
-    static func all(_ scope: Scope, threads: Int, progress: @escaping @Sendable (Int) -> Void, see: @escaping @Sendable (File) -> Void) -> Names.Columns {
+    static func all(_ scope: Scope, threads: Int, progress: @escaping @Sendable (Int) -> Void,
+                    cancelled: @escaping @Sendable () -> Bool, see: @escaping @Sendable (File) -> Void) -> Names.Columns {
         struct State { var columns = Names.Columns(); var queue: [(UInt32, String)] = []; var busy = 0; var told = 0 }
         let state = Mutex(State()), more = Condition()
         state.withLock { state in
@@ -120,6 +121,7 @@ enum Walk {
                 while true {
                     let seen = more.count
                     let (next, done) = state.withLock { state -> ((UInt32, String)?, Bool) in
+                        if cancelled() { state.queue = [] }
                         guard let next = state.queue.popLast() else { return (nil, state.busy == 0) }
                         state.busy += 1
                         return (next, false)

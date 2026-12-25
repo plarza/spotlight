@@ -128,7 +128,8 @@ enum Check {
         for cut in stride(from: 0, to: whole.count, by: max(1, whole.count / 97)) {
             try! whole.prefix(cut).write(to: file)
             let lines = whole.prefix(cut).filter { $0 == 10 }.count
-            good = good && ClipLog(folder).load().count == lines
+            // One more when only its line break was cut.
+            good = good && (lines...lines + 1).contains(ClipLog(folder).load().count)
         }
         expect("Cut off at 97 places: only the line cut is lost", good)
         try! whole.write(to: file)

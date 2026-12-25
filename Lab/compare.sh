@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.."; L=$1 OLD=$2 M=$3 O=$4 T=${5:-3}; mkdir -p "$O" "$M/old"; echo > "$O/none.txt"
 o() { SPOTLIGHT_LAB=$O/olddata Lab/quiet.sh "$OLD" --lab "$@" 2>/dev/null; }
 load() { uptime | sed 's/.*averages*: //'; }
-for n in 65536 262144 1048576; do
+for n in ${SIZES:-65536 262144 1048576}; do
   for i in $(seq $T); do
     rm -f "$M/old/$n".*; echo "build old $n load $(load) $(o text $M/t$n $M/old/$n.idx $M/old/$n.text | tail -1)"
     rm -rf "$M/new$n";   echo "build new $n load $(load) $($L text $M/t$n $M/new$n $O/none.txt 0 | head -1)"

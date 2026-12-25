@@ -9,7 +9,7 @@
 One search for apps, System Settings panes, every command and every setting. It reads what you
 type before matching names: sums, units, money at live rates, time zones, dates, definitions,
 colours and emoji, chained, so `100 usd in yen * 10` works. Your files come from its own
-memory-mapped index, by name and by the text inside them. It also brings clipboard history, a ⌘Tab
+index, by name and by the text inside them, right the moment they change. It also brings clipboard history, a ⌘Tab
 that lists every window on every Space, window snapping, instant Space switching, Dock previews,
 area screenshots as WebP, text capture, a colour picker and Keep Awake. Every command can have a
 global shortcut. The full list is in [docs/features.md](docs/features.md).
@@ -42,14 +42,14 @@ Needs macOS 27 and Xcode 27.2 (Swift 6.4).
 
 ```sh
 ./build.sh                                     # build/Spotlight.app
-build/Spotlight.app/Contents/MacOS/Spotlight --query "5 mi in km"   # the real search, no window
-build/Spotlight.app/Contents/MacOS/Spotlight --bench                # search, index and drawing times
-Scripts/showcase.sh                            # docs/showcase.webp
-Tests/calculator.sh                            # each takes about a minute, most of it the build
-Tests/contents.sh
-Tests/watch.sh
+Lab/build.sh                                   # what the checks below run: a test copy, and the index alone
+Lab/quiet.sh . --check                         # copying, the clipboard and what it leaves out, the import, menus
+Lab/quiet.sh . --query "5 mi in km"            # the real search, no window
+Tests/calculator.sh
+python3 Tests/files.py .build/out/Products/Release/files-lab .build   # the file index, a minute, on a small disk image
+Lab/shots.sh <folder> dark --ask "define run" "@clipboard"            # pictures, off every display
 Tests/switcher.sh                              # 20 s, with helper windows on screen
 ```
 
-`--bench` reads your settings, history and index and writes none of them. `--bench --render
-<folder>` draws every launcher screen off screen.
+Only the installed app uses your data, your clipboard and your keys. Any other copy refuses to start without a folder of
+its own (`SPOTLIGHT_LAB`), has a clipboard of its own and can't become the active app.

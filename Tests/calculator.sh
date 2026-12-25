@@ -1,14 +1,14 @@
 #!/bin/bash
-# The calculator, end to end: builds the app and asks it what the launcher
+# The calculator, end to end: asks a built copy what the launcher
 # shows for each search. Names that look like a unit and a number ("t3",
-# "m3") are names, and a unit's power belongs to the unit alone. Takes about
-# a minute, most of it the build.
+# "m3") are names, and a unit's power belongs to the unit alone. Takes a few
+# seconds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-APP="${1:-$(./build.sh | tail -1)}"
+# After Lab/build.sh: a test copy, which can't take the keyboard.
 
 fail() { echo "FAIL: $1"; exit 1; }
-answer() { "$APP/Contents/MacOS/Spotlight" --query "$1" | awk 'NR == 2 && /^    = / { sub(/^    = /, ""); sub(/    \(.*/, ""); print }'; }
+answer() { Lab/quiet.sh . --query "$1" | awk 'NR == 2 && /^    = / { sub(/^    = /, ""); sub(/    \(.*/, ""); print }'; }
 expect() { local got; got="$(answer "$1")"; [ "$got" = "$2" ] || fail "“${1}” should be “${2}”, got “${got}”"; }
 none() { local got; got="$(answer "$1")"; [ -z "$got" ] || fail "“${1}” should not be answered, got “${got}”"; }
 

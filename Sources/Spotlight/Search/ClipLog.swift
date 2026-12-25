@@ -66,7 +66,9 @@ nonisolated final class ClipLog: Sendable {
             state.withLock { state in
                 for id in ids { state.live[id] = nil; append(Line(gone: id), &state) }
             }
-            forgetOld()
+            // What is past the limits may stay in the old file for the eight days it is there to go back to.
+            let old = file.deletingLastPathComponent().appendingPathComponent("history.json")
+            if let date = (try? FileManager.default.attributesOfItem(atPath: old.path))?[.modificationDate] as? Date, date.timeIntervalSinceNow < -8 * 86400 { forgetOld() }
         }
     }
 

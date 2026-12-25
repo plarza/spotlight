@@ -1,6 +1,7 @@
 # How Spotlight is put together
 
 ```
+Sources/Files       the file index, with no AppKit in it; Sources/CFiles its two inner loops
 Sources/Private     declarations for system calls the SDK leaves out
 Sources/Spotlight
   App/              the entry point, the menu bar, the feature list,
@@ -10,8 +11,7 @@ Sources/Spotlight
   Launcher/         the panel, its model and views, the root search, the
                     other screens and settings, ranking and memory
   Search/           what the launcher searches: apps and Settings panes,
-                    calculator, dictionary, emoji, clipboard, file index,
-                    uninstaller
+                    calculator, dictionary, emoji, clipboard, uninstaller
   Windows/          the window watcher, the window server, switcher, Dock,
                     window management, quit on close, focus follows mouse
   Input/            Spaces, scrolling, mouse acceleration
@@ -43,22 +43,46 @@ window watcher, and the input taps, each on a thread of its own.
 One accessibility observer per app, on one thread, serves the switcher's
 history, its cards and quit on close.
 
+## Rows
+
+A result is a plain row unless it brings its own: a `RichRow` is a type that is its data and its view, and what VoiceOver
+says of it. The list gives it the highlight, the pointer, the keys, ⌘K and its height, worked out once for each value.
+`Answer`, `DefinitionRow` and `FoundRow` are the ones there are. All rows share one column for pictures (32 pt) and one for
+text.
+
+A definition is read from the dictionary's own XML (`EntryReader`), which marks the word, how it is said, its senses,
+translations and examples. An entry without those marks is a title and text.
+
+## Files
+
+`FilesIndex` walks the folders once, with a system call that answers for hundreds of files at a time. The names lie in one
+file, a folder's together and sorted, mapped into memory. A search looks at every name, 64 bytes at a time, on several
+cores. Names that came since are kept after the file's, and all is written as a new file when enough has changed.
+
+What the system tells of changes (FSEvents) is a hint of where to look: each path is looked up again. A folder is watched
+before it is read, and a watch is never replaced, only added to, so nothing falls in between. The system's record of past
+events has holes, so it isn't used: at launch the saved index is searched at once and checked against the disk behind it.
+
+The text in files is a list of files for every three letters, in segments that are written once. A changed file is read
+directly until 128 have changed, which then make a segment; segments are merged as they gather.
+
+## Clipboard
+
+`~/Library/Application Support/Spotlight/Clipboard`: `clips.log`, one line for each change, with the pictures and very long
+texts beside it. Readable by you alone, not encrypted beyond FileVault. Deleting writes the file again without the clip at
+once. Never kept: what is marked concealed, transient or generated, what password managers mark as theirs, copies from
+other devices, and apps you list.
+
 ## Command line and checks
 
 `Spotlight --query "5 mi in km"
 "define serendipity"` prints what the launcher shows for each search and
 exits: the real search, end to end, without the window, including what
-arrives later (files, definitions, rates). `Spotlight --bench` times the
-search, the file index (built from /System/Library and /usr/share, the same
-on every Mac with the same macOS) and the drawing, and
-reports the memory and CPU they took; run it on two builds to see what a
-change did. It reads your settings, history and file index and writes none
-of them. `--bench --render
-<folder>` saves pictures of the launcher's screens, drawn off screen;
-`--bench --ocr <picture>` times reading the text in a picture;
-`--bench --webp <file> [<picture>]` times encoding the picture (or else a
-screenshot of the main display) lossless and at 80%, and writes both; `--bench --contents <folder> <queries>…` indexes a
-folder on its own and prints what the Files screen finds for each query.
+arrives later (files, definitions, rates). `--check` checks what can be
+checked without a screen, `--answers` prints what searches give, to set beside
+another version's, and `--bench` times the search and the drawing. They run in
+a test copy (`Lab/quiet.sh`), never in the installed app. The file index has a
+command line of its own, `files-lab`.
 
 `Tests/switcher.sh` checks the switcher's order end to end: it builds the
 app, which opens real windows in two helper apps, brings them forward,
@@ -66,21 +90,12 @@ switches, minimizes and hides them, and checks after each step that ⌘Tab
 lists them as Windows' Alt-Tab would. It takes about 20 seconds, with the
 helper windows on screen.
 
-`Tests/contents.sh` checks file search by text end to end: it builds the
-app, writes a folder of text, Markdown, Word, RTF and PDF files and the kinds
-that must be left out, has the app index it and checks what each search
-finds. It takes about a minute, most of it the build.
+`Tests/files.py` checks the file index: ordinary changes, a kill, a disk that
+goes away, a full disk, a damaged file, many changes at once, and idling.
 
 `Tests/calculator.sh` checks the calculator end to end: it builds the app
 and checks what each search answers, and that names like `t3` and `m3` are
 left alone. It takes about a minute, most of it the build.
-
-`Tests/watch.sh` checks the file index's watch end to end: it builds the
-app, which indexes and watches a folder with a hidden folder and an ignored
-one in it, then makes files there from another process. What's added (deep
-down, at the top, in a folder made since) is found, what's removed goes, and
-nothing written in the hidden and ignored folders reaches the app. It takes
-about a minute, most of it the build.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
 emoji list and CLDR's English keywords; see the script for the sources.
