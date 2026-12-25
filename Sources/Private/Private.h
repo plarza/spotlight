@@ -66,6 +66,15 @@ uint64_t SPHIDEventGetSenderID(CFTypeRef event) __asm("_IOHIDEventGetSenderID");
 bool CoreDockGetAutoHideEnabled(void);
 void CoreDockSetAutoHideEnabled(bool enabled);
 
+// MARK: Dictionaries, with the structure of their entries
+
+/// The dictionaries switched on in Dictionary's settings, in their order there.
+CFArrayRef _Nullable DCSGetActiveDictionaries(void);
+CFStringRef _Nullable DCSDictionaryGetName(CFTypeRef dictionary);
+CFArrayRef _Nullable DCSCopyRecordsForSearchString(CFTypeRef dictionary, CFStringRef text, const void *_Nullable method, const void *_Nullable limit) CF_RETURNS_RETAINED;
+/// Style 0 is the entry as XML.
+CFStringRef _Nullable DCSRecordCopyData(CFTypeRef record, long style) CF_RETURNS_RETAINED;
+
 CF_ASSUME_NONNULL_END
 
 #endif

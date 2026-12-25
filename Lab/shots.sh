@@ -1,0 +1,4 @@
+#!/bin/bash
+# Pictures of the launcher far off every display: Lab/shots.sh <folder> <light|dark> <--words … or nothing>
+cd "$(dirname "$0")/.."; folder=$1 look=$2; shift 2
+exec Lab/quiet.sh . --bench --review "$folder" --look "$look" "$@"

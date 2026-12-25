@@ -1,26 +1,63 @@
 import AppKit
 import CoreServices
+import Private
 import Synchronization
 
-/// Word definitions from the Mac's own dictionaries, looked up off the main
-/// thread and kept for the searches that follow.
+/// Word definitions from the Mac's own dictionaries, looked up off the main thread and kept for the searches that
+/// follow. The structure of each entry is read (`EntryReader`), not its text run together.
 nonisolated enum Definitions {
-    struct Entry: Sendable {
+    /// What the dictionaries say about a word: every entry, those of the first dictionary first.
+    struct Page: Sendable, Hashable {
         let word: String
-        let pronunciation: String?
-        /// The first sense, short: for the answer in the launcher.
-        let summary: String
-        /// The whole entry, laid out.
-        let blocks: [Block]
-        let raw: String
+        let entries: [Entry]
+
+        /// The word's entries in the first dictionary that has it, without the phrases it is in: what a row shows.
+        var first: [Entry] { entries.filter { $0.source == entries[0].source && $0.word.lowercased() == word.lowercased() } }
+
+        /// The first sense in a line.
+        var summary: String { entries.lazy.flatMap(\.groups).flatMap(\.senses).first { !$0.text.isEmpty }?.text ?? word }
+
+        /// The whole of it as clean text, to copy.
+        var plain: String { first.map(\.plain).joined(separator: "\n\n") }
     }
 
-    enum Block: Sendable {
-        case heading(String)
-        case sense(number: String?, text: String)
-        case subsense(String)
-        case section(title: String, text: String)
+    struct Entry: Sendable, Hashable {
+        var word = ""
+        var pronunciation: String?
+        /// The dictionary's name.
+        var source = ""
+        var groups: [Group] = []
+        /// Phrases, origin, usage.
+        var sections: [Section] = []
+        var isEmpty: Bool { groups.allSatisfy(\.senses.isEmpty) }
     }
+
+    /// The senses of one part of speech.
+    struct Group: Sendable, Hashable {
+        var part = ""
+        /// "went, gone"; "mass noun".
+        var note = ""
+        var senses: [Sense] = []
+    }
+
+    struct Sense: Sendable, Hashable {
+        var number = ""
+        /// "formal", "Computing".
+        var labels: [String] = []
+        /// Which meaning of the word is translated: "maatila".
+        var hint = ""
+        /// The definition, the translations or the synonyms.
+        var text = ""
+        var examples: [Example] = []
+        var senses: [Sense] = []
+    }
+
+    struct Example: Sendable, Hashable {
+        var text = ""
+        var translation = ""
+    }
+
+    struct Section: Sendable, Hashable { let title: String, text: String }
 
     /// The word a query is asking about: "define serendipity",
     /// "serendipity meaning", "what does serendipity mean", "def x".
@@ -56,7 +93,7 @@ nonisolated enum Definitions {
     /// Words looked up, with what was found (nil: no entry), and close
     /// spellings for words with none; the oldest go first past a few hundred.
     private struct Cache {
-        var entries: [String: Entry?] = [:]
+        var entries: [String: Page?] = [:]
         var guesses: [String: [String]] = [:]
         var order: [String] = []
     }
@@ -66,7 +103,7 @@ nonisolated enum Definitions {
     private static let dictionary = Mutex(())
 
     /// What is known about a word: nil if it has not been looked up yet.
-    static func known(_ word: String) -> Entry?? { cache.withLock { $0.entries[word.lowercased()] } }
+    static func known(_ word: String) -> Page?? { cache.withLock { $0.entries[word.lowercased()] } }
 
     /// The close spellings that have entries, for a word with none; nil
     /// until they have been looked up.
@@ -74,15 +111,13 @@ nonisolated enum Definitions {
         cache.withLock { cache in cache.guesses[word.lowercased()].map { $0.filter { cache.entries[$0.lowercased()] != nil } } }
     }
 
-    /// The entry, looked up now if it is not known.
-    static func lookup(_ word: String) -> Entry? {
+    /// The page, looked up now if it is not known.
+    static func lookup(_ word: String) -> Page? {
         if let known = known(word) { return known }
-        let range = CFRange(location: 0, length: (word as NSString).length)
-        let text = dictionary.withLock { _ in DCSCopyTextDefinition(nil, word as CFString, range)?.takeRetainedValue() as String? }
-        let entry = text.map { parse($0, word: word) }
+        let page = dictionary.withLock { _ in read(word) }
         cache.withLock { cache in
             let key = word.lowercased()
-            if cache.entries.updateValue(entry, forKey: key) == nil { cache.order.append(key) }
+            if cache.entries.updateValue(page, forKey: key) == nil { cache.order.append(key) }
             if cache.order.count > 400 {
                 for old in cache.order.prefix(100) {
                     cache.entries[old] = nil
@@ -91,7 +126,30 @@ nonisolated enum Definitions {
                 cache.order.removeFirst(100)
             }
         }
-        return entry
+        return page
+    }
+
+    private static func read(_ word: String) -> Page? {
+        var entries: [Entry] = []
+        for dictionary in DCSGetActiveDictionaries()?.takeUnretainedValue() as? [AnyObject] ?? [] {
+            let source = DCSDictionaryGetName(dictionary)?.takeUnretainedValue() as String? ?? ""
+            // A test can look at one dictionary alone.
+            if !Store.isInstalled, let only = ProcessInfo.processInfo.environment["SPOTLIGHT_LAB_DICTIONARY"], !source.contains(only) { continue }
+            let records = DCSCopyRecordsForSearchString(dictionary, word as CFString, nil, nil) as? [AnyObject] ?? []
+            let found = records.compactMap { record in
+                (DCSRecordCopyData(record, 0) as String?).flatMap { EntryReader.read($0, source: source) }
+            }
+            // The word itself, then what it is a form of ("went"), then phrases with it; "see go" only if that is all.
+            func order(_ entry: Entry) -> Int { (entry.isReference ? 4 : 0) + (entry.word.lowercased() == word.lowercased() ? 0 : entry.word.contains(" ") ? 2 : 1) }
+            entries += found.enumerated().sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }.map(\.element)
+        }
+        if entries.isEmpty {
+            // Another kind of dictionary, or none: whatever the system answers, as it is.
+            let range = CFRange(location: 0, length: (word as NSString).length)
+            guard let text = DCSCopyTextDefinition(nil, word as CFString, range)?.takeRetainedValue() as String? else { return nil }
+            entries = [Entry(word: word, groups: [Group(senses: [Sense(text: text.trimmed)])])]
+        }
+        return Page(word: entries[0].word, entries: entries)
     }
 
     /// Looks the words up, and for `suggesting` (a word asked about) with no
@@ -110,104 +168,29 @@ nonisolated enum Definitions {
         return Array((NSSpellChecker.shared.guesses(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0) ?? []).prefix(6))
     }
 
-    private static let partsOfSpeech = [
-        "noun", "verb", "adjective", "adverb", "pronoun", "preposition", "conjunction", "exclamation", "abbreviation",
-        "prefix", "suffix", "determiner", "symbol", "combining form", "contraction", "plural noun", "modal verb", "interjection",
-    ]
-    private static let sectionTitles = ["ORIGIN", "PHRASES", "PHRASAL VERBS", "DERIVATIVES", "USAGE", "NOTE", "SYNONYMS"]
-    /// A part of speech at the start or after a full stop: where a new
-    /// part of the entry begins.
-    nonisolated(unsafe) private static let partOfSpeech = try! Regex("(?:^|[.)\\]] )(" + partsOfSpeech.joined(separator: "|") + ")(?= )", as: (Substring, Substring).self)
-    /// A numbered sense: " 1 ", " 2 " before its text. Regex is not marked
-    /// Sendable, but matching does not change it.
-    nonisolated(unsafe) private static let sense = /(?:^| )(\d{1,2}) (?=[\[(a-zA-Z])/
-    /// The labels a sense starts with: "[mass noun]".
-    nonisolated(unsafe) private static let labels = /^(\[[^\]]*\]\s*)+/
-
-    private static func parse(_ raw: String, word: String) -> Entry {
-        var text = raw
-        var headword = word
-        var pronunciation: String?
-        // "word | pronunciation | rest"
-        let pieces = raw.components(separatedBy: " | ")
-        if pieces.count >= 3, pieces[0].count < 60 {
-            headword = pieces[0]
-            pronunciation = pieces[1]
-            text = pieces.dropFirst(2).joined(separator: " | ")
-        } else if let bar = raw.range(of: " | "), raw.distance(from: raw.startIndex, to: bar.lowerBound) < 60 {
-            headword = String(raw[..<bar.lowerBound])
-            text = String(raw[bar.upperBound...])
-        }
-
-        // Cut off the trailing sections first.
-        var sections: [(String, String)] = []
-        for title in sectionTitles.reversed() {
-            if let range = text.range(of: " \(title) ", options: .backwards) ?? (text.hasPrefix(title + " ") ? text.range(of: title + " ") : nil) {
-                sections.insert((title.capitalized, String(text[range.upperBound...]).trimmed), at: 0)
-                text = String(text[..<range.lowerBound])
-            }
-        }
-
-        var blocks: [Block] = []
-        // Split on parts of speech at the start or after a full stop.
-        var cuts = text.matches(of: partOfSpeech).map { $0.output.1.startIndex }
-        if cuts.first != text.startIndex { cuts.insert(text.startIndex, at: 0) }
-        let chunks = cuts.indices.map { i in String(text[cuts[i]..<(i + 1 < cuts.count ? cuts[i + 1] : text.endIndex)]).trimmed }
-            .filter { !$0.isEmpty }
-        var summary = ""
-        for chunk in chunks {
-            var body = chunk
-            if let pos = partsOfSpeech.first(where: { chunk.hasPrefix($0 + " ") }) {
-                // The part of speech and its grammar note: "verb (runs) (, running)".
-                let rest = String(chunk.dropFirst(pos.count)).trimmed
-                var note = ""
-                var remainder = Substring(rest)
-                while remainder.hasPrefix("(") || remainder.hasPrefix("[") {
-                    let close: Character = remainder.first == "(" ? ")" : "]"
-                    guard let end = remainder.firstIndex(of: close) else { break }
-                    note += remainder[...end] + " "
-                    remainder = remainder[remainder.index(after: end)...].drop { $0 == " " }
-                }
-                blocks.append(.heading(note.isEmpty ? pos : "\(pos)  \(note.trimmed)"))
-                body = String(remainder)
-            }
-            // Numbered senses: " 1 ", " 2 " at the start of a sense.
-            let senses = body.split(on: sense)
-            for sense in senses {
-                let parts = sense.text.components(separatedBy: " • ")
-                guard let first = parts.first?.trimmed, !first.isEmpty else { continue }
-                blocks.append(.sense(number: sense.number, text: first))
-                if summary.isEmpty { summary = first }
-                for sub in parts.dropFirst() where !sub.trimmed.isEmpty { blocks.append(.subsense(sub.trimmed)) }
-            }
-        }
-        for (title, body) in sections { blocks.append(.section(title: title, text: body)) }
-        if summary.isEmpty { summary = text }
-        // The summary without its examples: up to the first colon.
-        var short = summary
-        if let colon = short.range(of: ": ") { short = String(short[..<colon.lowerBound]) }
-        short = short.replacing(labels, with: "")
-        return Entry(word: headword, pronunciation: pronunciation, summary: short, blocks: blocks, raw: raw)
-    }
-
     static func openInDictionary(_ word: String) {
         let escaped = word.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? word
         if let url = URL(string: "dict://\(escaped)") { NSWorkspace.shared.open(url) }
     }
 }
 
-private nonisolated extension String {
-    /// Pieces between matches, each with the number the match captured.
-    func split(on regex: Regex<(Substring, Substring)>) -> [(number: String?, text: String)] {
-        let matches = self.matches(of: regex)
-        guard let first = matches.first else { return [(nil, self)] }
-        var result: [(String?, String)] = []
-        let head = String(self[..<first.range.lowerBound]).trimmed
-        if !head.isEmpty { result.append((nil, head)) }
-        for (i, match) in matches.enumerated() {
-            let end = i + 1 < matches.count ? matches[i + 1].range.lowerBound : endIndex
-            result.append((String(match.output.1), String(self[match.range.upperBound..<end]).trimmed))
+nonisolated extension Definitions.Entry {
+    var isReference: Bool { groups.flatMap(\.senses).allSatisfy { $0.text.hasPrefix("see ") || $0.text.hasPrefix("→") } }
+
+    var plain: String {
+        var lines = [word + (pronunciation.map { "  |\($0)|" } ?? "")]
+        func write(_ sense: Definitions.Sense, _ inset: String) {
+            let labels = sense.labels.isEmpty ? "" : "(" + sense.labels.joined(separator: ", ") + ") "
+            let hint = sense.hint.isEmpty ? "" : sense.hint + ": "
+            if !sense.text.isEmpty { lines.append(inset + (sense.number.isEmpty ? "" : sense.number + ". ") + labels + hint + sense.text) }
+            for example in sense.examples { lines.append(inset + "   " + example.text + (example.translation.isEmpty ? "" : " – " + example.translation)) }
+            for sub in sense.senses { write(sub, inset + "   ") }
         }
-        return result
+        for group in groups {
+            if !group.part.isEmpty { lines.append(group.part + (group.note.isEmpty ? "" : " (\(group.note))")) }
+            for sense in group.senses { write(sense, "") }
+        }
+        for section in sections { lines += ["", section.title, section.text] }
+        return lines.joined(separator: "\n")
     }
 }
