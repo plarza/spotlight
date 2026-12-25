@@ -1,4 +1,5 @@
 import AppKit
+import AzaSystem
 import ServiceManagement
 import SwiftUI
 
@@ -61,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SystemShortcuts.recover()
         Dock.recover()
         MouseAcceleration.recover()
+
+        // Spotlight's own shortcuts would otherwise fire instead of being recorded.
+        KeyShortcut.recording = { Hotkeys.shared.isPaused = $0 }
 
         // Elements an app hands back (its windows, their buttons) do not
         // inherit the app element's timeout: without this, one question to a

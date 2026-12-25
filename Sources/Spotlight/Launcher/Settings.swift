@@ -340,16 +340,13 @@ enum Settings {
         let keys = Binding<KeyShortcut?> {
             _ = PrefChanges.shared.count
             return (Pref.store.string(forKey: key).map { Shortcut(rawValue: $0) } ?? standard)?.keys
-        } set: { Pref.store.set($0.map { Shortcut($0).rawValue } ?? "", forKey: key) }
-        var entry = SettingEntry(id: id, section: section, standard: standard) {
-            Setting.shortcut(title, symbol: symbol, keys).detail(detail).words("shortcut", "hotkey", "key").id(id)
+        } set: {
+            Pref.store.set($0.map { Shortcut($0).rawValue } ?? "", forKey: key)
+            Commands.syncShortcuts()
         }
-        // AzaUI's own can't record a combination in use, and takes a bare letter from every app.
-        entry.drawn = {
-            Setting.own(title) { ShortcutRow(title: title, detail: detail, symbol: symbol, keys: keys, standard: standard, needsModifier: id == "switcher.keys") }
-                .detail(detail).words("shortcut", "hotkey", "key").id(id)
+        return SettingEntry(id: id, section: section, standard: standard) {
+            Setting.shortcut(title, symbol: symbol, keys, standard: standard?.keys, held: id == "switcher.keys").detail(detail).words("shortcut", "hotkey", "key").id(id)
         }
-        return entry
     }
 
     private static func delay(_ title: String, _ detail: String, _ key: Pref.Key<Double>, _ options: [Double]) -> Setting {
