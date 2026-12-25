@@ -86,13 +86,15 @@ final class RootScreen: Screen {
     func results(for raw: String, filter: String?) -> [ResultSection] { sections(raw.trimmed) }
 
     /// What takes longer: definitions (the Mac's dictionaries), files (the index) and clips, off the main thread; then everything again.
-    func later(for raw: String, filter: String?) async -> [ResultSection]? {
+    func later(for raw: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
         let query = raw.trimmed
         let words = Pref.dictionary.value ? [Definitions.intent(query) ?? (Self.isWord(query) ? query : nil)].compactMap { $0 } : []
         let files = filesWanted(query)
         let clips = Pref.clipboard.value ? Intents.stripped(query, prefixes: Self.clipPrefixes, suffixes: []) : nil
         let unknown = words.filter { Definitions.known($0) == nil }
-        guard !unknown.isEmpty || files != nil || clips != nil else { return nil }
+        let faces = Pref.emoji.value ? Intents.stripped(query, prefixes: [":", "emoji ", "emojis "], suffixes: [" emoji"]).flatMap(\.nonEmpty) : nil
+        guard !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
+        async let emoji = faces == nil ? nil : EmojiCatalog.search(faces!, limit: 8)
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
         async let found = clips == nil ? nil : ClipboardHistory.shared.search(clips!)
         var hits: [Item]?
@@ -107,9 +109,9 @@ final class RootScreen: Screen {
                 + (await said).filter { !paths.contains($0.path) }.prefix(max(4, files.limit - named.count)).map { Items.line($0, typed: files.text) }
         }
         _ = await defined
-        let clipped = await found
+        let clipped = await found, smiles = await emoji
         guard !Task.isCancelled else { return nil }
-        return sections(query, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) })
+        return sections(query, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) }, emoji: smiles.map { (faces!, $0) })
     }
 
     private static let clipPrefixes = ["clip ", "clipboard ", "copied ", "pasteboard ", "paste "]
@@ -124,7 +126,7 @@ final class RootScreen: Screen {
     /// plain search that is not a path, a few, shown unless there is an
     /// answer.
     private func filesWanted(_ query: String) -> (text: String, limit: Int, first: Bool)? {
-        guard Pref.files.value, case .ready = FileIndex.shared.state else { return nil }
+        guard Pref.files.value, FileIndex.shared.isSearchable else { return nil }
         if let files = Intents.stripped(query, prefixes: ["file ", "files ", "find ", "folder "], suffixes: []), !files.isEmpty {
             return (files, 12, true)
         }
@@ -133,7 +135,8 @@ final class RootScreen: Screen {
     }
 
     private func sections(_ query: String, files: ((text: String, limit: Int, first: Bool), [Item])? = nil,
-                          clips: (String, [ClipboardHistory.Clip])? = nil) -> [ResultSection] {
+                          clips: (String, [ClipboardHistory.Clip])? = nil,
+                          emoji: (String, [EmojiCatalog.Emoji])? = nil) -> [ResultSection] {
         guard !query.isEmpty else { return empty() }
         var answers: [Item] = []
         var intents: [Item] = []
@@ -160,9 +163,8 @@ final class RootScreen: Screen {
         if query.hasPrefix("/") || query.hasPrefix("~") { intents += Intents.paths(query) }
 
         // Emoji and clipboard by asking: ":smile", "emoji heart", "clip invoice".
-        if Pref.emoji.value, let words = Intents.stripped(query, prefixes: [":", "emoji ", "emojis "], suffixes: [" emoji"]),
-           !words.isEmpty {
-            let found = EmojiCatalog.search(words, limit: 8).map(Items.emoji)
+        if let (words, emoji) = emoji {
+            let found = emoji.map(Items.emoji)
             if !found.isEmpty {
                 extra.append(ResultSection(title: "Emoji", items: found + [Items.more("All emoji for “\(words)”", symbol: "face.smiling") {
                     .push(EmojiScreen(query: words)) }]))

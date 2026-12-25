@@ -46,7 +46,11 @@ import CoreServices
 
     func scan() {
         let scopes = self.scopes
-        Task { apps = await Self.find(in: scopes) }
+        Task {
+            apps = await Self.find(in: scopes)
+            // Their icons are drawn before the grid of them is opened.
+            Icons.warm(apps.map(\.path) + [Items.Apps.finder, Items.Apps.calculator, Items.Apps.clock, Items.Apps.calendar, Items.Apps.dictionary, Items.Apps.browser])
+        }
     }
 
     /// One rescan for each burst of changes.
@@ -197,8 +201,8 @@ enum RunningApps {
 }
 
 /// The panes of System Settings, opened directly.
-enum SettingsPanes {
-    struct Pane {
+nonisolated enum SettingsPanes {
+    struct Pane: Sendable {
         let id: String
         let name: Fuzzy.Name
         let path: String
@@ -228,7 +232,10 @@ enum SettingsPanes {
         return panes
     }()
 
-    static func open(_ pane: Pane) {
+    /// Reading a hundred bundles takes a while: done before the launcher first opens.
+    static func warm() { Task.detached(priority: .utility) { Icons.warm(all.map(\.path)) } }
+
+    @MainActor static func open(_ pane: Pane) {
         if let url = URL(string: "x-apple.systempreferences:\(pane.id)") { NSWorkspace.shared.open(url) }
     }
 }

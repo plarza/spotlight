@@ -28,7 +28,7 @@ final class ClipboardScreen: Screen {
     }
 
     /// Searching the text of every clip is done off the main thread.
-    func later(for query: String, filter: String?) async -> [ResultSection]? {
+    func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
         guard Pref.clipboard.value, !query.trimmed.isEmpty else { return nil }
         let found = await ClipboardHistory.shared.search(query)
         guard !Task.isCancelled else { return nil }
@@ -75,6 +75,18 @@ final class EmojiScreen: Screen {
 
     init(query: String = "") { initialQuery = query }
 
+    /// What was last found, and as it was shown, while the next search runs.
+    private var found: (query: String, emoji: [EmojiCatalog.Emoji])?
+    private var shown: [ResultSection] = []
+
+    func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
+        guard !query.trimmed.isEmpty, found?.query != query else { return nil }
+        let emoji = await EmojiCatalog.search(query)
+        guard !Task.isCancelled else { return nil }
+        found = (query, emoji)
+        return results(for: query, filter: filter)
+    }
+
     func results(for query: String, filter: String?) -> [ResultSection] {
         let group = filter.flatMap { chip in EmojiCatalog.groups.first { $0.hasPrefix(chip) } }
         let tone = LauncherAction("Change Skin Tone", symbol: "hand.raised", key: .command(kVK_ANSI_T)) {
@@ -89,9 +101,11 @@ final class EmojiScreen: Screen {
             }
         }
         guard query.trimmed.isEmpty else {
-            let found = EmojiCatalog.search(query).filter { group == nil || $0.group == group }
-            return [ResultSection(title: nil, items: items(found))]
+            guard let found, found.query == query else { return shown.isEmpty ? [Items.searching] : shown }
+            shown = [ResultSection(title: nil, items: items(found.emoji.filter { group == nil || $0.group == group }))]
+            return shown
         }
+        shown = []
         let all = EmojiCatalog.all
         if let group { return [ResultSection(title: nil, items: items(all.filter { $0.group == group }))] }
         let byCharacter = Dictionary(all.map { ($0.character, $0) }) { first, _ in first }
@@ -158,31 +172,39 @@ final class FilesScreen: Screen {
         return nil
     }
 
-    func later(for query: String, filter: String?) async -> [ResultSection]? {
+    func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
         guard !query.trimmed.isEmpty, FileIndex.shared.state.count != nil else { return nil }
-        // By name and by what they say, at once.
-        async let named = FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
-        async let said = filter == "Folders" ? [] : FileIndex.shared.findText(query, limit: filter == nil ? 40 : 200)
-        var hits = await named
-        var text = await said
+        // By name and by what they say, at once. The names show first if reading the files takes longer.
+        let reading = Task { filter == "Folders" ? [] : await FileIndex.shared.findText(query, limit: filter == nil ? 40 : 200) }
+        let named = await FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
+        let sooner = Task {
+            guard (try? await Task.sleep(for: .milliseconds(16))) != nil, !Task.isCancelled, !named.isEmpty else { return }
+            partly(sections(named, [], query, filter))
+        }
+        let said = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
+        sooner.cancel()
+        guard !Task.isCancelled else { return nil }
+        shown = sections(named, said, query, filter)
+        return shown
+    }
+
+    private func sections(_ named: [FileIndex.Hit], _ said: [FileIndex.Line], _ query: String, _ filter: String?) -> [ResultSection] {
+        var hits = named, text = said
         if filter == "Folders" {
             hits = hits.filter(\.isDirectory)
         } else if let filter, let kinds = Self.kinds[filter] {
             hits = hits.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
             text = text.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
         }
-        guard !Task.isCancelled else { return nil }
         let names = Set(hits.map(\.path))
         text = text.filter { !names.contains($0.path) }
         let status = status.map { [ResultSection(title: nil, items: [$0])] } ?? []
         guard !hits.isEmpty || !text.isEmpty else {
-            shown = status + [ResultSection(title: nil, items: [Items.note("No files match", symbol: "doc.text.magnifyingglass")])]
-            return shown
+            return status + [ResultSection(title: nil, items: [Items.note("No files match", symbol: "doc.text.magnifyingglass")])]
         }
-        let both = !hits.isEmpty && !text.isEmpty
-        shown = status + [ResultSection(title: both ? "Names" : nil, items: hits.prefix(60).map { Items.file($0.path, modified: $0.modified) }),
-                          ResultSection(title: both ? "Text" : nil, items: text.prefix(40).map { Items.line($0, typed: query.trimmed) })].filter { !$0.items.isEmpty }
-        return shown
+        // Always with their titles: one that came with the text would push the names down.
+        return status + [ResultSection(title: "Names", items: hits.prefix(60).map { Items.file($0.path, modified: $0.modified) }),
+                         ResultSection(title: "Text", items: text.prefix(40).map { Items.line($0, typed: query.trimmed) })].filter { !$0.items.isEmpty }
     }
 }
 
@@ -206,7 +228,7 @@ final class DefinitionScreen: Screen {
         }
     }
 
-    func later(for query: String, filter: String?) async -> [ResultSection]? {
+    func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
         let word = query.trimmed
         guard !word.isEmpty, Definitions.known(word) == nil else { return nil }
         await Definitions.look(up: [word], suggesting: nil)
@@ -233,19 +255,25 @@ final class UninstallScreen: Screen {
     /// Found once, in the background.
     private let scan: Task<[Uninstaller.Leftover], Never>
 
-    func later(for query: String, filter: String?) async -> [ResultSection]? {
-        guard found == nil else { return nil }
+    func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
+        guard found?.allSatisfy({ $0.size != nil }) != true else { return nil }
+        // What there is takes milliseconds to find; how large it all is can take seconds.
         found = await scan.value
+        partly(results(for: query, filter: filter))
+        for (n, leftover) in (found ?? []).enumerated() where !Task.isCancelled {
+            found?[n].size = await Uninstaller.measured(leftover.url)
+        }
+        found = found.map { [$0[0]] + $0.dropFirst().sorted { ($0.size ?? 0) > ($1.size ?? 0) } }
         return results(for: query, filter: filter)
     }
 
     func results(for query: String, filter: String?) -> [ResultSection] {
-        guard let found else { return [ResultSection(title: nil, items: [Items.note("Finding what \(app.name) left on this Mac…", symbol: "hourglass")])] }
+        guard let found else { return [Items.searching] }
         let chosen = found.filter { !excluded.contains($0.id) }
-        let total = chosen.reduce(0) { $0 + $1.size }
-        let size = total.formatted(.byteCount(style: .file))
+        let isMeasured = found.allSatisfy { $0.size != nil }
+        let size = isMeasured ? " (\(chosen.reduce(0) { $0 + ($1.size ?? 0) }.formatted(.byteCount(style: .file))))" : ""
         let app = self.app
-        let go = Item(id: "uninstall:go", title: "Move \(chosen.count) \(chosen.count == 1 ? "item" : "items") to the Trash (\(size))",
+        let go = Item(id: "uninstall:go", title: "Move \(chosen.count) \(chosen.count == 1 ? "item" : "items") to the Trash\(size)",
                       subtitle: "Quits \(app.name) first. Everything can be put back from the Trash.", icon: .file(app.path),
                       actions: [LauncherAction("Uninstall \(app.name)", symbol: "trash", destructive: true) {
             Task {
@@ -268,7 +296,7 @@ final class UninstallScreen: Screen {
             return Item(id: "leftover:" + leftover.id, title: leftover.url.lastPathComponent,
                         subtitle: leftover.url.deletingLastPathComponent().path.abbreviatingTilde,
                         icon: .symbol(included ? "checkmark.circle.fill" : "circle"),
-                        accessory: leftover.size.formatted(.byteCount(style: .file)), actions: actions, learns: false)
+                        accessory: leftover.size?.formatted(.byteCount(style: .file)) ?? "", actions: actions, learns: false)
         }
         return [ResultSection(title: nil, items: [go]), ResultSection(title: "Will be removed (↩ to keep one)", items: rows)]
     }

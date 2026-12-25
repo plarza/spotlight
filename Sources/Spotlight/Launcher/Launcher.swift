@@ -51,6 +51,9 @@ final class Launcher: Feature {
         guard !isSetUp else { return }
         isSetUp = true
         AppCatalog.shared.start()
+        SettingsPanes.warm()
+        EmojiCatalog.warm()
+        Rates.shared.refreshIfNeeded()
         _ = panel  // Built now: the first render of a SwiftUI panel is slow.
         model.onClose = { [weak self] in self?.close() }
         model.onResize = { [weak self] in self?.fit() }
@@ -100,6 +103,7 @@ final class Launcher: Feature {
     private func show() {
         RootScreen.shared.prepare()
         FileIndex.shared.opening()
+        Rates.shared.refreshIfNeeded()
         model.search(select: .first)
         let screen = NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]
         panel.place(on: screen)

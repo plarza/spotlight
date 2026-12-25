@@ -6,7 +6,8 @@ import AppKit
 nonisolated enum Uninstaller {
     struct Leftover: Identifiable, Sendable {
         let url: URL
-        let size: Int64
+        /// Nil until it is measured.
+        var size: Int64?
         /// The app itself, which always goes.
         let isApp: Bool
         var id: String { url.path }
@@ -28,11 +29,13 @@ nonisolated enum Uninstaller {
         !path.hasPrefix("/System/")
     }
 
-    /// The app and everything found that belongs to it, largest first.
+    @concurrent static func measured(_ url: URL) async -> Int64 { size(of: url) }
+
+    /// The app and everything found that belongs to it.
     @concurrent static func leftovers(of appPath: String) async -> [Leftover] {
         let app = URL(fileURLWithPath: appPath)
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
-        guard let bundleID = info?["CFBundleIdentifier"] as? String else { return [Leftover(url: app, size: size(of: app), isApp: true)] }
+        guard let bundleID = info?["CFBundleIdentifier"] as? String else { return [Leftover(url: app, isApp: true)] }
         let name = app.deletingPathExtension().lastPathComponent
         let bundleName = info?["CFBundleName"] as? String
         // What a leftover may be called: the bundle id (and its team-prefixed
@@ -40,7 +43,7 @@ nonisolated enum Uninstaller {
         let ids = [bundleID.lowercased()]
         let names = Set([name, bundleName].compactMap { $0?.lowercased() }.filter { $0.count >= 3 })
         let fm = FileManager.default
-        var found: [Leftover] = [Leftover(url: app, size: size(of: app), isApp: true)]
+        var found: [Leftover] = [Leftover(url: app, isApp: true)]
         var seen: Set<String> = [app.path]
         for library in [fm.homeDirectoryForCurrentUser.appendingPathComponent("Library"), URL(fileURLWithPath: "/Library")] {
             for place in places {
@@ -57,11 +60,11 @@ nonisolated enum Uninstaller {
                     guard matches else { continue }
                     let url = folder.appendingPathComponent(entry)
                     guard seen.insert(url.path).inserted else { continue }
-                    found.append(Leftover(url: url, size: size(of: url), isApp: false))
+                    found.append(Leftover(url: url, isApp: false))
                 }
             }
         }
-        return [found[0]] + found.dropFirst().sorted { $0.size > $1.size }
+        return found
     }
 
     /// Quits the app if it runs, then moves everything to the Trash.
@@ -82,7 +85,7 @@ nonisolated enum Uninstaller {
         var bytes: Int64 = 0
         for item in items where (try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil)) != nil {
             removed += 1
-            bytes += item.size
+            bytes += item.size ?? 0
         }
         return (removed, bytes)
     }

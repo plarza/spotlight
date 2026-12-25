@@ -82,6 +82,10 @@ import UniformTypeIdentifiers
         Import.clips(from: folder, into: log)
         clips = log.load()
         prune()
+        // Rows and searchable text of a long history, made before it is asked for, a few at a time.
+        let made = all, texts = texts
+        Task.detached(priority: .utility) { _ = texts.matching(made, "a") }
+        Task { for (n, clip) in made.enumerated() { _ = Items.clip(clip); if n % 64 == 63 { await Task.yield() } } }
     }
 
     // MARK: Watching
@@ -252,6 +256,8 @@ import UniformTypeIdentifiers
     }
 
     // MARK: Using
+
+    var count: Int { clips.count }
 
     /// Every clip, pinned first.
     var all: [Clip] {

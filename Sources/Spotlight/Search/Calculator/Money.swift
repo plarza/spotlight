@@ -2,7 +2,7 @@ import Foundation
 
 /// Exchange rates for currencies and the main cryptocurrencies, fetched when
 /// money is first asked about and kept for a few hours.
-final class Rates {
+@Observable final class Rates {
     static let shared = Rates()
 
     nonisolated struct Table: Codable {
@@ -12,29 +12,31 @@ final class Rates {
     }
 
     private(set) var table: Table?
-    private var fetching = false
-    /// Called on the main thread when fresh rates arrive.
-    var onUpdate: [() -> Void] = []
-
+    @ObservationIgnored private var fetching = false
+    /// Off the net, not asked for again with every key.
+    @ObservationIgnored private var tried = Date.distantPast
+    /// The last try didn't reach them, and there are none from before.
+    private(set) var isUnreachable = false
     private init() {
         table = Store.load(Table.self, from: "rates.json")
     }
 
     var isStale: Bool { (table?.fetched.timeIntervalSinceNow ?? -.infinity) < -6 * 3600 }
 
-    /// Fetches if what is held is old. Only when money is asked about, and
-    /// only if allowed in Settings.
+    /// Fetches if what is held is old, as the launcher opens, so a question about money never waits. Only if allowed in
+    /// Settings.
     func refreshIfNeeded() {
-        guard isStale, !fetching, Pref.calculatorRates.value else { return }
+        guard isStale, !fetching, tried.timeIntervalSinceNow < -64, Pref.calculatorRates.value else { return }
+        tried = Date()
         fetching = true
         Task.detached(priority: .utility) {
             let table = await Self.fetch()
             await MainActor.run {
                 self.fetching = false
+                if self.isUnreachable != (table == nil && self.table == nil) { self.isUnreachable.toggle() }
                 guard let table else { return }
                 self.table = table
                 Store.save(table, to: "rates.json")
-                self.onUpdate.forEach { $0() }
             }
         }
     }

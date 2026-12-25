@@ -1,10 +1,11 @@
 import AppKit
 import NaturalLanguage
+import Synchronization
 
 /// Every emoji macOS can draw, with its name and keywords, in the order the
 /// emoji keyboard shows them. Loaded on first use.
-enum EmojiCatalog {
-    struct Emoji {
+nonisolated enum EmojiCatalog {
+    struct Emoji: Sendable {
         let character: String
         let group: String
         let name: String
@@ -50,11 +51,16 @@ enum EmojiCatalog {
     /// through the English word vectors built into macOS: "quirky" is close
     /// to "zany", "goofy" and "wacky", so 🤪 and 😜 come up though neither
     /// has "quirky" among its keywords.
-    static func search(_ text: String, limit: Int = 200) -> [Emoji] {
+    ///
+    /// Off the main thread: measuring how close thousands of words are takes longer than a frame.
+    @concurrent static func search(_ text: String, limit: Int = 200) async -> [Emoji] {
+        let used = await Usage.shared.counts
         var typed = text.replacingOccurrences(of: ":", with: "").trimmed.lowercased()
         guard !typed.isEmpty else { return all }
         let words = Meaning.words(in: typed)
-        let corrected = words.map(Meaning.corrected)
+        var corrected: [String] = []
+        for word in words { corrected.append(await Meaning.corrected(word)) }
+        guard !Task.isCancelled else { return [] }
         if corrected != words { typed = corrected.joined(separator: " ") }
         let query = Fuzzy.Query(typed)
         let meaning = Meaning.scores(for: corrected)
@@ -70,7 +76,7 @@ enum EmojiCatalog {
                 if score >= 0.6 { best = max(best, min(score, 0.85)) }
             }
             if let close = meaning[index] { best = max(best, close) }
-            if best >= 0.5 { scored.append((emoji, best + Usage.shared.boost(emoji.character))) }
+            if best >= 0.5 { scored.append((emoji, best + min(0.3, Double(used[emoji.character] ?? 0) * 0.03))) }
         }
         return scored.sorted { $0.1 > $1.1 }.prefix(limit).map(\.0)
     }
@@ -80,7 +86,9 @@ enum EmojiCatalog {
     /// alike sit close. Loaded on first use in a few milliseconds; it costs
     /// about 2 MB.
     private enum Meaning {
-        static let embedding = NLEmbedding.wordEmbedding(for: .english)
+        /// One search at a time asks it (`turn`).
+        nonisolated(unsafe) static let embedding = NLEmbedding.wordEmbedding(for: .english)
+        static let turn = Mutex(())
 
         private static let stopWords: Set<String> = ["with", "and", "the", "for", "of", "on", "in", "a", "an", "to", "emoji", "emojis"]
 
@@ -110,12 +118,15 @@ enum EmojiCatalog {
 
         /// A word the vectors do not know, spelled as the spelling checker
         /// thinks it was meant.
-        static func corrected(_ word: String) -> String {
-            guard word.count >= 3, let embedding, !embedding.contains(word) else { return word }
+        static func corrected(_ word: String) async -> String {
+            guard word.count >= 3, let embedding, !turn.withLock({ _ in embedding.contains(word) }) else { return word }
+            guard let fix = await spelled(word)?.lowercased(), turn.withLock({ _ in embedding.contains(fix) }) else { return word }
+            return fix
+        }
+
+        @MainActor private static func spelled(_ word: String) -> String? {
             let range = NSRange(location: 0, length: (word as NSString).length)
-            let fix = NSSpellChecker.shared.correction(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0)
-            guard let fix, embedding.contains(fix.lowercased()) else { return word }
-            return fix.lowercased()
+            return NSSpellChecker.shared.correction(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0)
         }
 
         /// How close in meaning each emoji is to the words typed, as a score
@@ -124,6 +135,10 @@ enum EmojiCatalog {
         /// enough to count are in it.
         static func scores(for typed: [String]) -> [Int: Double] {
             guard let embedding else { return [:] }
+            return turn.withLock { _ in scores(for: typed, embedding) }
+        }
+
+        private static func scores(for typed: [String], _ embedding: NLEmbedding) -> [Int: Double] {
             let words = typed.filter { $0.count >= 3 && embedding.contains($0) }
             guard !words.isEmpty else { return [:] }
             let (emoji, vocabulary) = index
@@ -143,8 +158,11 @@ enum EmojiCatalog {
         }
     }
 
+    /// Everything a first search needs, read before there is one.
+    static func warm() { Task.detached(priority: .utility) { _ = await search("happy") } }
+
     /// Emoji you pick often come first.
-    final class Usage {
+    @MainActor final class Usage {
         static let shared = Usage()
         private(set) var counts: [String: Int] = Store.load([String: Int].self, from: "emoji.json") ?? [:]
 
@@ -152,8 +170,6 @@ enum EmojiCatalog {
             counts[emoji, default: 0] += 1
             Store.save(counts, to: "emoji.json")
         }
-
-        func boost(_ emoji: String) -> Double { min(0.3, Double(counts[emoji] ?? 0) * 0.03) }
 
         var frequent: [String] { counts.sorted { $0.value > $1.value }.prefix(16).map(\.key) }
     }

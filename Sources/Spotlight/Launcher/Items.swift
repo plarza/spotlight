@@ -269,7 +269,20 @@ enum Items {
                     ], learns: false)
     }
 
+    /// A clip's row, kept until something about it changes: there may be thousands.
     static func clip(_ clip: ClipboardHistory.Clip) -> Item {
+        let state = ClipState(date: clip.date, pinned: clip.pinned, read: clip.recognized != nil, day: Calendar.current.startOfDay(for: .now))
+        if let (known, item) = clips[clip.id], known == state { return item }
+        if clips.count > ClipboardHistory.shared.count + 256 { clips.removeAll() }
+        let item = makeClip(clip)
+        clips[clip.id] = (state, item)
+        return item
+    }
+
+    private struct ClipState: Equatable { let date: Date, pinned: Bool, read: Bool, day: Date }
+    private static var clips: [UUID: (ClipState, Item)] = [:]
+
+    private static func makeClip(_ clip: ClipboardHistory.Clip) -> Item {
         let history = ClipboardHistory.shared
         let icon: ItemIcon
         let preview: Preview

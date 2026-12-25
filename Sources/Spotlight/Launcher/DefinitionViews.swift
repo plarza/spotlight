@@ -153,7 +153,7 @@ struct DefinitionView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(lines.indices, id: \.self) { view(lines[$0]) }
+                ForEach(Array(lines.enumerated()), id: \.offset) { view($0.element) }
             }
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)

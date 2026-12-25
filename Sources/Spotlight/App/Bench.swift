@@ -48,6 +48,14 @@ enum Bench {
             }
             return
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--motion") {
+            motion(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
+        if CommandLine.arguments.contains("--heavy") {
+            heavy()
+            return
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--render") {
             render(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
@@ -384,6 +392,91 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
         say("Never the key window, never the active app", !panel.isKeyWindow && !NSApp.isActive, "key \(panel.isKeyWindow), active \(NSApp.isActive)")
         print("NOTE | front app \(NSWorkspace.shared.frontmostApplication?.processIdentifier == front ? "the same" : "changed by someone") | pointer \(NSEvent.mouseLocation == pointer ? "still" : "moved by someone")")
         panel.orderOut(nil)
+    }
+
+    /// Five years of use: what the first and each later opening of every screen, and each key in it, hold the main
+    /// thread for.
+    private static func heavy() {
+        let model = LauncherModel(), panel = LauncherPanel(model: model)
+        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000)); panel.orderFrontRegardless()
+        report("clips", Double(ClipboardHistory.shared.all.count))
+        func settle() { CLI.wait(upTo: 5) { model.pending == nil }; draw(panel) }
+        report("first.prepare_ms", time { RootScreen.shared.prepare() })
+        report("first.root_ms", time { model.reset(to: [RootScreen.shared]); model.search(select: .first); draw(panel) })
+        if CommandLine.arguments.contains("--warm") { EmojiCatalog.warm(); SettingsPanes.warm(); RunLoop.main.run(until: Date().addingTimeInterval(4)) }
+        let screens: [(String, () -> Screen, String)] = [("clipboard", { ClipboardScreen() }, "tide"), ("emoji", { EmojiScreen() }, "happy"), ("apps", { AppsScreen() }, "cal"),
+                                                         ("actions", { ActionsScreen() }, "half"), ("settings", { SettingsScreen() }, "clip")]
+        let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "",
+                                    charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_DownArrow))!
+        for (name, make, word) in screens {
+            for turn in ["first", "again"] {
+                report("\(name).\(turn).open_ms", time { model.reset(to: [RootScreen.shared, make()]); model.search(select: .first); draw(panel) })
+                settle()
+            }
+            var moves: [Double] = [], keys: [Double] = []
+            for _ in 0..<64 { moves.append(time { _ = model.handle(down); draw(panel) }) }
+            for end in word.indices { keys.append(time { model.typed(String(word[...end])); draw(panel) }); settle() }
+            report("\(name).down.median_ms", median(moves)); report("\(name).down.worst_ms", moves.max()!)
+            report("\(name).key.worst_ms", keys.max()!)
+        }
+        model.reset(to: [RootScreen.shared])
+        for word in [":happy", "define run", "clip tide", "harbour"] {
+            var keys: [Double] = []
+            for end in word.indices { keys.append(time { model.typed(String(word[...end])); draw(panel) }); keys.append(time { settle() }) }
+            report("root[\(word)].worst_ms", keys.max()!)
+        }
+        report("footprint_mb", footprintMB())
+        panel.orderOut(nil)
+    }
+
+    /// Pictures of every frame of what moves, off every display, and what jumped: `<folder>/<name>/000.png`…
+    private static func motion(into folder: URL) {
+        NSApp.appearance = NSAppearance(named: .aqua)
+        let (model, panel, _) = offscreen(into: folder)
+        func film(_ window: NSWindow, _ name: String, frames: Int, _ step: (Int) -> Void) {
+            let place = folder.appendingPathComponent(name)
+            try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            for n in 0..<frames {
+                step(n)
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 64))
+                window.contentView?.layoutSubtreeIfNeeded(); window.displayIfNeeded(); CATransaction.flush()
+                guard let image = SPWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .nominalResolution]) else { continue }
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: place.appendingPathComponent(String(format: "%03d.png", n)))
+            }
+        }
+        model.reset(to: [RootScreen.shared])
+        let text = Array("define serendipity")
+        film(panel, "typing", frames: text.count * 4 + 12) { n in if n % 4 == 0, n / 4 < text.count { model.setQuery(String(text[0...n / 4])) } }
+        film(panel, "page", frames: 48) { n in
+            if n == 2, let item = model.selected, let action = item.primary { model.run(action, on: item) }
+            if n == 24 { model.pop() }
+        }
+        model.reset(to: [RootScreen.shared]); model.setQuery("s")
+        film(panel, "words", frames: 48) { n in
+            let steps = ["sa", "saf", "safari", "sa", "s", "", "c", "clip", "clip tide"]
+            if n % 5 == 0, n / 5 < steps.count { model.setQuery(steps[n / 5]) }
+        }
+        panel.orderOut(nil)
+
+        // Window cards, invented: one closed, many at once, and the list changing at every frame (it crashed on that).
+        let stage = CardStage(), cards = OverlayPanel { CardStageView(stage: stage) }, screen = CGSize(width: 1400, height: 800)
+        let icons = AppCatalog.shared.apps.prefix(48).map { Icons.icon(for: $0.path) }
+        func set(_ ids: [Int], moving: Bool) {
+            let grid = CardGrid.fit(ids.count, in: CGSize(width: screen.width * 0.94, height: screen.height * 0.94)), size = CardStage.slabSize(ids.count, grid)
+            stage.set(ids.map { CardStage.Entry(id: $0, window: nil, icon: icons[abs($0) % icons.count], title: "Window \($0)") }, grid: grid,
+                      slab: CGRect(x: (screen.width - size.width) / 2, y: (screen.height - size.height) / 2, width: size.width, height: size.height), moving: moving)
+            stage.selected = ids.first
+        }
+        set(Array(0..<9), moving: false)
+        cards.setFrame(NSRect(x: -20000, y: -20000, width: screen.width, height: screen.height), display: true); cards.orderFrontRegardless()
+        film(cards, "closing", frames: 48) { n in
+            if n == 4 { set([0, 1, 3, 4, 5, 6, 7, 8], moving: true) }
+            if n == 14 { set([0, 1, 4, 5, 6, 7, 8], moving: true) }
+            if n == 30 { set(Array(0..<48), moving: true) }
+        }
+        for n in 0..<512 { set(Array((0..<(1 + n * 7919 % 47)).map { ($0 * 31 + n) % 97 }.reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }), moving: true); draw(cards) }
+        print("512 changes of the cards, none crashed")
+        cards.orderOut(nil)
     }
 
     /// Every key of searches with rows of their own, until the panel is laid out and drawn; and that a row, once

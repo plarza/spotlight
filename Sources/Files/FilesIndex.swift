@@ -235,7 +235,8 @@ public final class FilesIndex: Sendable {
     private func walk() {
         tell(Names.building(0))
         let seen = Mutex<[Walk.File]>([]), roots = scope.folders
-        let columns = onThread { [self] in
+        // With nothing to search meanwhile, someone may be waiting for it.
+        let columns = onThread(shared.names.count == 0 ? .userInitiated : nil) { [self] in
             Walk.all(scope, threads: 4, progress: { count in self.work.async { if case .building = self.watch.state.names { self.tell(Names.building(count)) } } },
                      cancelled: { self.stopping.load(ordering: .relaxed) }, see: { file in if Files.Text.wants(file, below: roots) { seen.withLock { $0.append(file) } } })
         }
@@ -261,12 +262,12 @@ public final class FilesIndex: Sendable {
     private func check() { onThread { [self] in visitRoots(all: true) } }
 
     /// Reading the whole disk takes a thread of its own, at a quality of its own.
-    private func onThread<T>(_ body: @escaping () -> T) -> T {
+    private func onThread<T>(_ quality: QualityOfService? = nil, _ body: @escaping () -> T) -> T {
         nonisolated(unsafe) var result: T?
         nonisolated(unsafe) let body = body
         let done = DispatchSemaphore(value: 0)
         let thread = Thread { autoreleasepool { result = body() }; done.signal() }
-        thread.qualityOfService = quality
+        thread.qualityOfService = quality ?? self.quality
         thread.start()
         done.wait()
         defer { result = nil }

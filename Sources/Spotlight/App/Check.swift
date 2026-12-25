@@ -234,14 +234,14 @@ enum CardCheck {
     static func run() -> Int32 {
         guard !Store.isInstalled else { return 64 }
         setvbuf(stdout, nil, _IOLBF, 0)
-        let model = SwitcherModel()
-        let panel = OverlayPanel { SwitcherView(model: model) }
+        let stage = CardStage()
+        let panel = OverlayPanel { CardStageView(stage: stage) }
         var state: UInt64 = 25
         func next(_ n: Int) -> Int { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return Int(state % UInt64(n)) }
         func set(_ ids: [Int]) {
-            model.entries = ids.map { SwitcherModel.Entry(app: .current, window: AppWindow(id: CGWindowID($0), pid: getpid(), title: "Window \($0)", hiddenSpace: nil, element: nil)) }
-            model.selection = min(model.selection, max(0, ids.count - 1))
-            model.columns = max(1, min(ids.count, 6))
+            let grid = CardGrid.fit(ids.count, in: CGSize(width: 1500, height: 840)), size = CardStage.slabSize(ids.count, grid)
+            stage.set(ids.map { CardStage.Entry(id: $0, window: nil, icon: nil, title: "Window \($0)") }, grid: grid,
+                      slab: CGRect(x: 800 - size.width / 2, y: 450 - size.height / 2, width: size.width, height: size.height), moving: true)
         }
         func turn() {
             RunLoop.main.run(until: Date().addingTimeInterval(0.001))
@@ -255,7 +255,7 @@ enum CardCheck {
         for round in 0..<4096 {
             // Mostly windows closing, one or several, as quitting an app does; the selection moves meanwhile.
             for _ in 0...next(4) where ids.count > 1 { ids.remove(at: next(ids.count)); closed += 1 }
-            model.selection = next(max(1, model.entries.count))
+            stage.selected = stage.entries.isEmpty ? nil : stage.entries[next(stage.entries.count)].id
             set(ids)
             if ids.count < 4 { for _ in 0..<(8 + next(16)) { ids.append(fresh); fresh += 1 }; if round % 2 == 0 { turn() }; set(ids) }
             turn()

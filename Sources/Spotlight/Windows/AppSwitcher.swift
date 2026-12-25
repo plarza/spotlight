@@ -16,8 +16,21 @@ final class AppSwitcher: Feature {
     static let commandID = "switcher"
     static let defaultShortcut = Shortcut(key: 48, [.command])
 
-    private let model = SwitcherModel()
-    private lazy var panel = OverlayPanel(level: .popUpMenu) { SwitcherView(model: model) }
+    private let stage = CardStage()
+    private lazy var panel = OverlayPanel(level: .popUpMenu) { CardStageView(stage: stage) }
+    private var entries: [Entry] = []
+    private var selection = 0 { didSet { stage.selected = entries.indices.contains(selection) ? entries[selection].id : nil } }
+    /// Windows whose ✕ was pressed: gone from the cards at once, and back if the app keeps them open.
+    private var closing: Set<CGWindowID> = []
+
+    /// A window, or an app with no window.
+    private struct Entry {
+        let app: NSRunningApplication
+        let window: AppWindow?
+        var id: Int { window.map { Int($0.id) } ?? -Int(app.processIdentifier) }
+        var title: String { WindowTitles.display(window?.title ?? "", app: app.localizedName) }
+        var card: CardStage.Entry { CardStage.Entry(id: id, window: window, icon: app.icon, title: title) }
+    }
 
     /// Apps by how recently they were frontmost: the order of the apps with
     /// no window.
@@ -55,9 +68,9 @@ final class AppSwitcher: Feature {
     }
 
     func start() {
-        model.onPick = { [weak self] index in self?.pick(index) }
-        model.onClose = { [weak self] index in self?.closeCard(index) }
-        model.onHover = { [weak self] index in self?.hover(index) }
+        stage.onPick = { [weak self] id in self?.pick(id) }
+        stage.onClose = { [weak self] id in self?.closeCard(id) }
+        stage.onHover = { [weak self] id in self?.hover(id) }
         watcher = WindowWatcher.shared.start { [weak self] event in self?.heard(event) }
         recent = [NSWorkspace.shared.frontmostApplication?.processIdentifier].compactMap { $0 }
         for window in WindowServer.windows(onScreenOnly: true) where !recent.contains(window.pid) {
@@ -158,10 +171,10 @@ final class AppSwitcher: Feature {
     private func move(_ step: Int, wrap: Bool) {
         guard isOpen else { return }
         guard isReady else { return pendingMoves += step }
-        let count = model.entries.count
+        let count = entries.count
         guard count > 0 else { return }
-        let next = model.selection + step
-        model.selection = wrap ? ((next % count) + count) % count : min(max(next, 0), count - 1)
+        let next = selection + step
+        selection = wrap ? ((next % count) + count) % count : min(max(next, 0), count - 1)
     }
 
     // MARK: Session
@@ -236,6 +249,7 @@ final class AppSwitcher: Feature {
     private func heard(_ pid: pid_t, _ windows: [AppWindow], session: Int?) {
         guard NSRunningApplication(processIdentifier: pid)?.isTerminated == false else { return }
         known[pid] = windows
+        LivePreviews.remember(new: windows.map(\.id))
         guard let session, session == self.session, isOpen else { return }
         answered.insert(pid)
         if isReady {
@@ -247,22 +261,22 @@ final class AppSwitcher: Feature {
 
     /// The cards for what is known now: the window with the keyboard, then
     /// windows most recently brought forward first, then apps with no window.
-    private func cards() -> [SwitcherModel.Entry] {
+    private func cards() -> [Entry] {
         let stacking = Dictionary(server.enumerated().map { ($1.id, $0) }) { first, _ in first }
         let history = Dictionary(WindowWatcher.shared.recent.enumerated().map { ($1, $0) }) { first, _ in first }
-        var windows: [SwitcherModel.Entry] = []
-        var windowless: [SwitcherModel.Entry] = []
+        var windows: [Entry] = []
+        var windowless: [Entry] = []
         var seen: Set<CGWindowID> = []
         for app in apps {
             guard let list = known[app.processIdentifier] else { continue }
-            let open = list.filter { stacking[$0.id] != nil && seen.insert($0.id).inserted }
+            let open = list.filter { stacking[$0.id] != nil && !closing.contains($0.id) && seen.insert($0.id).inserted }
             if open.isEmpty {
                 // Finder always runs; it only earns a card when it has a window.
                 if app.bundleIdentifier != "com.apple.finder" {
-                    windowless.append(SwitcherModel.Entry(app: app, window: nil))
+                    windowless.append(Entry(app: app, window: nil))
                 }
             } else {
-                windows += open.map { SwitcherModel.Entry(app: app, window: $0) }
+                windows += open.map { Entry(app: app, window: $0) }
             }
         }
         windows.sort { left, right in
@@ -290,46 +304,38 @@ final class AppSwitcher: Feature {
             if apps.allSatisfy({ answered.contains($0.processIdentifier) }) { close() }
             return
         }
-        model.entries = entries
+        self.entries = entries
         // The first press moves off the window in front. If that window has
         // no card (a full-screen video, a panel), it lands on the first card.
         var moves = pendingMoves
         if entries.first?.window?.id != frontWindow || frontWindow == nil, moves > 0 { moves -= 1 }
-        model.selection = ((moves % count) + count) % count
+        selection = ((moves % count) + count) % count
         isReady = true
         if commitWhenReady { return commit() }
 
-        let screen = NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]
-        layout(around: CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY), on: screen)
-        model.previews.start(model.entries.compactMap { $0.window?.id })
+        layout(on: NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0], moving: false)
     }
 
     /// Replaces the cards with what is known now, keeping the selection on
     /// the same card.
     private func update() {
-        let selected = model.entries.indices.contains(model.selection) ? model.entries[model.selection].id : nil
-        let entries = cards()
-        guard !entries.isEmpty else { return close() }
-        guard entries.map(\.id) != model.entries.map(\.id) || entries.map(\.window?.title) != model.entries.map(\.window?.title)
-        else { return }
-        let before = model.entries.compactMap { $0.window?.id }
-        model.entries = entries
-        model.selection = entries.firstIndex { $0.id == selected } ?? min(model.selection, entries.count - 1)
+        let selected = entries.indices.contains(selection) ? entries[selection].id : nil
+        let new = cards()
+        guard !new.isEmpty else { return close() }
+        guard new.map(\.id) != entries.map(\.id) || new.map(\.title) != entries.map(\.title) else { return }
+        entries = new
+        selection = new.firstIndex { $0.id == selected } ?? min(selection, new.count - 1)
         guard !commitWhenReady else { return }
-        let screen = panel.screen ?? NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]
-        layout(around: CGPoint(x: panel.frame.midX, y: panel.frame.midY), on: screen)
-        let after = entries.compactMap { $0.window?.id }
-        if after != before { model.previews.start(after) }
+        layout(on: panel.screen ?? NSScreen.screens[0], moving: true)
     }
 
-    private func layout(around center: CGPoint, on screen: NSScreen) {
-        let room = screen.visibleFrame.width * 0.94 - Grid.inset
-        let count = model.entries.count
-        model.columns = max(1, min(count, Int((room + Card.spacing) / (Card.width + Card.spacing))))
-        let size = model.size
-        // Never taller than the screen.
-        let height = min(size.height, screen.visibleFrame.height)
-        panel.show(NSRect(x: center.x - size.width / 2, y: center.y - height / 2, width: size.width, height: height))
+    private func layout(on screen: NSScreen, moving: Bool) {
+        let visible = screen.visibleFrame, frame = screen.frame
+        let room = CGSize(width: visible.width * 0.94 - 2 * Card.spacing, height: visible.height * 0.94 - 2 * Card.spacing)
+        let grid = CardGrid.fit(entries.count, in: room), size = CardStage.slabSize(entries.count, grid)
+        let slab = CGRect(x: visible.midX - frame.minX - size.width / 2, y: frame.maxY - visible.midY - size.height / 2, width: size.width, height: size.height)
+        stage.set(entries.map(\.card), grid: grid, slab: slab, moving: moving)
+        if !moving { panel.show(frame) }
     }
 
     private func commit() {
@@ -340,7 +346,7 @@ final class AppSwitcher: Feature {
             modifierTimer?.invalidate()
             return commitWhenReady = true
         }
-        let entry = model.entries.indices.contains(model.selection) ? model.entries[model.selection] : nil
+        let entry = entries.indices.contains(selection) ? entries[selection] : nil
         close()
         guard let entry else { return }
         WindowActions.activate(entry.app, window: entry.window)
@@ -356,31 +362,43 @@ final class AppSwitcher: Feature {
         Hotkeys.shared.remove("switcher.cancel")
         Hotkeys.shared.remove("switcher.cancelShifted")
         panel.orderOut(nil)
-        model.previews.stop()
+        closing = []
+        stage.previews.stop()
     }
 
     // MARK: Pointer
 
-    private func hover(_ index: Int) {
+    private func hover(_ id: Int) {
         // A card that appears under a resting pointer is not a choice.
         let pointer = NSEvent.mouseLocation
-        guard hypot(pointer.x - openedAt.x, pointer.y - openedAt.y) > 2 else { return }
-        model.selection = index
+        guard hypot(pointer.x - openedAt.x, pointer.y - openedAt.y) > 2, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        openedAt = NSPoint(x: -1e6, y: -1e6)
+        selection = index
     }
 
-    private func pick(_ index: Int) {
-        model.selection = index
+    private func pick(_ id: Int) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        selection = index
         commit()
     }
 
-    /// The ✕ closes a window, or quits an app that has none. The card goes
-    /// when that has actually happened: the app may ask first. The watcher
-    /// hears the window go and the app is listed again.
-    private func closeCard(_ index: Int) {
-        guard model.entries.indices.contains(index) else { return }
-        let entry = model.entries[index]
+    /// The ✕ closes a window, or quits an app that has none. Its card goes at once; if the app keeps the window (it
+    /// may ask first), the card is back a second later.
+    private func closeCard(_ id: Int) {
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
         guard let window = entry.window else { return _ = entry.app.terminate() }
+        closing.insert(window.id)
         WindowActions.close(window)
+        update()
+        // Cards moving under the pointer aren't a choice either.
+        openedAt = NSEvent.mouseLocation
+        let opened = session
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1024))
+            guard let self, self.session == opened, self.closing.remove(window.id) != nil else { return }
+            self.server = WindowServer.windows()
+            self.list([entry.app], session: opened)
+        }
     }
 
     // MARK: Apps
@@ -396,98 +414,3 @@ final class AppSwitcher: Feature {
         }
     }
 }
-
-@Observable final class SwitcherModel {
-    /// A window, or an app with no window.
-    struct Entry: Identifiable {
-        let app: NSRunningApplication
-        let window: AppWindow?
-        var id: Int { window.map { Int($0.id) } ?? -Int(app.processIdentifier) }
-        var title: String {
-            WindowTitles.display(window?.title ?? "", app: app.localizedName)
-        }
-    }
-
-    var entries: [Entry] = []
-    var selection = 0
-    var columns = 1
-    let previews = LivePreviews()
-
-    var onPick: (Int) -> Void = { _ in }
-    var onClose: (Int) -> Void = { _ in }
-    var onHover: (Int) -> Void = { _ in }
-
-    /// The cards row by row, each with its entry. A card SwiftUI is still drawing when its window closes must not look
-    /// it up by place in a list that has just got shorter: that ended the whole app.
-    struct Row: Identifiable {
-        struct Place: Identifiable { let id: Int, entry: Entry }
-        let id: Int, places: [Place]
-    }
-    var cardRows: [Row] {
-        let entries = entries
-        return Grid.rows(entries.count, columns: columns).map { row in Row(id: row.lowerBound, places: row.map { Row.Place(id: $0, entry: entries[$0]) }) }
-    }
-
-    var rows: Int { (entries.count + columns - 1) / max(columns, 1) }
-
-    /// The panel size that fits the cards exactly.
-    var size: CGSize { Grid.size(columns: columns, rows: rows) }
-}
-
-/// The card grid both panels share.
-enum Grid {
-    /// Clear space around the glass for its shadow and highlights.
-    static let margin: CGFloat = 24
-    /// Everything around the cards: the margin and the glass's own padding.
-    static var inset: CGFloat { 2 * (margin + Card.spacing) }
-
-    static func size(columns: Int, rows: Int) -> CGSize {
-        return CGSize(
-            width: CGFloat(columns) * (Card.width + Card.spacing) - Card.spacing + inset,
-            height: CGFloat(rows) * (Card.height + Card.spacing) - Card.spacing + inset)
-    }
-
-    /// Splits `count` items into rows of `columns`.
-    static func rows(_ count: Int, columns: Int) -> [Range<Int>] {
-        stride(from: 0, to: count, by: max(columns, 1)).map { $0..<min($0 + max(columns, 1), count) }
-    }
-}
-
-struct SwitcherView: View {
-    var model: SwitcherModel
-
-    var body: some View {
-        SwitcherGrid(model: model, previews: model.previews)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-private struct SwitcherGrid: View {
-    var model: SwitcherModel
-    var previews: LivePreviews
-
-    var body: some View {
-        GlassPanel {
-            VStack(spacing: Card.spacing) {
-                ForEach(model.cardRows) { row in
-                    HStack(spacing: Card.spacing) {
-                        ForEach(row.places) { place in
-                            let (index, entry) = (place.id, place.entry)
-                            Card(
-                                image: entry.window.flatMap { previews.images[$0.id] },
-                                icon: entry.app.icon,
-                                title: entry.title,
-                                isSelected: index == model.selection,
-                                onHover: { if $0 { model.onHover(index) } },
-                                onClick: { model.onPick(index) },
-                                onClose: { model.onClose(index) }
-                            )
-                            .id(entry.id)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-

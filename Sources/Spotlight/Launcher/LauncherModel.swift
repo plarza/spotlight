@@ -56,6 +56,8 @@ import SwiftUI
     /// Counts searches: a result for an older one is dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var nextLevel = 0
+    /// What the last search found at once, not shown yet.
+    @ObservationIgnored private var held: (results: [ResultSection], select: Selection)?
     /// The selection was moved by hand since the text last changed.
     @ObservationIgnored private var moved = false
     /// The level the results on screen belong to.
@@ -135,6 +137,7 @@ import SwiftUI
     func closed() {
         pending?.cancel()
         pending = nil
+        held = nil
         generation += 1
         isRecordingShortcut = false
         // The next opening starts fresh at the root search.
@@ -182,9 +185,9 @@ import SwiftUI
         search(select: .id(selected?.id, fallback: selection))
     }
 
-    /// Shows the screen's results at once, then its fuller ones when they
-    /// come. Whatever the results were made from is observed: a clip copied,
-    /// apps installed, rates arriving, the index growing search again.
+    /// Shows the screen's results, with its fuller ones if they are there within a frame, so a key draws once and not
+    /// twice; else what there is, and the rest when it comes. Whatever the results were made from is observed: a clip
+    /// copied, apps installed, rates arriving, the index growing search again.
     func search(select: Selection) {
         guard let screen else { return }
         pending?.cancel()
@@ -199,29 +202,42 @@ import SwiftUI
                 self.search()
             }
         }
-        // A search that takes a moment says so only if it does: most are there within a frame or two, and a note
-        // that flashes by is worse than what was there before.
-        let waiting = results.count == 1 && results[0].items.first?.id == Items.searching.items[0].id
-        if !waiting { show(results, select: select) } else if levels.last?.id != shownLevel {
+        // A search that takes a moment says so only if it does: a note that flashes by is worse than what was there.
+        let isNote = results.count == 1 && results[0].items.first?.id == Items.searching.items[0].id
+        held = (results, select)
+        if levels.last?.id != shownLevel {
             // Another screen's results don't belong here; the panel keeps its size for those to come.
-            (items, sections, isWaiting) = ([], [], true)
+            if isNote { (items, sections, isWaiting) = ([], [], true) } else { showHeld() }
         }
-        if waiting {
+        if held != nil {
             Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(256))
-                guard let self, self.generation == current, self.pending != nil else { return }
-                self.show(results, select: select)
+                try? await Task.sleep(for: .milliseconds(isNote ? 256 : 16))
+                guard let self, self.generation == current else { return }
+                self.showHeld()
             }
         }
+        let found: ([ResultSection]) -> Void = { [weak self] later in
+            guard let self, self.generation == current else { return }
+            // Nothing shown for this search yet: the selection it asked for. Files that were asked for are what is
+            // wanted, not the web search that stood there until they came.
+            let asked = later.first { !$0.items.isEmpty }?.title == "Files" && self.selected?.id.hasPrefix("fallback:") == true && !self.moved
+            let select = self.held?.select ?? (asked ? .first : .id(self.selected?.id, fallback: self.selection))
+            self.held = nil
+            self.show(later, select: select)
+        }
         pending = Task { [weak self] in
-            let later = await screen.later(for: query, filter: filter)
+            let later = await screen.later(for: query, filter: filter, partly: found)
             guard let self, self.generation == current else { return }
             self.pending = nil
-            // Files that were asked for are what is wanted, not the web search that stood there until they came.
-            let asked = later.map { $0.first { !$0.items.isEmpty }?.title == "Files" } ?? false
-            let waited = asked && self.selected?.id.hasPrefix("fallback:") == true && !self.moved
-            if let later { self.show(later, select: waited ? .first : .id(self.selected?.id, fallback: self.selection)) }
+            if let later { found(later) } else { self.showHeld() }
         }
+    }
+
+    /// Shows what a search found at once, if that is still held back for the rest: before a key acts on it, too.
+    func showHeld() {
+        guard let held else { return }
+        self.held = nil
+        show(held.results, select: held.select)
     }
 
     private func show(_ results: [ResultSection], select: Selection) {
@@ -240,7 +256,20 @@ import SwiftUI
             selectionFromPointer = false
             selection = index
         }
+        warm()
         onResize()
+    }
+
+    /// Pictures next to the selection, for when it gets there.
+    private func warm() {
+        let near = [selection, selection + 1, selection - 1, selection + 2].filter(items.indices.contains)
+        let urls = near.compactMap { n -> URL? in
+            switch items[n].preview {
+            case .image(let url), .file(let url): layout == .split ? url : nil
+            default: nil
+            }
+        }
+        if !urls.isEmpty { Pictures.warm(urls) }
     }
 
     // MARK: Size
@@ -313,6 +342,7 @@ import SwiftUI
     }
 
     func activate(_ index: Int) {
+        showHeld()
         guard items.indices.contains(index) else { return }
         selection = index
         if let action = items[index].primary { run(action, on: items[index]) }
@@ -340,7 +370,8 @@ import SwiftUI
         let control = flags == .control
 
         if isRecordingShortcut { return false }
-
+        // Typed and pressed within a frame: the key means what was typed.
+        showHeld()
 
         // ⌘K: every action for the selection.
         if pressed == Shortcut(key: UInt16(kVK_ANSI_K), [.command]) {
@@ -454,6 +485,7 @@ import SwiftUI
         selectionFromPointer = false
         moved = true
         selection = min(max(selection + step, 0), items.count - 1)
+        warm()
     }
 
 }

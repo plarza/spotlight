@@ -25,6 +25,9 @@ import PDFKit
     }
 
     private(set) var state = State.off
+    /// Whether there are names to search, also while they are read again. Apart from `state`, which changes with every
+    /// file: a search open on screen isn't done again for that.
+    private(set) var isSearchable = false
     /// The text in the files: being read, or how many files' text is indexed.
     private(set) var contents = FilesIndex.Text.none
     @ObservationIgnored private var index: FilesIndex?
@@ -67,6 +70,7 @@ import PDFKit
         case .ready(let count): .ready(count)
         }
         if state != self.state { self.state = state }
+        if case .ready = state, !isSearchable { isSearchable = true }
         if new.text != contents { contents = new.text }
     }
 
@@ -75,6 +79,7 @@ import PDFKit
         accessTimer = nil
         index?.stop()
         index = nil
+        isSearchable = false
         state = .off
         contents = .none
     }

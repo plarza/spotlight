@@ -276,6 +276,9 @@ nonisolated enum AppWindows {
 @Observable final class LivePreviews {
     private(set) var images: [CGWindowID: CGImage] = [:]
 
+    /// The windows being pictured.
+    @ObservationIgnored private(set) var windows: [CGWindowID] = []
+
     /// The last picture of each window.
     private static var cache: [CGWindowID: CGImage] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -286,6 +289,7 @@ nonisolated enum AppWindows {
     /// Starts capturing `windows` over and over until `stop()`.
     func start(_ windows: [CGWindowID]) {
         loop?.cancel()
+        self.windows = windows
         images = Self.cache.filter { windows.contains($0.key) }
         guard Permissions.screenRecording, !windows.isEmpty else { return }
         loop = Task { [weak self] in
@@ -306,6 +310,7 @@ nonisolated enum AppWindows {
     func stop() {
         loop?.cancel()
         loop = nil
+        windows = []
     }
 
     /// Pictures each app's front window for later, without showing it
@@ -315,6 +320,9 @@ nonisolated enum AppWindows {
         let server = WindowServer.windows(onScreenOnly: true)
         remember(windows: pids.compactMap { pid in server.first { $0.pid == pid }?.id })
     }
+
+    /// Pictures windows there is no picture of yet, so a card never opens without one.
+    static func remember(new windows: [CGWindowID]) { remember(windows: windows.filter { cache[$0] == nil }) }
 
     /// Pictures the given windows for later.
     static func remember(windows: [CGWindowID]) {

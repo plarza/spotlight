@@ -33,11 +33,8 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Tells a view where the pointer moved over it (from its top left), and
-/// nothing else: clicks and scrolls go through. It follows the pointer
-/// through `PointerWatch`, thirty times a second at most, whether or not
-/// Spotlight is the active app (it never is): a tracking area would be told
-/// of every report a fast mouse makes, thousands a second.
+/// Tells a view where the pointer moved over it (from its top left), and nothing else: clicks and scrolls go through.
+/// Once a frame at most, however fast the mouse reports, and always for where it came to rest.
 struct PointerMoves: NSViewRepresentable {
     let moved: (CGPoint) -> Void
 
@@ -47,19 +44,32 @@ struct PointerMoves: NSViewRepresentable {
 
     final class Tracker: NSView {
         var moved: (CGPoint) -> Void = { _ in }
-        private var token: Int?
+        private var last = 0.0
+        private var due = false
         override var isFlipped: Bool { true }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let token { PointerWatch.shared.remove(token) }
-            token = nil
-            guard window != nil else { return }
-            token = PointerWatch.shared.add { [weak self] screen in
-                guard let self, let window = self.window, window.isVisible else { return }
-                let point = self.convert(window.convertPoint(fromScreen: screen), from: nil)
-                if self.bounds.contains(point) { self.moved(point) }
+        override func updateTrackingAreas() {
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            guard !due else { return }
+            let wait = last + 1.0 / 128 - event.timestamp
+            guard wait > 0 else { return tell() }
+            due = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                self?.tell()
             }
+        }
+
+        private func tell() {
+            due = false
+            last = ProcessInfo.processInfo.systemUptime
+            guard let window, window.isVisible else { return }
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if bounds.contains(point) { moved(point) }
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -102,39 +112,29 @@ struct PointerArea: NSViewRepresentable {
     }
 }
 
-/// The glass slab the switcher and the Dock preview sit on.
-struct GlassPanel<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        content
-            .padding(Card.spacing)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-            .padding(Grid.margin)
-    }
-}
-
 /// A window preview with a label under it and a ✕ that shows on hover.
 struct Card: View {
     static let width: CGFloat = 208
     static let previewHeight: CGFloat = 130
-    static let height: CGFloat = previewHeight + 34
+    static func size(_ scale: CGFloat) -> CGSize { CGSize(width: (width * scale).rounded(), height: (previewHeight * scale).rounded() + 34) }
     static let spacing: CGFloat = 12
 
     let image: CGImage?
     let icon: NSImage?
     let title: String
     let isSelected: Bool
+    var scale: CGFloat = 1
     let onHover: (Bool) -> Void
     let onClick: () -> Void
     let onClose: () -> Void
 
     @State private var hovered = false
+    private var size: CGSize { Self.size(scale) }
 
     var body: some View {
         VStack(spacing: 8) {
             preview
-                .frame(width: Card.width - 16, height: Card.previewHeight - 16)
+                .frame(width: size.width - 16, height: size.height - 34 - 16)
             HStack(spacing: 6) {
                 if let icon {
                     Image(nsImage: icon).resizable().frame(width: 18, height: 18)
@@ -151,7 +151,7 @@ struct Card: View {
             .frame(height: 18)
         }
         .padding(8)
-        .frame(width: Card.width, height: Card.height)
+        .frame(width: size.width, height: size.height)
         .background {
             let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
             shape.fill(.primary.opacity(isSelected ? 0.16 : hovered ? 0.07 : 0))

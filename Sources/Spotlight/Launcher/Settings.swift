@@ -143,7 +143,7 @@ enum Settings {
 
         // Calculator, dictionary
         add(.flag("calculator", "Calculator", "Math, units, money, dates and time zones as you type", .tools, key: Pref.calculator))
-        add(.flag("calculator.rates", "Live Exchange Rates", "Fetched only when you ask about money", .tools, key: Pref.calculatorRates,
+        add(.flag("calculator.rates", "Live Exchange Rates", "Fetched as Spotlight opens, every six hours at most", .tools, key: Pref.calculatorRates,
                   keywords: ["currency", "crypto"]))
         add(.flag("dictionary", "Dictionary", "“define serendipity” goes straight to the definition", .tools, key: Pref.dictionary))
         add(.keys("launcher.define", "Define Word", .tools))

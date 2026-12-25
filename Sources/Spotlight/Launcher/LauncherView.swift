@@ -27,9 +27,9 @@ struct LauncherView: View {
                 // once, never cross-fading into each other.
                 // Each screen gets a list of its own, which starts where that
                 // screen was left.
-                content
-                    .id(model.level?.id)
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.16)) { $0.frame(height: model.contentHeight, alignment: .top) }
+                // The height is the panel's, not the screen's: going from one screen to another moves it too.
+                VStack(spacing: 0) { content.id(model.level?.id) }
+                    .animation(reduceMotion ? nil : Motion.move) { $0.frame(height: model.contentHeight, alignment: .top) }
             }
         }
         .frame(width: Self.width)
@@ -71,11 +71,7 @@ struct LauncherView: View {
             if model.isRecordingShortcut {
                 Text("Press the new shortcut").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7))
             }
-            if model.showsResults, (model.selected?.actions.count ?? 0) > 1 {
-                Button("Actions", systemImage: "ellipsis") { model.showActions() }
-                    .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.extraLarge)
-                    .help("Actions (⌘K)")
-            }
+            ActionsButton(model: model)
         }
         .padding(.leading, 18)
         .padding(.trailing, 12)
@@ -89,18 +85,13 @@ struct LauncherView: View {
             HStack(spacing: 0) {
                 ResultList(model: model).frame(width: 340)
                 Divider().opacity(0.5)
-                PreviewPane(preview: model.selected?.preview, item: model.selected)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ChosenPreview(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         case .grid(let columns):
             VStack(spacing: 0) {
                 ResultGrid(model: model, columns: columns)
                 // A picture alone doesn't say what it is.
-                if columns > 8, let selected = model.selected {
-                    Divider().opacity(0.5)
-                    Text(selected.title).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
-                        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
-                }
+                if columns > 8 { ChosenName(model: model) }
             }
         case .document:
             if case .definition(let entry)? = model.selected?.preview {
@@ -108,6 +99,71 @@ struct LauncherView: View {
             } else {
                 EmptyState(text: model.items.isEmpty && !model.isWaiting ? "No definition found" : "")
             }
+        }
+    }
+}
+
+// What follows the selection, each on its own: moving it draws these and two rows, not the whole panel.
+
+private struct ActionsButton: View {
+    var model: LauncherModel
+
+    var body: some View {
+        if model.showsResults, (model.selected?.actions.count ?? 0) > 1 {
+            Button("Actions", systemImage: "ellipsis") { model.showActions() }
+                .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.extraLarge)
+                .help("Actions (⌘K)")
+        }
+    }
+}
+
+private struct ChosenPreview: View {
+    var model: LauncherModel
+    var body: some View { PreviewPane(preview: model.selected?.preview, item: model.selected) }
+}
+
+private struct ChosenName: View {
+    var model: LauncherModel
+
+    var body: some View {
+        if let selected = model.selected {
+            Divider().opacity(0.5)
+            Text(selected.title).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
+                .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
+        }
+    }
+}
+
+/// A row's highlight, its press and what VoiceOver hears of it.
+private struct Selectable: ViewModifier {
+    var model: LauncherModel
+    let index: Int
+    var radius: CGFloat = 10
+    /// A note can't be chosen.
+    var isNote = false
+
+    func body(content: Content) -> some View {
+        let isSelected = index == model.selection
+        content
+            .background { if isSelected, !isNote { Highlight(radius: radius) } }
+            .contentShape(Rectangle())
+            .onTapGesture { model.activate(index) }
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { model.activate(index) }
+    }
+}
+
+/// Scrolls the list to the selection when the keyboard moved it. The pointer is already on it.
+private struct Follow: View {
+    var model: LauncherModel
+    let proxy: ScrollViewProxy
+    @Binding var position: ScrollPosition
+
+    var body: some View {
+        Color.clear.onChange(of: model.selection) { _, selection in
+            guard !model.selectionFromPointer else { return }
+            // All the way up at the first one, so the title over it shows too.
+            if selection < (model.layout.isGrid ? model.columns : 1) { position.scrollTo(y: 0) } else { proxy.scrollTo(selection) }
         }
     }
 }
@@ -182,18 +238,13 @@ private struct ResultList: View {
                                     AnyView(rich)
                                         .padding(.horizontal, 10)
                                         .frame(maxWidth: .infinity, minHeight: item.height, maxHeight: item.height, alignment: .leading)
-                                        .background { if index == model.selection { Highlight() } }
                                         .accessibilityElement(children: .ignore).accessibilityLabel(rich.spoken)
                                 } else {
-                                    ResultRow(item: item, isSelected: index == model.selection)
+                                    ResultRow(item: item).accessibilityElement(children: .combine)
                                 }
                             }
+                            .modifier(Selectable(model: model, index: index, isNote: item.actions.isEmpty))
                             .id(index)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.activate(index) }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(index == model.selection ? [.isButton, .isSelected] : .isButton)
-                            .accessibilityAction { model.activate(index) }
                         }
                     }
                 }
@@ -210,11 +261,7 @@ private struct ResultList: View {
             .background(PointerMoves { point in
                 if let index = Self.row(at: point.y + model.scrollOffset, in: model.sections) { model.hover(index) }
             })
-            .onChange(of: model.selection) { _, selection in
-                // The keyboard moved it: keep it in view. The pointer is
-                // already on it.
-                if !model.selectionFromPointer { proxy.scrollTo(selection) }
-            }
+            .background { Follow(model: model, proxy: proxy, position: $position) }
             // New results start at the top.
             .onChange(of: model.query) { position.scrollTo(y: 0) }
             .onChange(of: model.filter) { position.scrollTo(y: 0) }
@@ -251,7 +298,6 @@ private struct ResultList: View {
 /// things. A shortcut sits on the right in a small grey capsule.
 struct ResultRow: View {
     let item: Item
-    let isSelected: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -286,16 +332,13 @@ struct ResultRow: View {
         }
         .padding(.horizontal, 10)
         .frame(height: LauncherModel.rowHeight)
-        .background {
-            // A note can't be chosen.
-            if isSelected, !item.actions.isEmpty { Highlight() }
-        }
     }
 }
 
 /// Behind the selected row.
 struct Highlight: View {
-    var body: some View { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.125)) }
+    var radius: CGFloat = 10
+    var body: some View { RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color.primary.opacity(0.125)) }
 }
 
 // MARK: Grid
@@ -349,10 +392,9 @@ private struct ResultGrid: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: columns), spacing: 2) {
                             ForEach(Array(section.items.enumerated()), id: \.offset) { itemIndex, item in
                                 let index = offsets[sectionIndex] + itemIndex
-                                GridCell(item: item, isSelected: index == model.selection)
+                                GridCell(item: item)
+                                    .modifier(Selectable(model: model, index: index, radius: 12))
                                     .id(index)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { model.activate(index) }
                             }
                         }
                         // Where each section's cells are, for the pointer.
@@ -372,9 +414,7 @@ private struct ResultGrid: View {
             .background(PointerMoves { point in
                 if let index = cell(at: CGPoint(x: point.x, y: point.y + model.scrollOffset)) { model.hover(index) }
             })
-            .onChange(of: model.selection) { _, selection in
-                if !model.selectionFromPointer { proxy.scrollTo(selection) }
-            }
+            .background { Follow(model: model, proxy: proxy, position: $position) }
             .onChange(of: model.query) { position.scrollTo(y: 0) }
             .onChange(of: model.filter) { position.scrollTo(y: 0) }
         }
@@ -383,7 +423,6 @@ private struct ResultGrid: View {
 
 private struct GridCell: View {
     let item: Item
-    let isSelected: Bool
 
     var body: some View {
         Group {
@@ -401,9 +440,6 @@ private struct GridCell: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isSelected ? AnyShapeStyle(Color.primary.opacity(0.125)) : AnyShapeStyle(.clear))
-        }
         .help(item.title)
     }
 }
@@ -429,7 +465,7 @@ struct IconView: View {
         case .image(let image):
             Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(width: size, height: size)
         case .thumbnail(let url):
-            SmallThumbnail(url: url, size: size)
+            FilePicture(url: url, size: .row).frame(width: size, height: size)
         case .color(let color):
             RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).fill(Color(nsColor: color))
                 .frame(width: size * 0.86, height: size * 0.86)
@@ -438,45 +474,6 @@ struct IconView: View {
         case .none:
             Color.clear.frame(width: size, height: size)
         }
-    }
-}
-
-/// A picture of a file in a row, made once and kept.
-private struct SmallThumbnail: View {
-    let url: URL
-    let size: CGFloat
-    @State private var image: NSImage?
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            } else {
-                Image(nsImage: Icons.icon(for: url.path)).resizable()
-            }
-        }
-        .frame(width: size, height: size)
-        .task(id: url) { image = await Thumbnails.cached(url, size: size) }
-    }
-}
-
-/// File and app icons, kept for a while: asking for one is a trip to the
-/// icon service. The icon service draws them, and shares what it drew with
-/// every app, so a kept icon costs Spotlight little.
-enum Icons {
-    private static let cache: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 400
-        return cache
-    }()
-
-    static func icon(for path: String) -> NSImage {
-        if let cached = cache.object(forKey: path as NSString) { return cached }
-        let image = NSWorkspace.shared.icon(forFile: path)
-        image.size = NSSize(width: 64, height: 64)
-        cache.setObject(image, forKey: path as NSString)
-        return image
     }
 }
 
@@ -518,8 +515,7 @@ private struct PreviewPane: View {
             case nil:
                 EmptyState(text: item == nil ? "Nothing here yet" : "")
             case .image(let url):
-                Thumbnail(url: url)
-                    .padding(14)
+                PicturePreview(url: url).padding(14)
             case .file(let url):
                 FilePreview(url: url)
             case .color(let color, let values):
@@ -553,46 +549,29 @@ private struct LongText: View {
     }
 }
 
-private struct Thumbnail: View {
+private struct PicturePreview: View {
     let url: URL
-    @State private var image: NSImage?
-    @State private var failed = false
 
     var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
-            } else if failed {
-                // Moved or deleted since it was copied.
-                VStack(spacing: 8) {
-                    Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30)).foregroundStyle(.primary.opacity(0.55))
-                    Text(FileManager.default.fileExists(atPath: url.path) ? "No preview" : "The file is gone")
-                        .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7))
-                }
-            } else {
-                ProgressView().controlSize(.small)
+        // Moved or deleted since it was copied.
+        if FileManager.default.fileExists(atPath: url.path) {
+            FilePicture(url: url, size: .preview).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30)).foregroundStyle(.primary.opacity(0.55))
+                Text("The file is gone").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7))
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: url) {
-            image = nil
-            failed = false
-            image = await Thumbnails.image(for: url, size: CGSize(width: 400, height: 360))
-            failed = image == nil
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
 
 private struct FilePreview: View {
     let url: URL
-    @State private var thumbnail: NSImage?
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(nsImage: thumbnail ?? Icons.icon(for: url.path)).resizable().aspectRatio(contentMode: .fit)
-                .frame(maxWidth: 220, maxHeight: 200)
+            FilePicture(url: url, size: .preview).frame(width: 220, height: 200)
             Text(url.lastPathComponent).font(.system(size: 14, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
             Text(url.deletingLastPathComponent().path.abbreviatingTilde).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
                 .lineLimit(2).multilineTextAlignment(.center).truncationMode(.middle)
@@ -602,7 +581,6 @@ private struct FilePreview: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: url) { thumbnail = await Thumbnails.image(for: url, size: CGSize(width: 440, height: 400)) }
     }
 
     private var details: String? {
@@ -611,29 +589,6 @@ private struct FilePreview: View {
         if values.isDirectory != true, let size = values.fileSize { parts.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)) }
         if let date = values.contentModificationDate { parts.append("Modified " + date.formatted(.relative(presentation: .named))) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-}
-
-/// Small pictures of files, made by Quick Look off the main thread.
-enum Thumbnails {
-    private static let small: NSCache<NSURL, NSImage> = {
-        let cache = NSCache<NSURL, NSImage>()
-        cache.countLimit = 200
-        return cache
-    }()
-
-    /// A row-sized picture, kept for next time.
-    static func cached(_ url: URL, size: CGFloat) async -> NSImage? {
-        if let image = small.object(forKey: url as NSURL) { return image }
-        let image = await self.image(for: url, size: CGSize(width: size, height: size))
-        if let image { small.setObject(image, forKey: url as NSURL) }
-        return image
-    }
-
-    static func image(for url: URL, size: CGSize) async -> NSImage? {
-        let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: 2, representationTypes: .thumbnail)
-        guard let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return nil }
-        return thumbnail.nsImage
     }
 }
 

@@ -7,8 +7,9 @@ final class DockPreview: Feature {
     static let shared = DockPreview()
     let setting = Pref.dockPreview
 
-    private let model = DockPreviewModel()
-    private lazy var panel = OverlayPanel { DockPreviewView(model: model, previews: model.previews) }
+    private let stage = CardStage()
+    private lazy var panel = OverlayPanel { CardStageView(stage: stage) }
+    private var windows: [AppWindow] = []
 
     private var monitor: Any?
     private var pointer: Int?
@@ -24,8 +25,8 @@ final class DockPreview: Feature {
     private var pointerReachedPanel = false
 
     func start() {
-        model.onPick = { [weak self] window in self?.pick(window) }
-        model.onClose = { [weak self] window in self?.close(window) }
+        stage.onPick = { [weak self] id in self?.windows.first { Int($0.id) == id }.map { self?.pick($0) } }
+        stage.onClose = { [weak self] id in self?.windows.first { Int($0.id) == id }.map { self?.close($0) } }
         // Thirty looks a second at most, while the pointer moves.
         pointer = PointerWatch.shared.add { [weak self] _ in
             guard let self, Date().timeIntervalSince(self.lastLook) > 1.0 / 40 else { return }
@@ -130,37 +131,37 @@ final class DockPreview: Feature {
     private func show(_ windows: [AppWindow], pid: pid_t, tile: CGRect) {
         guard !windows.isEmpty else { return dismiss() }
         stay()
+        // Over another icon with a preview up: the slab goes there.
+        let moving = shown != nil && panel.isVisible
+        if shown?.pid != pid { pointerReachedPanel = false }
         shown = (pid, tile)
-        pointerReachedPanel = false
-        model.windows = windows
-        model.icon = NSRunningApplication(processIdentifier: pid)?.icon
+        self.windows = windows
 
-        let edge = Dock.edge
-        let anchor = tile.flipped
-        let screen = (NSScreen.containing(anchor.center) ?? NSScreen.screens[0]).visibleFrame
-        // A bottom Dock gets a row of cards, a side Dock a column.
-        let room = (edge == .bottom ? screen.width : screen.height) - 2 * Grid.inset
-        let most = max(1, Int((room + Card.spacing) / ((edge == .bottom ? Card.width : Card.height) + Card.spacing)))
-        if edge == .bottom {
-            model.columns = min(windows.count, most)
-        } else {
-            model.columns = (windows.count + most - 1) / most
+        let edge = Dock.edge, anchor = tile.flipped
+        let screen = NSScreen.containing(anchor.center) ?? NSScreen.screens[0]
+        let visible = screen.visibleFrame, bounds = screen.frame
+        // A bottom Dock gets rows of cards, a side Dock a column, or more when one isn't enough.
+        var room = CGSize(width: visible.width - 48, height: visible.height * 0.75)
+        if edge != .bottom { room = CGSize(width: visible.width * 0.5, height: visible.height - 48) }
+        var grid = CardGrid.fit(windows.count, in: room)
+        if edge != .bottom {
+            let most = max(1, Int((room.height + Card.spacing) / (Card.size(1).height + Card.spacing)))
+            grid = CardGrid.fit(windows.count, in: room, most: (windows.count + most - 1) / most)
         }
-        let rows = (windows.count + model.columns - 1) / model.columns
-        let size = Grid.size(columns: model.columns, rows: rows)
-        // The glass sits a few points off the Dock; its margin overlaps it.
-        let gap = 6 - Grid.margin
+        let size = CardStage.slabSize(windows.count, grid), gap: CGFloat = 6
         var origin: NSPoint
         switch edge {
         case .bottom: origin = NSPoint(x: anchor.midX - size.width / 2, y: anchor.maxY + gap)
         case .left: origin = NSPoint(x: anchor.maxX + gap, y: anchor.midY - size.height / 2)
         case .right: origin = NSPoint(x: anchor.minX - gap - size.width, y: anchor.midY - size.height / 2)
         }
-        let bounds = NSScreen.containing(anchor.center)?.frame ?? screen
-        origin.x = min(max(origin.x, bounds.minX - Grid.margin + 8), bounds.maxX + Grid.margin - 8 - size.width)
-        origin.y = min(max(origin.y, bounds.minY - Grid.margin + 8), bounds.maxY + Grid.margin - 8 - size.height)
-        panel.show(NSRect(origin: origin, size: size))
-        model.previews.start(windows.map(\.id))
+        origin.x = min(max(origin.x, bounds.minX + 8), bounds.maxX - 8 - size.width)
+        origin.y = min(max(origin.y, bounds.minY + 8), bounds.maxY - 8 - size.height)
+        glassFrame = NSRect(origin: origin, size: size)
+        let icon = NSRunningApplication(processIdentifier: pid)?.icon, name = NSRunningApplication(processIdentifier: pid)?.localizedName
+        stage.set(windows.map { CardStage.Entry(id: Int($0.id), window: $0, icon: icon, title: WindowTitles.display($0.title, app: name)) }, grid: grid,
+                  slab: CGRect(x: origin.x - bounds.minX, y: bounds.maxY - origin.y - size.height, width: size.width, height: size.height), moving: moving && panel.frame == bounds)
+        panel.show(bounds)
         if Pref.dockPreviewKeepDock.value { Dock.hold() }
         watch()
     }
@@ -172,12 +173,12 @@ final class DockPreview: Feature {
         guard shown != nil else { return }
         shown = nil
         panel.orderOut(nil)
-        model.previews.stop()
+        stage.previews.stop()
         Dock.release()
     }
 
-    /// The visible slab, without the transparent margin around it.
-    private var glassFrame: NSRect { panel.frame.insetBy(dx: Grid.margin, dy: Grid.margin) }
+    /// The slab, on the screen.
+    private var glassFrame = NSRect.zero
 
     /// The strip between an icon and the panel above (or beside) it.
     private func corridor(from tile: CGRect) -> NSRect {
@@ -203,9 +204,11 @@ final class DockPreview: Feature {
     }
 
     private func close(_ window: AppWindow) {
-        guard let pid = shown?.pid else { return }
+        guard let shown else { return }
+        let pid = shown.pid, left = windows.filter { $0.id != window.id }
         WindowActions.close(window)
-        model.windows.removeAll { $0.id == window.id }
+        // The others close up at once.
+        if left.isEmpty { panel.orderOut(nil) } else { show(left, pid: pid, tile: shown.tile) }
         // The app may refuse (unsaved changes): look again once it has had
         // time to answer, and show what is really there.
         Task { [weak self] in
@@ -214,43 +217,5 @@ final class DockPreview: Feature {
             guard let self, let shown = self.shown, shown.pid == pid else { return }
             self.show(windows, pid: pid, tile: shown.tile)
         }
-        if model.windows.isEmpty { panel.orderOut(nil) }
-    }
-}
-
-@Observable final class DockPreviewModel {
-    var windows: [AppWindow] = []
-    var columns = 1
-    var icon: NSImage?
-    let previews = LivePreviews()
-    var onPick: (AppWindow) -> Void = { _ in }
-    var onClose: (AppWindow) -> Void = { _ in }
-}
-
-struct DockPreviewView: View {
-    var model: DockPreviewModel
-    var previews: LivePreviews
-
-    var body: some View {
-        GlassPanel {
-            VStack(spacing: Card.spacing) {
-                ForEach(Grid.rows(model.windows.count, columns: model.columns), id: \.lowerBound) { row in
-                    HStack(spacing: Card.spacing) {
-                        ForEach(model.windows[row]) { window in
-                            Card(
-                                image: previews.images[window.id],
-                                icon: model.icon,
-                                title: WindowTitles.display(window.title, app: NSRunningApplication(processIdentifier: window.pid)?.localizedName),
-                                isSelected: false,
-                                onHover: { _ in },
-                                onClick: { model.onPick(window) },
-                                onClose: { model.onClose(window) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
