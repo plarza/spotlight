@@ -46,7 +46,7 @@ nonisolated struct DefinitionRow: RichRow {
     @MainActor var body: some View {
         let shown = shown
         HStack(alignment: .top, spacing: 12) {
-            IconView(icon: .file(Items.Apps.dictionary), size: 40)
+            IconView(icon: .file(Items.Apps.dictionary), size: 32)
             VStack(alignment: .leading, spacing: 6) {
                 DefinitionTitle(word: page.word, pronunciation: page.first.first?.pronunciation, part: groups.first?.part ?? "", size: 24)
                 ForEach(Array(shown.enumerated()), id: \.offset) { n, line in

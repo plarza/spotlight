@@ -40,9 +40,7 @@ struct Names {
     private var collided = false                // two of them fell on one number: look through the folder instead
     private var lost = 0
 
-    /// Up to which event the disk's changes are in here.
-    var event: UInt64 = 0
-    /// What the folders and the settings were when it was made: another index is needed if they differ.
+    /// Which folders it is of: another index is needed for others.
     var signature: UInt64 = 0
     /// When the disk was last walked whole.
     var walked = Date.distantPast
@@ -268,7 +266,7 @@ extension Names {
             var magic: UInt32 = Header.good, sum: UInt32 = 0    // the sum is of everything after the header
             var count: UInt32, folders: UInt32, foreigners: UInt32, foreignText: UInt32
             var text: UInt32, unused: UInt32 = 0
-            var event: UInt64, signature: UInt64
+            var signature: UInt64
             var walked: Double
             var own: UInt64 = 0                                 // the sum of this header
         }
@@ -345,7 +343,7 @@ extension Names {
         guard let map = Map(file) else { return nil }
         self.init()
         folders = Array(UnsafeBufferPointer(start: map.table, count: map.folders))
-        (event, signature, walked) = (map.header.event, map.header.signature, Date(timeIntervalSinceReferenceDate: map.header.walked))
+        (signature, walked) = (map.header.signature, Date(timeIntervalSinceReferenceDate: map.header.walked))
         self.map = map
     }
 
@@ -373,20 +371,6 @@ extension Names {
             }
         }
         return columns
-    }
-
-    /// Changes only the event a saved index is right up to.
-    static func mark(_ file: URL, event: UInt64) {
-        let fd = open(file.path, O_RDWR)
-        guard fd >= 0 else { return }
-        defer { close(fd) }
-        var header = Map.Header(count: 0, folders: 0, foreigners: 0, foreignText: 0, text: 0, event: 0, signature: 0, walked: 0)
-        let size = MemoryLayout<Map.Header>.size
-        guard withUnsafeMutableBytes(of: &header, { pread(fd, $0.baseAddress, size, 0) }) == size, header.magic == Map.Header.good, header.event < event else { return }
-        header.event = event
-        header.own = 0
-        header.own = UInt64(withUnsafeBytes(of: header) { files_sum(0, $0.baseAddress, $0.count) })
-        _ = withUnsafeBytes(of: header) { pwrite(fd, $0.baseAddress, size, 0) }
     }
 
     /// Takes what couldn't be written, to be kept in memory.
@@ -457,10 +441,10 @@ extension Names {
             times.append(time)
         }
 
-        func write(to file: URL, event: UInt64, signature: UInt64, walked: Date) throws {
+        func write(to file: URL, signature: UInt64, walked: Date) throws {
             // Folders are numbered as they are met and their entries as they are added, so both rise together.
             var header = Map.Header(count: UInt32(count), folders: UInt32(folders.count), foreigners: UInt32(foreignEntries.count),
-                                    foreignText: UInt32(foreignText.count), text: UInt32(text.count), event: event, signature: signature,
+                                    foreignText: UInt32(foreignText.count), text: UInt32(text.count), signature: signature,
                                     walked: walked.timeIntervalSinceReferenceDate)
             let layout = Layout(header)
             try Safely.write(file) { out in
@@ -498,4 +482,4 @@ extension Names {
     }
 }
 
-extension Names.Map.Header { static let good: UInt32 = 0x5350_4E33 }  // SPN3
+extension Names.Map.Header { static let good: UInt32 = 0x5350_4E34 }  // SPN4

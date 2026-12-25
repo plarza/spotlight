@@ -6,10 +6,11 @@ import Synchronization
 
 /// A private index of files, by name and by the text in them.
 ///
-/// The disk is walked once. From then on the system tells what changed (FSEvents), also what changed while this
-/// wasn't running: the index remembers up to which event it is right, so after a crash or a restart it is told the
-/// rest. Whenever the system can't tell (its history was cut, events were dropped, a disk came back) the folders
-/// concerned are read again. Nothing runs while no file changes: there are no timers.
+/// The disk is walked once. From then on the system tells what changes (FSEvents). What it tells is a hint of where to
+/// look, never what happened: each path is looked up again. A folder is watched before it is read, so nothing falls in
+/// between. What changed while this wasn't running isn't asked of the system, whose history has holes: the saved index
+/// is used at once, and checked against the disk in the background. Nothing runs while no file changes: there are no
+/// timers.
 public final class FilesIndex: Sendable {
     public struct Hit: Sendable {
         public let path: String
@@ -42,11 +43,12 @@ public final class FilesIndex: Sendable {
 
     /// Only touched on `work`.
     private final class Watch: @unchecked Sendable {
-        var stream: FSEventStreamRef?
-        var tops: [DispatchSourceFileSystemObject] = []
-        var paths: [String] = []
+        /// One for the folders there were at the start, and one for each that came since: a stream that is never
+        /// replaced misses nothing.
+        var streams: [FSEventStreamRef] = []
+        var tops: [String: DispatchSourceFileSystemObject] = [:]
+        var paths: Set<String> = []
         var disks: DASession?
-        var event: UInt64 = 0
         var running = false
         /// A save failed (the disk is full): tried again with the next changes.
         var unsaved = false
@@ -54,8 +56,6 @@ public final class FilesIndex: Sendable {
         /// How many files' text is still to be read, and whether that goes on.
         var reading = 0, total = 0
         var segments = 0
-        /// The last event all of whose files are in a segment.
-        var settled: UInt64 = 0
     }
 
     private let shared = Shared(), watch = Watch()
@@ -100,27 +100,22 @@ public final class FilesIndex: Sendable {
             guard !watch.running else { return }
             watch.running = true
             unlink(file.path + ".part")
-            if let names = Files.Names(file), names.signature == signature {
-                watch.event = names.event
+            if let names = Files.Names(file), names.signature == scope.signature {
                 let count = names.count
                 shared.change { $0 = names }
                 tell(Names.ready(count))
-                if let (text, event) = Files.Text.open(folder, signature: signature) {
+                if let text = Files.Text.open(folder, signature: scope.signature) {
                     shared.lock.withLock { _ in shared.text = text }
-                    // Right up to an older event: what came between is told of again.
-                    watch.event = min(watch.event, event)
                     tell(Text.ready(text.count))
-                } else {
-                    // The names are right; the text is read anew.
-                    for root in shared.names.roots() { reread(root.folder, root.path, deep: true) }
                 }
-                // Disks that may have been elsewhere, or aren't here.
-                for root in shared.names.roots() { visit(root.entry, root.folder, root.path, new: false) }
+                listen()
+                // Behind what the folders tell first: a search needn't wait for it.
+                work.async { [self] in if watch.running { check(); settled() } }
             } else {
+                listen()
                 walk()
+                settled()
             }
-            listen()
-            settled()
         }
     }
 
@@ -131,7 +126,7 @@ public final class FilesIndex: Sendable {
             guard watch.running else { return }
             watch.running = false
             deafen()
-            if shared.names.changes > 0 { save() } else { mark() }
+            if shared.names.changes > 0 { save() }
             saveText()
             shared.change { $0 = Files.Names() }
             shared.lock.withLock { _ in shared.text = Files.Text() }
@@ -145,13 +140,14 @@ public final class FilesIndex: Sendable {
 
     /// Asks for changes still being gathered: when a search is about to be typed.
     public func refresh() {
-        work.async { [self] in if let stream = watch.stream { FSEventStreamFlushAsync(stream) } }
+        work.async { [self] in for stream in watch.streams { FSEventStreamFlushAsync(stream) } }
     }
 
     /// Waits for all that was asked for so far: for tests.
     public func settle() {
-        let stream = work.sync { watch.stream }
-        if let stream { FSEventStreamFlushSync(stream) }
+        // Not the waiting kind of flush: called on the way out, it must not wait for ever.
+        work.sync { for stream in watch.streams { FSEventStreamFlushAsync(stream) } }
+        usleep(1 << 14)
         work.sync {}
     }
 
@@ -160,14 +156,6 @@ public final class FilesIndex: Sendable {
     public var texts: Int { shared.lock.withLock { _ in shared.text.count } }
 
     public var count: Int { shared.read { names, _ in names.count } }
-
-    /// The scope, and the history of events of the disk the index is on: another history can't be gone on from.
-    private var signature: UInt64 {
-        var info = stat()
-        guard stat(file.deletingLastPathComponent().path, &info) == 0, let id = FSEventsCopyUUIDForDevice(info.st_dev) else { return scope.signature }
-        let bytes = CFUUIDGetUUIDBytes(id)
-        return scope.signature ^ withUnsafeBytes(of: bytes) { $0.loadUnaligned(as: UInt64.self) ^ $0.loadUnaligned(fromByteOffset: 8, as: UInt64.self) }
-    }
 
     // MARK: Searching
 
@@ -207,16 +195,13 @@ public final class FilesIndex: Sendable {
 
     private func walk() {
         tell(Names.building(0))
-        // What changes while it is read is told of after this event.
-        let event = FSEventsGetCurrentEventId()
         let seen = Mutex<[Walk.File]>([]), roots = scope.folders
         let columns = onThread { [self] in
             Walk.all(scope, threads: 4, progress: { count in self.work.async { if case .building = self.watch.state.names { self.tell(Names.building(count)) } } },
                      see: { file in if Files.Text.wants(file, below: roots) { seen.withLock { $0.append(file) } } })
         }
-        watch.event = event
         do {
-            try columns.write(to: file, event: event, signature: signature, walked: Date())
+            try columns.write(to: file, signature: scope.signature, walked: Date())
             guard let names = Files.Names(file) else { throw CocoaError(.fileReadCorruptFile) }
             shared.change { $0 = names }
             watch.unsaved = false
@@ -231,6 +216,9 @@ public final class FilesIndex: Sendable {
         shared.lock.withLock { _ in shared.offline = []; shared.text.reconcile(files) }
         tell(Names.ready(shared.names.count))
     }
+
+    /// Reads every folder again and puts right what differs.
+    private func check() { onThread { [self] in visitRoots(all: true) } }
 
     /// Reading the whole disk takes a thread of its own, at a quality of its own.
     private func onThread<T>(_ body: @escaping () -> T) -> T {
@@ -279,7 +267,7 @@ public final class FilesIndex: Sendable {
             }
             forget(gone)
             for entry in listing.entries where entry.flags == 0 && entry.size > 0 {
-                touch(Walk.File(path: path + "/" + String(decoding: entry.name, as: UTF8.self), size: Int(entry.size), modified: Int(entry.seconds)))
+                touch(Walk.File(path: path + "/" + String(decoding: entry.name, as: UTF8.self), size: Int(entry.size), modified: Int(entry.seconds), stamp: entry.stamp))
             }
             stack += under
         }
@@ -305,15 +293,14 @@ public final class FilesIndex: Sendable {
 
     private func apply(_ path: String, _ flags: FSEventStreamEventFlags) {
         let has = { (flag: Int) in flags & FSEventStreamEventFlags(flag) != 0 }
-        if has(kFSEventStreamEventFlagHistoryDone) { return }
-        if has(kFSEventStreamEventFlagEventIdsWrapped) { return walk() }
-        if has(kFSEventStreamEventFlagRootChanged) { return visitRoots() }
+        let swapped = has(kFSEventStreamEventFlagRootChanged)
+        if swapped { visitRoots() }
         guard let root = shared.names.roots().filter({ path == $0.path || path.hasPrefix($0.path + "/") }).max(by: { $0.path.count < $1.path.count }) else {
             // Something above all of it.
             if has(kFSEventStreamEventFlagMustScanSubDirs) { for root in shared.names.roots() { reread(root.folder, root.path, deep: true) } }
             return
         }
-        let whole = has(kFSEventStreamEventFlagMustScanSubDirs) || has(kFSEventStreamEventFlagItemRenamed) || has(kFSEventStreamEventFlagItemCloned)
+        let whole = swapped || has(kFSEventStreamEventFlagMustScanSubDirs) || has(kFSEventStreamEventFlagItemRenamed) || has(kFSEventStreamEventFlagItemCloned)
             || has(kFSEventStreamEventFlagMount) || has(kFSEventStreamEventFlagUnmount)
         let parts = path.dropFirst(root.path.count).utf8.split(separator: 47).map(Array.init)
         guard let last = parts.last else { return reread(root.folder, root.path, deep: whole) }
@@ -351,7 +338,7 @@ public final class FilesIndex: Sendable {
             if let known { names.set(known, time: time); return known }
             return names.add(real, to: folder, flags: flags, time: time)
         }
-        if flags == 0 { touch(Walk.File(path: above + "/" + String(decoding: real, as: UTF8.self), size: Int(found.size), modified: Int(found.modified))) }
+        if flags == 0 { touch(Walk.File(path: above + "/" + String(decoding: real, as: UTF8.self), size: Int(found.size), modified: Int(found.modified), stamp: Walk.stamp(found))) }
         if known == nil || whole, let number = shared.names.number(of: entry) { reread(number, above + "/" + String(decoding: real, as: UTF8.self), deep: true) }
     }
 
@@ -405,18 +392,16 @@ public final class FilesIndex: Sendable {
         }
     }
 
-    /// Files not yet in a segment are told of again next time: the event written is from before them.
     private func saveText() {
         var text = shared.text
-        guard (try? text.save(folder, event: text.fresh.isEmpty ? watch.event : watch.settled, signature: signature)) != nil else { return }
-        if text.fresh.isEmpty { watch.settled = watch.event }
+        guard (try? text.save(folder, signature: scope.signature)) != nil else { return }
         shared.lock.withLock { _ in shared.text = text }
     }
 
     private func save() {
         do {
             let columns = shared.names.columns()
-            try columns.write(to: file, event: watch.event, signature: signature, walked: shared.names.walked)
+            try columns.write(to: file, signature: scope.signature, walked: shared.names.walked)
             guard let fresh = Files.Names(file) else { throw CocoaError(.fileReadCorruptFile) }
             let offline = Set(shared.names.roots().filter { shared.offline.contains($0.entry) }.map(\.path))
             shared.change { $0 = fresh }
@@ -424,34 +409,26 @@ public final class FilesIndex: Sendable {
             shared.lock.withLock { _ in shared.offline = away }
             watch.unsaved = false
         } catch {
-            // The old file is still there, right up to its own event.
+            // The old file is still there: checked against the disk next time.
             watch.unsaved = true
         }
     }
 
-    /// Only the event has changed: a few bytes.
-    private func mark() { Files.Names.mark(file, event: watch.event) }
-
     // MARK: Disks
 
-    private func visitRoots() {
+    /// Looks which folders are there. One on a disk that isn't here keeps its files, which aren't shown; back again it
+    /// is read, since it may have been changed elsewhere. `all`: reads those that never went too.
+    private func visitRoots(all: Bool = false) {
         let known = shared.names.roots()
-        for root in known { visit(root.entry, root.folder, root.path, new: true) }
+        for root in known {
+            let here = access(root.path, F_OK) == 0, away = shared.offline.contains(root.entry)
+            shared.lock.withLock { _ in if here { shared.offline.remove(root.entry) } else { shared.offline.insert(root.entry) } }
+            if here, away || all { reread(root.folder, root.path, deep: true) }
+        }
         for folder in scope.folders where !known.contains(where: { $0.path == folder }) && access(folder, F_OK) == 0 {
             let entry = shared.change { $0.add(Array(folder.utf8), to: Files.Names.none, flags: Files.Names.folder, time: 0) }
             reread(shared.names.number(of: entry)!, folder, deep: true)
         }
-    }
-
-    /// A folder searched in may be on a disk that isn't here: its files are kept, and not shown. When it is back it is
-    /// read again, since it may have been changed elsewhere.
-    private func visit(_ entry: UInt32, _ folder: UInt32, _ path: String, new: Bool) {
-        let here = access(path, F_OK) == 0, was = !shared.offline.contains(entry)
-        if !here { shared.lock.withLock { _ in _ = shared.offline.insert(entry) }; return }
-        shared.lock.withLock { _ in _ = shared.offline.remove(entry) }
-        var own = stat(), index = stat()
-        stat(path, &own); stat(file.deletingLastPathComponent().path, &index)
-        if !was || (!new && own.st_dev != index.st_dev) { reread(folder, path, deep: true) }
     }
 
     // MARK: Listening
@@ -477,33 +454,37 @@ public final class FilesIndex: Sendable {
         return (paths, tops)
     }
 
+    /// Watches what isn't watched yet.
     private func listen() {
         let (paths, tops) = watched()
-        watch.paths = paths
-        if !paths.isEmpty {
+        // A folder that went is watched anew when it is back.
+        watch.paths.formIntersection(paths)
+        let new = paths.filter { !watch.paths.contains($0) }
+        watch.paths.formUnion(new)
+        if !new.isEmpty {
             var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
-            let heard: FSEventStreamCallback = { _, info, count, paths, flags, ids in
+            let heard: FSEventStreamCallback = { _, info, count, paths, flags, _ in
                 let index = Unmanaged<FilesIndex>.fromOpaque(info!).takeUnretainedValue()
                 index.changed(UnsafeBufferPointer(start: paths.assumingMemoryBound(to: UnsafePointer<CChar>.self), count: count),
-                           UnsafeBufferPointer(start: flags, count: count), UnsafeBufferPointer(start: ids, count: count))
+                              UnsafeBufferPointer(start: flags, count: count))
             }
-            let flags = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagFullHistory
-            if let stream = FSEventStreamCreate(nil, heard, &context, paths as CFArray, watch.event, latency, FSEventStreamCreateFlags(flags)) {
-                let ignored = scope.ignoredPaths.filter { path in paths.contains { path.hasPrefix($0 + "/") } }
+            let flags = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot
+            if let stream = FSEventStreamCreate(nil, heard, &context, new as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, FSEventStreamCreateFlags(flags)) {
+                let ignored = scope.ignoredPaths.filter { path in new.contains { path.hasPrefix($0 + "/") } }
                 if !ignored.isEmpty { FSEventStreamSetExclusionPaths(stream, Array(ignored.sorted().prefix(8)) as CFArray) }
                 FSEventStreamSetDispatchQueue(stream, work)
                 FSEventStreamStart(stream)
-                watch.stream = stream
+                watch.streams.append(stream)
             }
         }
-        for top in tops {
+        for top in tops where watch.tops[top] == nil {
             let fd = open(top, O_EVTONLY)
             guard fd >= 0 else { continue }
-            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: work)
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: work)
             source.setEventHandler { [weak self] in self?.topChanged(top) }
             source.setCancelHandler { close(fd) }
             source.resume()
-            watch.tops.append(source)
+            watch.tops[top] = source
         }
         if watch.disks == nil, let session = DASessionCreate(nil) {
             let changed: DADiskDescriptionChangedCallback = { _, _, info in
@@ -516,17 +497,16 @@ public final class FilesIndex: Sendable {
     }
 
     private func deafen() {
-        if let stream = watch.stream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
-        watch.stream = nil
-        watch.tops.forEach { $0.cancel() }
-        watch.tops = []
-        if !watch.running, let session = watch.disks { DASessionSetDispatchQueue(session, nil); watch.disks = nil }
+        for stream in watch.streams { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
+        watch.streams = []
+        watch.paths = []
+        watch.tops.values.forEach { $0.cancel() }
+        watch.tops = [:]
+        if let session = watch.disks { DASessionSetDispatchQueue(session, nil) }
+        watch.disks = nil
     }
 
-    /// Goes on from the last event with what is to be watched now: nothing between is missed.
-    private func listenAgain() { deafen(); listen() }
-
-    private func changed(_ paths: UnsafeBufferPointer<UnsafePointer<CChar>>, _ flags: UnsafeBufferPointer<FSEventStreamEventFlags>, _ ids: UnsafeBufferPointer<FSEventStreamEventId>) {
+    private func changed(_ paths: UnsafeBufferPointer<UnsafePointer<CChar>>, _ flags: UnsafeBufferPointer<FSEventStreamEventFlags>) {
         guard watch.running else { return }
         heard.add(paths.count, ordering: .relaxed)
         // Each path once, with all that happened to it: what counts is what is there now.
@@ -537,23 +517,24 @@ public final class FilesIndex: Sendable {
             if all.updateValue((all[path] ?? 0) | flags[i], forKey: path) == nil { order.append(path) }
         }
         for path in order { apply(path, all[path]!) }
-        if let last = ids.filter({ $0 != 0 && $0 != UInt64.max }).max() { watch.event = max(watch.event, last) }
         settled()
     }
 
     private func topChanged(_ top: String) {
-        guard watch.running, let root = shared.names.roots().first(where: { $0.path == top }) else { return }
-        guard access(top, F_OK) == 0 else { return visitRoots() }
+        guard watch.running else { return }
+        guard access(top, F_OK) == 0, let root = shared.names.roots().first(where: { $0.path == top }) else { return disksChanged() }
+        listen()
         reread(root.folder, top, deep: false)
-        if watched().paths != watch.paths { listenAgain() }
         settled()
     }
 
     private func disksChanged() {
         guard watch.running else { return }
-        let before = shared.offline
+        // A folder that isn't there isn't heard from: watched again from the start when it is.
+        for top in watch.tops.keys where access(top, F_OK) != 0 { watch.tops.removeValue(forKey: top)?.cancel() }
+        watch.paths = watch.paths.filter { access($0, F_OK) == 0 }
+        listen()
         visitRoots()
-        if shared.offline != before || watched().paths != watch.paths { listenAgain() }
         settled()
     }
 }

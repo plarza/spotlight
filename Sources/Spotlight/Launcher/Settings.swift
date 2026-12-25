@@ -104,7 +104,7 @@ enum Settings {
         add(.flag("clipboard", "Clipboard History", "Keeps what you copy; never passwords", .clipboard, key: Pref.clipboard))
         add(.keys("launcher.clipboard", "Clipboard History", .clipboard))
         add(S(id: "clipboard.limit", title: "Keep Up To", detail: "Pinned items are always kept", section: .clipboard,
-              kind: .choice(key: Pref.clipboardLimit.key, options: [100, 250, 500, 1000, 2500, 5000].map { ("\($0) items", AnyHashable($0)) })))
+              kind: .choice(key: Pref.clipboardLimit.key, options: [100, 250, 500, 1000, 2500, 5000].map { ("\($0.formatted()) items", AnyHashable($0)) })))
         add(S(id: "clipboard.days", title: "Keep For", detail: "Older items go", section: .clipboard,
               kind: .choice(key: Pref.clipboardDays.key, options: [("1 day", 1), ("1 week", 7), ("1 month", 30), ("3 months", 90), ("1 year", 365),
                                                                 ("Forever", 0)].map { ($0.0, AnyHashable($0.1)) })))

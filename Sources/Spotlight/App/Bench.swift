@@ -376,12 +376,14 @@ enum Bench {
     /// Every key of searches with rows of their own, until the panel is laid out and drawn; and that a row, once
     /// shown, keeps its height as the rest arrives.
     private static func typing(_ model: LauncherModel, _ panel: NSPanel) {
-        var keys: [Double] = [], late: [Double] = [], jumps = 0
+        var keys: [Double] = [], results: [Double] = [], late: [Double] = [], jumps = 0
         for _ in 0..<8 {
             for text in ["define serendipity", "define run", "define harbour", "100 usd in yen", "5 ft 11 in in cm", "3pm london in tokyo", "#ff5733",
                          "days until easter", "12% of 80 + 5", "safari", "settings"] {
                 for end in text.indices {
-                    keys.append(time { model.typed(String(text[...end])); draw(panel) })
+                    var found = 0.0
+                    keys.append(time { found = time { model.typed(String(text[...end])) }; draw(panel) })
+                    results.append(found)
                     let first = model.items.first.map { ($0.id, $0.height) }
                     let start = DispatchTime.now().uptimeNanoseconds
                     CLI.wait(upTo: 2) { model.pending == nil }
@@ -393,6 +395,7 @@ enum Bench {
             }
         }
         report("typing.key.median_ms", median(keys)); report("typing.key.p95_ms", percentile(keys, 0.95)); report("typing.key.p99_ms", percentile(keys, 0.99))
+        report("typing.results.median_ms", median(results)); report("typing.results.p95_ms", percentile(results, 0.95))
         report("typing.rest.median_ms", median(late)); report("typing.rest.p95_ms", percentile(late, 0.95))
         report("typing.rows_that_changed_height", Double(jumps))
         report("typing.keys", Double(keys.count))

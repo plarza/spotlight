@@ -49,7 +49,7 @@ public struct Scope: Sendable, Equatable {
 
 /// One folder's entries, read from the disk and sorted by name.
 struct Listing {
-    struct Entry { let name: [UInt8]; let flags: UInt8; let time: UInt32; let seconds: Int64; let size: Int64 }
+    struct Entry { let name: [UInt8]; let flags: UInt8; let time: UInt32; let seconds: Int64; let size: Int64; let stamp: UInt32 }
     var entries: [Entry] = []
 
     init() {}
@@ -67,7 +67,7 @@ struct Listing {
                 for entry in found[..<Int(count)] {
                     let name = UnsafeBufferPointer(start: UnsafeRawPointer(entry.name!).assumingMemoryBound(to: UInt8.self), count: Int(entry.length))
                     guard let own = Self.flags(name, entry.type, path, scope) else { continue }
-                    entries.append(Entry(name: Array(name), flags: own, time: UInt32(clamping: max(0, entry.modified / 60)), seconds: entry.modified, size: entry.size))
+                    entries.append(Entry(name: Array(name), flags: own, time: UInt32(clamping: max(0, entry.modified / 60)), seconds: entry.modified, size: entry.size, stamp: Walk.stamp(entry)))
                 }
             }
         }
@@ -92,7 +92,12 @@ struct Listing {
 /// one's entries go in side by side.
 enum Walk {
     /// A file and what is known of it, for what reads the files too.
-    struct File: Sendable { let path: String; let size: Int; let modified: Int }
+    struct File: Sendable { let path: String; let size: Int; let modified: Int; let stamp: UInt32 }
+
+    /// Tells one state of a file from another: its size and the time it was changed, to the nanosecond.
+    static func stamp(_ entry: files_entry) -> UInt32 {
+        withUnsafeBytes(of: (entry.modified, entry.nanoseconds, entry.size)) { files_sum(0, $0.baseAddress, $0.count) }
+    }
 
     /// `see` is told of every file, by any of the threads.
     static func all(_ scope: Scope, threads: Int, progress: @escaping @Sendable (Int) -> Void, see: @escaping @Sendable (File) -> Void) -> Names.Columns {
@@ -125,7 +130,7 @@ enum Walk {
                     }
                     let listing = Listing(path, scope, buffer)?.entries ?? []
                     for entry in listing where entry.flags & (Names.folder | Names.package) == 0 && entry.size > 0 {
-                        see(File(path: path + "/" + String(decoding: entry.name, as: UTF8.self), size: Int(entry.size), modified: Int(entry.seconds)))
+                        see(File(path: path + "/" + String(decoding: entry.name, as: UTF8.self), size: Int(entry.size), modified: Int(entry.seconds), stamp: entry.stamp))
                     }
                     let count = state.withLock { state -> Int? in
                         state.columns.open(number)

@@ -39,7 +39,7 @@ import SwiftUI
     /// The search field's text changes from code.
     @ObservationIgnored var onQueryChange: ((String) -> Void)?
 
-    @ObservationIgnored private(set) var items: [Item] = []
+    private(set) var items: [Item] = []
     /// The height of what is listed under the field, worked out once per
     /// set of results.
     private(set) var contentHeight: CGFloat = 0
@@ -56,6 +56,8 @@ import SwiftUI
     /// Counts searches: a result for an older one is dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var nextLevel = 0
+    /// The selection was moved by hand since the text last changed.
+    @ObservationIgnored private var moved = false
     /// The level the results on screen belong to.
     @ObservationIgnored private var shownLevel: Int?
     /// The search's fuller results, on their way.
@@ -187,6 +189,7 @@ import SwiftUI
         guard let screen else { return }
         pending?.cancel()
         generation += 1
+        if case .first = select { moved = false }
         let (current, query, filter) = (generation, query, filter)
         let results = withObservationTracking {
             screen.results(for: query, filter: filter)
@@ -214,7 +217,10 @@ import SwiftUI
             let later = await screen.later(for: query, filter: filter)
             guard let self, self.generation == current else { return }
             self.pending = nil
-            if let later { self.show(later, select: .id(self.selected?.id, fallback: self.selection)) }
+            // Files that were asked for are what is wanted, not the web search that stood there until they came.
+            let asked = later.map { $0.first { !$0.items.isEmpty }?.title == "Files" } ?? false
+            let waited = asked && self.selected?.id.hasPrefix("fallback:") == true && !self.moved
+            if let later { self.show(later, select: waited ? .first : .id(self.selected?.id, fallback: self.selection)) }
         }
     }
 
@@ -319,6 +325,7 @@ import SwiftUI
         pointer = location
         guard items.indices.contains(index), selection != index, !isRecordingShortcut else { return }
         selectionFromPointer = true
+        moved = true
         selection = index
     }
 
@@ -445,6 +452,7 @@ import SwiftUI
     private func move(_ step: Int) {
         guard !items.isEmpty else { return }
         selectionFromPointer = false
+        moved = true
         selection = min(max(selection + step, 0), items.count - 1)
     }
 

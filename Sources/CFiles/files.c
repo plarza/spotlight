@@ -16,7 +16,7 @@ static const char *take(const char *at, const attribute_set_t *has, files_entry 
         e->name = at + ref.attr_dataoffset; e->length = ref.attr_length ? ref.attr_length - 1 : 0; at += sizeof ref;
     }
     if (has->commonattr & ATTR_CMN_OBJTYPE) { uint32_t t; memcpy(&t, at, 4); e->type = (uint8_t)t; at += 4; }
-    if (has->commonattr & ATTR_CMN_MODTIME) { struct timespec t; memcpy(&t, at, sizeof t); e->modified = t.tv_sec; at += sizeof t; }
+    if (has->commonattr & ATTR_CMN_MODTIME) { struct timespec t; memcpy(&t, at, sizeof t); e->modified = t.tv_sec; e->nanoseconds = t.tv_nsec; at += sizeof t; }
     if (has->dirattr & ATTR_DIR_MOUNTSTATUS) { uint32_t m; memcpy(&m, at, 4); e->mount = (m & DIR_MNTSTATUS_MNTPOINT) != 0; at += 4; }
     if (has->fileattr & ATTR_FILE_DATALENGTH) { off_t s; memcpy(&s, at, sizeof s); e->size = s; at += sizeof s; }
     return at;

@@ -18,10 +18,10 @@ final class Segment: @unchecked Sendable {
         var magic: UInt32 = good, docs: UInt32 = 0
         var names: UInt64 = 0, paths: UInt64 = 0, text: UInt64 = 0, postings: UInt64 = 0, keys: UInt64 = 0, end: UInt64 = 0  // where each starts
         var sum: UInt64 = 0
-        static let good: UInt32 = 0x5350_5434  // SPT4
+        static let good: UInt32 = 0x5350_5435  // SPT5
     }
 
-    struct Doc { var path: UInt32, length: UInt32, modified: UInt32, size: UInt32, text: UInt32, kept: UInt32 }
+    struct Doc { var path: UInt32, length: UInt32, modified: UInt32, stamp: UInt32, text: UInt32, kept: UInt32 }
     struct Name { var number: UInt64, doc: UInt64 }
     struct Key { var trigram: UInt32, count: UInt32, start: UInt64 }
 
@@ -63,7 +63,7 @@ final class Segment: @unchecked Sendable {
     func modified(_ i: Int) -> Int { Int(doc(i).modified) }
     func kept(_ i: Int) -> Int { Int(doc(i).kept) }
     func withKept<T>(_ i: Int, _ use: (UnsafeBufferPointer<UInt8>) -> T) -> T { let d = doc(i); return use(bytes(header.text, d.text, d.kept)) }
-    func same(_ i: Int, _ file: Walk.File) -> Bool { let d = doc(i); return d.modified == UInt32(clamping: max(0, file.modified)) && d.size == UInt32(clamping: file.size) }
+    func same(_ i: Int, _ file: Walk.File) -> Bool { doc(i).stamp == file.stamp }
 
     static func number(_ path: some Sequence<UInt8>) -> UInt64 { path.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 } }
 
@@ -128,9 +128,9 @@ final class Segment: @unchecked Sendable {
 
     private struct Table {
         var docs: [Doc] = [], names: [Name] = [], paths: [UInt8] = [], text: [UInt8] = []
-        mutating func add(_ path: some Collection<UInt8>, modified: UInt32, size: UInt32, kept: UnsafeBufferPointer<UInt8>?) {
+        mutating func add(_ path: some Collection<UInt8>, modified: UInt32, stamp: UInt32, kept: UnsafeBufferPointer<UInt8>?) {
             names.append(Name(number: Segment.number(path), doc: UInt64(docs.count)))
-            docs.append(Doc(path: UInt32(paths.count), length: UInt32(path.count), modified: modified, size: size, text: UInt32(text.count), kept: UInt32(kept?.count ?? 0)))
+            docs.append(Doc(path: UInt32(paths.count), length: UInt32(path.count), modified: modified, stamp: stamp, text: UInt32(text.count), kept: UInt32(kept?.count ?? 0)))
             paths.append(contentsOf: path)
             if let kept { text.append(contentsOf: kept) }
         }
@@ -201,11 +201,21 @@ final class Segment: @unchecked Sendable {
         final class Worker: @unchecked Sendable { let reader = FileReader(); var seen = [UInt64](repeating: 0, count: 1 << 18), out = [UInt32](repeating: 0, count: TextKinds.maxText + 1) }
         struct Read { var trigrams: [UInt32]; var kept: [UInt8]? }
         let workers = Mutex<[Worker]>([]), group = 64
+        var texts: [String: String] = [:]
+        var waiting = files.filter { TextKinds.kind(name: ($0.path as NSString).lastPathComponent, size: $0.size) == true }.map(\.path)[...]
         for start in stride(from: 0, to: files.count, by: group) {
             let batch = Array(files[start..<min(files.count, start + group)])
             let documents = batch.indices.filter { TextKinds.kind(name: (batch[$0].path as NSString).lastPathComponent, size: batch[$0].size) == true }
-            let texts = documents.isEmpty ? [] : reader(documents.map { batch[$0].path })
-            let kept = Dictionary(uniqueKeysWithValues: zip(documents, texts))
+            var kept: [Int: String] = [:]
+            for n in documents {
+                // Enough of those to come at once that starting the reader is worth it.
+                if texts[batch[n].path] == nil {
+                    let next = Array(waiting.prefix(128))
+                    waiting.removeFirst(next.count)
+                    texts = Dictionary(zip(next, reader(next))) { first, _ in first }
+                }
+                kept[n] = texts[batch[n].path]
+            }
             let results = Mutex([Read?](repeating: nil, count: batch.count))
             DispatchQueue.concurrentPerform(iterations: min(4, batch.count)) { lane in
                 let worker = workers.withLock { $0.popLast() } ?? Worker()
@@ -233,8 +243,8 @@ final class Segment: @unchecked Sendable {
                 let doc = UInt64(table.docs.count)
                 for trigram in read.trigrams { pairs.append(UInt64(trigram) << 32 | doc) }
                 let file = batch[n], path = Array(file.path.utf8)
-                let (modified, size) = (UInt32(clamping: max(0, file.modified)), UInt32(clamping: file.size))
-                if let kept = read.kept { kept.withUnsafeBufferPointer { table.add(path, modified: modified, size: size, kept: $0) } } else { table.add(path, modified: modified, size: size, kept: nil) }
+                let modified = UInt32(clamping: max(0, file.modified))
+                if let kept = read.kept { kept.withUnsafeBufferPointer { table.add(path, modified: modified, stamp: file.stamp, kept: $0) } } else { table.add(path, modified: modified, stamp: file.stamp, kept: nil) }
             }
             if pairs.count >= Self.pairs || table.text.count > 1 << 30 { try flush() }
             progress(start + batch.count)
@@ -263,7 +273,7 @@ final class Segment: @unchecked Sendable {
             numbers.append((0..<segment.docs).map { i in
                 guard !segment.isBuried(i) else { return .max }
                 let d = segment.doc(i)
-                table.add(segment.bytes(segment.header.paths, d.path, d.length), modified: d.modified, size: d.size,
+                table.add(segment.bytes(segment.header.paths, d.path, d.length), modified: d.modified, stamp: d.stamp,
                           kept: d.kept > 0 ? segment.bytes(segment.header.text, d.text, d.kept) : nil)
                 return UInt32(table.docs.count - 1)
             })

@@ -75,7 +75,7 @@ struct Text {
     var due: [Walk.File] { fresh.values.sorted { $0.path < $1.path } }
 
     mutating func put(_ made: [Segment], for files: [Walk.File]) {
-        for file in files where fresh[file.path].map({ $0.size == file.size && $0.modified == file.modified }) ?? false {
+        for file in files where fresh[file.path].map({ $0.stamp == file.stamp }) ?? false {
             fresh[file.path] = nil
             documents.remove(file.path)
         }
@@ -103,9 +103,9 @@ struct Text {
 
     // MARK: Which segments there are
 
-    private struct List: Codable { var event: UInt64, signature: UInt64, segments: [One]; struct One: Codable { let name: String, dead: Data } }
+    private struct List: Codable { var signature: UInt64, segments: [One]; struct One: Codable { let name: String, dead: Data } }
 
-    static func open(_ folder: URL, signature: UInt64) -> (Text, UInt64)? {
+    static func open(_ folder: URL, signature: UInt64) -> Text? {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("text.json")), let list = try? JSONDecoder().decode(List.self, from: data),
               list.signature == signature else { return nil }
         var text = Text()
@@ -113,12 +113,12 @@ struct Text {
             guard let segment = Segment(folder.appendingPathComponent(one.name)), segment.exhume(one.dead) else { return nil }
             text.segments.append(segment)
         }
-        return (text, list.event)
+        return text
     }
 
     /// Writes down which segments count, then removes those that don't.
-    mutating func save(_ folder: URL, event: UInt64, signature: UInt64) throws {
-        let list = List(event: event, signature: signature, segments: segments.map { .init(name: $0.file.lastPathComponent, dead: $0.dead) })
+    mutating func save(_ folder: URL, signature: UInt64) throws {
+        let list = List(signature: signature, segments: segments.map { .init(name: $0.file.lastPathComponent, dead: $0.dead) })
         let data = try JSONEncoder().encode(list)
         try Safely.write(folder.appendingPathComponent("text.json")) { try $0.write(data) }
         changed = false

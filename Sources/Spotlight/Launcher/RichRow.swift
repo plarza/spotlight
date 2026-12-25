@@ -64,10 +64,10 @@ nonisolated struct Answer: RichRow {
         let under = note.isEmpty ? detail.hasSuffix(" =") ? String(detail.dropLast(2)) : detail : note
         HStack(spacing: 12) {
             if let color {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: color)).frame(width: 40, height: 56)
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.15)))
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: color)).frame(width: 32, height: 52)
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.15)))
             } else {
-                IconView(icon: .file(icon), size: 40)
+                IconView(icon: .file(icon), size: 32)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(written).lineLimit(1).minimumScaleFactor(0.5)

@@ -10,6 +10,7 @@ typedef struct {
     uint8_t type;           // VREG 1, VDIR 2, VLNK 5
     bool mount;             // another disk begins here
     int64_t modified;       // seconds since 1970
+    int64_t nanoseconds;
     int64_t size;
 } files_entry;
 

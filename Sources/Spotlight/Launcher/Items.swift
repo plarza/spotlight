@@ -274,8 +274,8 @@ enum Items {
         let icon: ItemIcon
         let preview: Preview
         switch clip.kind {
-        case .text: icon = .image(Self.textIcon); preview = .clip(clip)
-        case .link: icon = .image(Self.linkIcon); preview = .text(clip.text ?? "")
+        case .text: icon = .tile("text.alignleft", clip.pinned ? .systemOrange : .systemGray); preview = .clip(clip)
+        case .link: icon = .tile("link", .systemBlue); preview = .text(clip.text ?? "")
         case .color:
             let value = ColorValue.parse(clip.text ?? "")
             icon = value.map { .color($0.color) } ?? .symbol("paintpalette")
@@ -330,7 +330,7 @@ enum Items {
                 history.clear(); return .refresh },
         ]
         return Item(id: "clip:" + clip.id.uuidString, title: clip.title, subtitle: subtitle, icon: icon,
-                    accessory: clip.pinned ? "Pinned" : "", actions: actions, learns: false, preview: preview)
+                    actions: actions, learns: false, preview: preview)
     }
 
     static func file(_ path: String, modified: Date? = nil) -> Item {
@@ -389,9 +389,6 @@ enum Items {
     }
 
     // MARK: Small parts
-
-    static let textIcon = NSWorkspace.shared.icon(for: .plainText)
-    static let linkIcon = NSWorkspace.shared.icon(for: .internetShortcut)
 
     static func note(_ text: String, symbol: String) -> Item {
         Item(id: "note:" + text, title: text, icon: .symbol(symbol), actions: [], learns: false)
