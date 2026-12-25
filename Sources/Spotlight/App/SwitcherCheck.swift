@@ -19,6 +19,11 @@ enum SwitcherCheck {
             lines.append(line)
             try? lines.joined(separator: "\n").appending("\n").write(toFile: path, atomically: true, encoding: .utf8)
         }
+        // It opens real windows and moves them about: only for whoever sits at this Mac, never for an agent.
+        guard CommandLine.arguments.contains("--on-my-screen") else {
+            log("FAIL it opens windows on the display: Tests/switcher.sh --on-my-screen, by the person in front of it")
+            exit(1)
+        }
         let previous = NSWorkspace.shared.frontmostApplication
         _ = WindowWatcher.shared.start { _ in }
         guard AXIsProcessTrusted() else {

@@ -1,10 +1,10 @@
 #!/bin/bash
-# docs/showcase.webp: the launcher on four searches, drawn off screen by the
+# docs/showcase.webp: the launcher on four searches, drawn into files by a test copy of the
 # built app (./build.sh first), laid out two by two with shadows.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shots=$(mktemp -d)
-build/Spotlight.app/Contents/MacOS/Spotlight --bench --showcase "$shots" > /dev/null
+Lab/quiet.sh . --bench --showcase "$shots" > /dev/null
 for f in "$shots"/*.png; do
   magick "$f" -trim +repage \( +clone -background black -shadow 35x24+0+20 \) +swap \
     -background none -layers merge +repage "$f"

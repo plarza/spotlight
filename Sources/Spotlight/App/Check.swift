@@ -323,8 +323,8 @@ enum CardCheck {
         }
         var ids = Array(1...20), fresh = 21, closed = 0
         set(ids)
-        panel.setFrame(NSRect(x: -20000, y: -20000, width: 1600, height: 900), display: true)
-        panel.orderFrontRegardless()
+        panel.setFrame(NSRect(origin: Unseen.origin, size: CGSize(width: 1600, height: 900)), display: true)
+        Unseen.open(panel)
         turn()
         for round in 0..<4096 {
             // Mostly windows closing, one or several, as quitting an app does; the selection moves meanwhile.
@@ -359,8 +359,8 @@ enum PageCheck {
             return Definitions.Page(word: "word \(n)", entries: entries)
         }
         let shown = Shown(page(0)), panel = OverlayPanel { Host(shown: shown) }
-        panel.setFrame(NSRect(x: -20000, y: -20000, width: 680, height: 460), display: true)
-        panel.orderFrontRegardless()
+        panel.setFrame(NSRect(origin: Unseen.origin, size: CGSize(width: 680, height: 460)), display: true)
+        Unseen.open(panel)
         for n in 1...4096 {
             shown.page = page(n)
             if next(4) == 0 { shown.page = page(n + 5000) }

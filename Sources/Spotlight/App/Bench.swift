@@ -31,13 +31,9 @@ enum Bench {
             return
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--webp") {
-            // A picture, or else the main display, encoded as an area
-            // screenshot is, lossless and at 80%, into <file> and <file>.q80.webp.
-            let picture = CommandLine.arguments.indices.contains(flag + 2) ? CommandLine.arguments[flag + 2] : nil
-            guard let still = picture.map({ NSImage(contentsOfFile: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) })
-                    ?? NSScreen.screens.first.flatMap({
-                        SPWindowListCreateImage($0.frame.flipped, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
-                    })
+            // A picture, encoded as an area screenshot is, lossless and at 80%, into <file> and <file>.q80.webp.
+            guard CommandLine.arguments.indices.contains(flag + 2),
+                  let still = NSImage(contentsOfFile: CommandLine.arguments[flag + 2])?.cgImage(forProposedRect: nil, context: nil, hints: nil)
             else { return }
             let file = CommandLine.arguments[flag + 1]
             for lossless in [true, false] {
@@ -122,8 +118,7 @@ enum Bench {
         let model = LauncherModel()
         let panel = LauncherPanel(model: model)
         panel.alphaValue = 0
-        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        panel.orderFrontRegardless()
+        Unseen.open(panel)
         model.reset(to: [RootScreen.shared])
         model.search()
         draw(panel)
@@ -401,7 +396,7 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
     /// thread for.
     private static func heavy() {
         let model = LauncherModel(), panel = LauncherPanel(model: model)
-        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000)); panel.orderFrontRegardless()
+        Unseen.open(panel)
         report("clips", Double(ClipboardHistory.shared.all.count))
         func settle() { CLI.wait(upTo: 5) { model.pending == nil }; draw(panel) }
         report("first.prepare_ms", time { RootScreen.shared.prepare() })
@@ -442,8 +437,7 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
             window.setContentSize(NSSize(width: width, height: 640))
             SettingsPanel.place.path = path
             RunLoop.main.run(until: Date().addingTimeInterval(1))
-            guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-            view.cacheDisplay(in: view.bounds, to: rep)
+            guard let rep = Unseen.picture(of: window) else { return }
             try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
         }
         shot("top"); shot("dock", ["Dock"]); shot("clipboard", ["Clipboard"], dark: true); shot("shortcuts", ["Window layout", "Layout shortcuts"]); shot("never", ["Clipboard", "Never keep from"]); shot("scopes", ["File search", "Search in"]); shot("aliases", ["Launcher", "Aliases"]); shot("narrow", width: 512)
@@ -465,11 +459,11 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
                 step(n)
                 RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 64))
                 window.contentView?.layoutSubtreeIfNeeded(); window.displayIfNeeded(); CATransaction.flush()
-                guard let image = SPWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .nominalResolution]) else { continue }
+                guard let picture = Unseen.picture(of: window) else { continue }
                 let now = CACurrentMediaTime()
                 times += String(format: "file '%03d.png'\nduration %.4f\n", n, now - last)
                 last = now
-                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: place.appendingPathComponent(String(format: "%03d.png", n)))
+                try? picture.representation(using: .png, properties: [:])?.write(to: place.appendingPathComponent(String(format: "%03d.png", n)))
             }
         }
         let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "",
@@ -507,7 +501,7 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
             stage.selected = ids.first
         }
         set(Array(0..<9), moving: false)
-        cards.setFrame(NSRect(x: -20000, y: -20000, width: screen.width, height: screen.height), display: true); cards.orderFrontRegardless()
+        cards.setFrame(NSRect(origin: Unseen.origin, size: screen), display: true); Unseen.open(cards)
         film(cards, "closing", frames: 48) { n in
             if n == 4 { set([0, 1, 3, 4, 5, 6, 7, 8], moving: true) }
             if n == 14 { set([0, 1, 4, 5, 6, 7, 8], moving: true) }
@@ -571,15 +565,10 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
         RootScreen.shared.prepare()
         let model = LauncherModel()
         let panel = LauncherPanel(model: model)
-        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        panel.orderFrontRegardless()
+        Unseen.open(panel)
         func shot(_ name: String) {
             for _ in 0..<5 { draw(panel); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-            // As the window server composites it, glass and all. The panel is
-            // far off every display, so nothing shows.
-            guard let image = SPWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(panel.windowNumber),
-                                                       [.boundsIgnoreFraming, .bestResolution]) else { return }
-            let rep = NSBitmapImageRep(cgImage: image)
+            guard let rep = Unseen.picture(of: panel) else { return }
             try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
         }
         return (model, panel, shot)
@@ -631,4 +620,34 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
 
     private static func footprintMB() -> Double { Double(vmInfo().phys_footprint) / 1_048_576 }
     private static func peakFootprintMB() -> Double { Double(vmInfo().ledger_phys_footprint_peak) / 1_048_576 }
+}
+
+/// A test copy's windows: nobody ever sees one, and no display is ever captured.
+enum Unseen {
+    static let origin = NSPoint(x: -20000, y: -20000)
+
+    /// Fully transparent and outside every display, or the copy ends.
+    static func open(_ window: NSWindow) {
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.setFrameOrigin(origin)
+        check(window)
+        window.orderFrontRegardless()
+        // macOS may move a window as it opens it.
+        check(window)
+    }
+
+    private static func check(_ window: NSWindow) {
+        guard window.alphaValue == 0, !NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) }) else {
+            window.orderOut(nil)
+            fatalError("A test copy's window would be on a display")
+        }
+    }
+
+    /// The window as it draws itself, without the glass, which only the display's own compositing has.
+    static func picture(of window: NSWindow) -> NSBitmapImageRep? {
+        guard let view = window.contentView?.superview ?? window.contentView, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        return picture
+    }
 }
