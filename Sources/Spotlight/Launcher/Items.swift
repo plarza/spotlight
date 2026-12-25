@@ -345,8 +345,8 @@ enum Items {
                 NSWorkspace.shared.activateFileViewerSelecting([url]); return .close },
             LauncherAction("Copy Path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(path); return .close },
             LauncherAction("Copy File", symbol: "doc.on.clipboard", key: .command(kVK_ANSI_C, .option)) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.writeObjects([url as NSURL])
+                Paste.board.clearContents()
+                Paste.board.writeObjects([url as NSURL])
                 return .close
             },
             LauncherAction("Quick Look", symbol: "eye", key: .command(kVK_ANSI_Y)) {

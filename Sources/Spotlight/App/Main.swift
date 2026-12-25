@@ -205,7 +205,7 @@ enum QueryTool {
                 if let title = section.title { print("  [\(title)]") }
                 for item in section.items.prefix(6) {
                     if let answer = item.rich as? Answer {
-                        print("    = \(answer.value)    (\(answer.detail)) [\(answer.label)]")
+                        print("    = \(answer.value)    (\(answer.detail)) [\(answer.label)]\(answer.note.isEmpty ? "" : " " + answer.note)")
                     } else if let rich = item.rich {
                         print("    = \(rich.spoken)")
                     } else {

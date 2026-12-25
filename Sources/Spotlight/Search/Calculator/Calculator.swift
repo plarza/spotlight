@@ -45,6 +45,14 @@ enum Calculator {
         case .quantity(let quantity):
             guard var result = answer(quantity, parser: parser, question: original) else { return nil }
             if parser.usesTime, quantity.isTime || quantity.format == .plain { result.label = "Date" }
+            if let day = parser.counted { result.note = TimeText.value(day) }
+            // What one of the unit typed is: "1 mi = 1.609 km".
+            if result.label == "Conversion", let to = Units.named(result.unit.trimmed) ?? quantity.unit, !to.isTemperature,
+               let from = parser.units.first(where: { $0.dims == to.dims && $0.symbol != to.symbol }), !from.isTemperature {
+                let one = from.factor / to.factor, shown = result.unit.trimmed
+                // The larger of the two as one: "1 km = 1,000 m", not "1 m = 0.001 km".
+                result.note = one >= 1 ? "1 \(from.symbol) = \(format(one, significant: 4)) \(shown)" : "1 \(shown) = \(format(1 / one, significant: 4)) \(from.symbol)"
+            }
             if result.label == "Currency", let code = Money.code(result.currency) { result.note = Money.rate(from: parser.currencies, to: code) }
             return result
         }

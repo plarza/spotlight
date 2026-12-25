@@ -62,6 +62,12 @@ struct Expression {
         }
     }
 
+    /// The day or time a span was counted to or from: "days until easter".
+    private(set) var counted: Moment?
+
+    /// The units typed.
+    var units: [Unit] { tokens.compactMap { if case .word(let word) = $0 { Units.named(word) } else { nil } } }
+
     /// The currencies typed, by code.
     var currencies: [String] {
         tokens.compactMap { if case .word(let word) = $0 { Money.code(word).map { $0 == "USD_CENT" ? "USD" : $0 } } else { nil } }
@@ -559,16 +565,17 @@ struct Expression {
             let since = joiner == "since"
             let now = Moment.now()
             let calendar = Calendar.current
-            // A time with no day is the next one; a day with no year is the
-            // last one, for "since".
-            if !target.dayGiven, target.date < now.date {
-                target.date = calendar.date(byAdding: .day, value: 1, to: target.date) ?? target.date
+            // A time with no day is the next one, or for "since" the last;
+            // so is a day with no year.
+            if !target.dayGiven, since ? target.date > now.date : target.date < now.date {
+                target.date = calendar.date(byAdding: .day, value: since ? -1 : 1, to: target.date) ?? target.date
             }
-            if since, !target.yearGiven, target.date > now.date {
+            if since, target.dayGiven, !target.yearGiven, target.date > now.date {
                 target.date = calendar.date(byAdding: .year, value: -1, to: target.date) ?? target.date
             }
             let reference = target.hasTime ? now : Moment.day(Date())
             (from, to) = since ? (target, reference) : (reference, target)
+            counted = target
         }
         var span = from.span(to: to)
         span.value = abs(span.value)

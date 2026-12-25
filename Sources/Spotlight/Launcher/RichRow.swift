@@ -64,7 +64,7 @@ nonisolated struct Answer: RichRow {
         let under = note.isEmpty ? detail.hasSuffix(" =") ? String(detail.dropLast(2)) : detail : note
         HStack(spacing: 12) {
             if let color {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: color)).frame(width: 56, height: 56)
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: color)).frame(width: 40, height: 56)
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.15)))
             } else {
                 IconView(icon: .file(icon), size: 40)

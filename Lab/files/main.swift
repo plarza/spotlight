@@ -23,10 +23,14 @@ func time(_ work: () -> Void) -> Double {
     autoreleasepool { work() }
     return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
 }
+/// When the names could first be searched.
+final class Moment: @unchecked Sendable { var at: Date? }
+let ready = Moment()
 func open(_ scope: String, _ folder: String, latency: Double = 1) -> FilesIndex {
     precondition(!scope.hasPrefix(NSHomeDirectory()), "invented folders only")
     let index = FilesIndex(folder: URL(fileURLWithPath: folder), scope: Scope(folders: scope.split(separator: ":").map(String.init), ignored: ["node_modules", "Library"]),
-                           quality: .userInitiated, latency: latency)
+                           quality: .userInitiated, latency: latency,
+                           tell: { if case .ready = $0.names, ready.at == nil { ready.at = Date() } })
     index.start()
     index.settle()
     return index
@@ -47,7 +51,7 @@ case "names":
     let (c, w) = (cpu(), Date())
     let index = open(arguments[1], arguments[2])
     let (wall, spent) = (Date().timeIntervalSince(w), cpu() - c), info = usage()
-    emit(["names": index.count, "wall": wall, "cpu": spent, "peakMB": Double(info.ri_lifetime_max_phys_footprint) / 1_048_576,
+    emit(["names": index.count, "namesWall": ready.at!.timeIntervalSince(w), "wall": wall, "cpu": spent, "peakMB": Double(info.ri_lifetime_max_phys_footprint) / 1_048_576,
           "footprintMB": Double(info.ri_phys_footprint) / 1_048_576, "writtenMB": Double(info.ri_logical_writes) / 1_048_576])
     index.stop()
 case "search":
@@ -60,7 +64,7 @@ case "text":
     let index = open(arguments[1], arguments[2])
     while index.isReading { usleep(20000) }
     let info = usage()
-    emit(["text": index.texts, "wall": Date().timeIntervalSince(w), "cpu": cpu() - c, "peakMB": Double(info.ri_lifetime_max_phys_footprint) / 1_048_576,
+    emit(["text": index.texts, "names": index.count, "namesWall": ready.at!.timeIntervalSince(w), "wall": Date().timeIntervalSince(w), "cpu": cpu() - c, "peakMB": Double(info.ri_lifetime_max_phys_footprint) / 1_048_576,
           "footprintMB": Double(info.ri_phys_footprint) / 1_048_576, "writtenMB": Double(info.ri_logical_writes) / 1_048_576])
     for query in lines(arguments[3]) {
         var ms: [Double] = [], hits: [FilesIndex.Line] = []

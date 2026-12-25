@@ -263,15 +263,25 @@ enum Bench {
             frame.addSubview(back, positioned: .below, relativeTo: content)
         }
         model.reset(to: [RootScreen.shared])
-        if let flag = CommandLine.arguments.firstIndex(of: "--words") {
-            for word in CommandLine.arguments[(flag + 1)...] {
-                model.setQuery("define " + word)
-                CLI.wait(upTo: 8) { model.pending == nil }
+        if let flag = CommandLine.arguments.firstIndex(of: "--ask") {
+            for query in CommandLine.arguments[(flag + 1)...] {
+                model.setQuery(query)
+                // Rates, definitions and files come a moment later.
+                CLI.wait(upTo: 8) { model.pending == nil && (model.items.first?.rich as? Answer)?.value != "…" }
                 model.search(select: .first)
-                shot(word.replacingOccurrences(of: " ", with: "-"))
-                if CommandLine.arguments.contains("--pages") { model.push(DefinitionScreen(word: word)); CLI.wait(upTo: 8) { model.pending == nil }; shot(word + "-page"); model.pop() }
+                shot(query.replacingOccurrences(of: " ", with: "-").replacingOccurrences(of: "/", with: "_"))
+                if CommandLine.arguments.contains("--open"), let item = model.selected, let action = item.primary, item.rich is DefinitionRow {
+                    model.run(action, on: item)
+                    CLI.wait(upTo: 8) { model.pending == nil }
+                    shot(query.replacingOccurrences(of: " ", with: "-") + "-page")
+                    model.pop()
+                }
             }
             panel.orderOut(nil)
+            return
+        }
+        if CommandLine.arguments.contains("--typing") {
+            typing(model, panel)
             return
         }
         // Exchange rates arrive after the first question about money.
@@ -347,6 +357,32 @@ enum Bench {
         press(kVK_Return); say("Return opens the definition", model.levels.count == 2, "\(model.levels.count) deep, on \(model.selected?.title ?? "nothing")")
         say("Never the key window, never the active app", !panel.isKeyWindow && !NSApp.isActive, "key \(panel.isKeyWindow), active \(NSApp.isActive)")
         print("NOTE | front app \(NSWorkspace.shared.frontmostApplication?.processIdentifier == front ? "the same" : "changed by someone") | pointer \(NSEvent.mouseLocation == pointer ? "still" : "moved by someone")")
+        panel.orderOut(nil)
+    }
+
+    /// Every key of searches with rows of their own, until the panel is laid out and drawn; and that a row, once
+    /// shown, keeps its height as the rest arrives.
+    private static func typing(_ model: LauncherModel, _ panel: NSPanel) {
+        var keys: [Double] = [], late: [Double] = [], jumps = 0
+        for _ in 0..<8 {
+            for text in ["define serendipity", "define run", "define harbour", "100 usd in yen", "5 ft 11 in in cm", "3pm london in tokyo", "#ff5733",
+                         "days until easter", "12% of 80 + 5", "safari", "settings"] {
+                for end in text.indices {
+                    keys.append(time { model.typed(String(text[...end])); draw(panel) })
+                    let first = model.items.first.map { ($0.id, $0.height) }
+                    let start = DispatchTime.now().uptimeNanoseconds
+                    CLI.wait(upTo: 2) { model.pending == nil }
+                    draw(panel)
+                    late.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+                    if let first, let now = model.items.first(where: { $0.id == first.0 }), now.height != first.1 { jumps += 1 }
+                }
+                model.typed("")
+            }
+        }
+        report("typing.key.median_ms", median(keys)); report("typing.key.p95_ms", percentile(keys, 0.95)); report("typing.key.p99_ms", percentile(keys, 0.99))
+        report("typing.rest.median_ms", median(late)); report("typing.rest.p95_ms", percentile(late, 0.95))
+        report("typing.rows_that_changed_height", Double(jumps))
+        report("typing.keys", Double(keys.count))
         panel.orderOut(nil)
     }
 
