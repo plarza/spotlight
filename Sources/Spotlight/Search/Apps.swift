@@ -33,6 +33,8 @@ import CoreServices
     ]
 
     var scopes: [String] {
+        // A film of the grid shows only what every Mac has.
+        if !Store.isInstalled, let lab = ProcessInfo.processInfo.environment["SPOTLIGHT_LAB_APPS"] { return lab.split(separator: ":").map(String.init) }
         let custom = Pref.launcherAppScopes.value
         return (Self.defaultScopes + custom).map(\.expandingTilde)
     }
@@ -46,10 +48,13 @@ import CoreServices
 
     func scan() {
         let scopes = self.scopes
-        Task {
-            apps = await Self.find(in: scopes)
-            // Their icons are drawn before the grid of them is opened.
-            Icons.warm(apps.map(\.path) + [Items.Apps.finder, Items.Apps.calculator, Items.Apps.clock, Items.Apps.calendar, Items.Apps.dictionary, Items.Apps.browser])
+        Task(priority: .userInitiated) {
+            let found = await Self.find(in: scopes)
+            // As Spotlight starts, apps can be searched at once. Later, one installed or updated shows with its icon drawn.
+            if apps.isEmpty { apps = found }
+            await Icons.prepare(found.map(\.path) + [Items.Apps.finder, Items.Apps.calculator, Items.Apps.clock, Items.Apps.calendar, Items.Apps.dictionary, Items.Apps.browser]
+                       + ["txt", "pdf", "png", "jpg", "docx", "md", "swift", "json", "html", "zip", "mp3", "mov", "csv", "py", "js", "ts"].map { "/." + "x." + $0 })
+            apps = found
         }
     }
 
@@ -233,7 +238,7 @@ nonisolated enum SettingsPanes {
     }()
 
     /// Reading a hundred bundles takes a while: done before the launcher first opens.
-    static func warm() { Task.detached(priority: .utility) { Icons.warm(all.map(\.path)) } }
+    @concurrent static func warm() async { await Icons.prepare(all.map(\.path)) }
 
     @MainActor static func open(_ pane: Pane) {
         if let url = URL(string: "x-apple.systempreferences:\(pane.id)") { NSWorkspace.shared.open(url) }

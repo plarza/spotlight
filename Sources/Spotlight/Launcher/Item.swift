@@ -108,8 +108,10 @@ protocol Screen: AnyObject {
     func results(for query: String, filter: String?) -> [ResultSection]
     /// Fuller results for the same search, from work done off the main
     /// thread (files, definitions, clipboard text), or nil when there is
-    /// nothing more. Cancelled once the search changes. `partly` shows what there is when the rest takes longer.
+    /// nothing more. Cancelled once the search changes. `partly` shows what there is when the rest takes longer: its first row stays first.
     func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]?
+    /// Whether the first of `results` stays first whatever `later` finds, so Return can act on it at once.
+    func isSettled(for query: String, _ results: [ResultSection]) -> Bool
     /// The text the search field starts with.
     var initialQuery: String { get }
     /// The entry selected when the screen opens (its id), if not the first:
@@ -127,6 +129,7 @@ extension Screen {
     var symbol: String { "magnifyingglass" }
     var filters: [String] { [] }
     func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? { nil }
+    func isSettled(for query: String, _ results: [ResultSection]) -> Bool { false }
     var initialQuery: String { "" }
     var initialSelection: String? { nil }
     var isInput: Bool { false }

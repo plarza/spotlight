@@ -114,6 +114,14 @@ final class RootScreen: Screen {
         return sections(query, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) }, emoji: smiles.map { (faces!, $0) })
     }
 
+    /// Files asked for and definitions go first, and anything found goes before the ways to search elsewhere.
+    func isSettled(for raw: String, _ results: [ResultSection]) -> Bool {
+        let query = raw.trimmed
+        if Pref.dictionary.value, let word = Definitions.intent(query), Definitions.known(word) == nil { return false }
+        if filesWanted(query)?.first == true { return false }
+        return results.lazy.flatMap(\.items).first.map { !$0.id.hasPrefix("fallback:") } ?? false
+    }
+
     private static let clipPrefixes = ["clip ", "clipboard ", "copied ", "pasteboard ", "paste "]
 
     /// One word, worth looking up: "serendipity" gets a definition among the
@@ -153,7 +161,7 @@ final class RootScreen: Screen {
             if case let entry?? = Definitions.known(word) {
                 answers.append(Items.definition(entry))
             } else if let close = Definitions.suggestions(for: word) {
-                intents += close.compactMap { Definitions.known($0) ?? nil }.map(Items.definition)
+                intents += close.compactMap { Definitions.known($0) ?? nil }.map { Items.definition($0, close: true) }
                 if intents.isEmpty { intents.append(Items.note("No definition for “\(word)”", symbol: "character.book.closed")) }
             }
         }

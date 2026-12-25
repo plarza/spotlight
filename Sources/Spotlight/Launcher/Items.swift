@@ -241,12 +241,13 @@ enum Items {
            preview: .color(color.color, values))
     }
 
-    static func definition(_ page: Definitions.Page) -> Item {
-        Item(id: "answer:define:\(page.word)", title: page.word, icon: .file(Apps.dictionary), actions: [
+    /// `close`: a word spelled much like what was typed. A line each, since there may be six.
+    static func definition(_ page: Definitions.Page, close: Bool = false) -> Item {
+        Item(id: "answer:define:\(page.word)", title: page.word, subtitle: close ? page.summary : "", icon: .file(Apps.dictionary), actions: [
             LauncherAction("Show Definition", symbol: "character.book.closed") { .push(DefinitionScreen(word: page.word)) },
             LauncherAction("Copy Definition", symbol: "doc.on.doc", key: .command(kVK_Return)) { Paste.copy(page.plain); return .close },
             LauncherAction("Open in Dictionary", symbol: "book", key: .command(kVK_ANSI_D)) { Definitions.openInDictionary(page.word); return .close },
-        ], learns: false, rich: DefinitionRow(page: page), preview: .definition(page))
+        ], learns: false, rich: close ? nil : DefinitionRow(page: page), preview: .definition(page))
     }
 
     // MARK: Emoji, clips and files
@@ -269,9 +270,18 @@ enum Items {
                     ], learns: false)
     }
 
+    /// Today, asked for once a minute: rows by the thousand ask.
+    private static var day: Date {
+        if let (day, at) = today, at.timeIntervalSinceNow > -60 { return day }
+        let day = Calendar.current.startOfDay(for: .now)
+        today = (day, .now)
+        return day
+    }
+    private static var today: (day: Date, at: Date)?
+
     /// A clip's row, kept until something about it changes: there may be thousands.
     static func clip(_ clip: ClipboardHistory.Clip) -> Item {
-        let state = ClipState(date: clip.date, pinned: clip.pinned, read: clip.recognized != nil, day: Calendar.current.startOfDay(for: .now))
+        let state = ClipState(date: clip.date, pinned: clip.pinned, read: clip.recognized != nil, day: day)
         if let (known, item) = clips[clip.id], known == state { return item }
         if clips.count > ClipboardHistory.shared.count + 256 { clips.removeAll() }
         let item = makeClip(clip)

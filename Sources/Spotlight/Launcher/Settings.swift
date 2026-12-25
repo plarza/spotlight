@@ -42,6 +42,28 @@ struct Setting {
     }
 }
 
+/// Whether Spotlight opens at login. Asking macOS takes up to a tenth of a second, so it is asked as the launcher opens
+/// and not for each row drawn.
+@Observable final class LoginItem {
+    static let shared = LoginItem()
+    private var known = true
+
+    var isOn: Bool {
+        get { known }
+        set {
+            known = newValue
+            Task { await Self.set(newValue); refresh() }
+        }
+    }
+
+    func refresh() { Task { let on = await Self.ask(); if on != known { known = on } } }
+
+    @concurrent private static func ask() async -> Bool { SMAppService.mainApp.status == .enabled }
+    @concurrent private static func set(_ on: Bool) async {
+        if on { try? SMAppService.mainApp.register() } else { try? await SMAppService.mainApp.unregister() }
+    }
+}
+
 enum SettingsSection: String, CaseIterable {
     case launcher = "Launcher", clipboard = "Clipboard", files = "File Search", tools = "Calculator & Dictionary", emoji = "Emoji"
     case switcher = "Window Switcher", windows = "Windows", layout = "Window Layout", dock = "Dock", spaces = "Spaces"
@@ -241,9 +263,7 @@ enum Settings {
 
         // General
         add(S(id: "login", title: "Open at Login", detail: "Start Spotlight when you log in", section: .general,
-              kind: .toggle(get: { SMAppService.mainApp.status == .enabled }, set: { wanted in
-                  try? wanted ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
-              }), keywords: ["startup", "launch"]))
+              kind: .toggle(get: { LoginItem.shared.isOn }, set: { LoginItem.shared.isOn = $0 }), keywords: ["startup", "launch"]))
         add(.flag("music", "Stop Music Opening by Itself", "Play/pause and headphones no longer open Apple Music", .general,
                   key: Pref.blockMusic, keywords: ["apple music", "itunes", "play pause", "media keys", "airpods", "notunes"]))
         add(.flag("menuBar", "Show in the Menu Bar", "Its icon opens the launcher", .general, key: Pref.showMenuBarIcon))

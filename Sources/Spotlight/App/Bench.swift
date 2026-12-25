@@ -403,7 +403,7 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
         func settle() { CLI.wait(upTo: 5) { model.pending == nil }; draw(panel) }
         report("first.prepare_ms", time { RootScreen.shared.prepare() })
         report("first.root_ms", time { model.reset(to: [RootScreen.shared]); model.search(select: .first); draw(panel) })
-        if CommandLine.arguments.contains("--warm") { EmojiCatalog.warm(); SettingsPanes.warm(); RunLoop.main.run(until: Date().addingTimeInterval(4)) }
+        if CommandLine.arguments.contains("--warm") { EmojiCatalog.warm(); CLI.wait { await SettingsPanes.warm() }; RunLoop.main.run(until: Date().addingTimeInterval(6)) }
         let screens: [(String, () -> Screen, String)] = [("clipboard", { ClipboardScreen() }, "tide"), ("emoji", { EmojiScreen() }, "happy"), ("apps", { AppsScreen() }, "cal"),
                                                          ("actions", { ActionsScreen() }, "half"), ("settings", { SettingsScreen() }, "clip")]
         let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "",
@@ -421,9 +421,9 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
         }
         model.reset(to: [RootScreen.shared])
         for word in [":happy", "define run", "clip tide", "harbour"] {
-            var keys: [Double] = []
-            for end in word.indices { keys.append(time { model.typed(String(word[...end])); draw(panel) }); keys.append(time { settle() }) }
-            report("root[\(word)].worst_ms", keys.max()!)
+            var keys: [Double] = [], rest: [Double] = []
+            for end in word.indices { keys.append(time { model.typed(String(word[...end])); draw(panel) }); rest.append(time { settle() }) }
+            report("root[\(word)].worst_ms", keys.max()!); report("root[\(word)].until_all_worst_ms", rest.max()!)
         }
         report("footprint_mb", footprintMB())
         panel.orderOut(nil)
@@ -436,14 +436,22 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
         func film(_ window: NSWindow, _ name: String, frames: Int, _ step: (Int) -> Void) {
             let place = folder.appendingPathComponent(name)
             try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            // When each frame was taken, as ffmpeg reads it: the film runs as it was seen.
+            var times = "", last = CACurrentMediaTime()
+            defer { try? times.write(to: place.appendingPathComponent("times.txt"), atomically: true, encoding: .utf8) }
             for n in 0..<frames {
                 step(n)
                 RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 64))
                 window.contentView?.layoutSubtreeIfNeeded(); window.displayIfNeeded(); CATransaction.flush()
                 guard let image = SPWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .nominalResolution]) else { continue }
+                let now = CACurrentMediaTime()
+                times += String(format: "file '%03d.png'\nduration %.4f\n", n, now - last)
+                last = now
                 try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: place.appendingPathComponent(String(format: "%03d.png", n)))
             }
         }
+        let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "",
+                                    charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_DownArrow))!
         model.reset(to: [RootScreen.shared])
         let text = Array("define serendipity")
         film(panel, "typing", frames: text.count * 4 + 12) { n in if n % 4 == 0, n / 4 < text.count { model.setQuery(String(text[0...n / 4])) } }
@@ -456,11 +464,20 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
             let steps = ["sa", "saf", "safari", "sa", "s", "", "c", "clip", "clip tide"]
             if n % 5 == 0, n / 5 < steps.count { model.setQuery(steps[n / 5]) }
         }
+        // Applications, opened from what was typed: its icons are there in the first frame.
+        model.reset(to: [RootScreen.shared]); model.setQuery("applications")
+        film(panel, "apps", frames: 80) { n in
+            if n == 4 { model.push(AppsScreen()) }
+            if n == 5 { print("apps in the grid: \(AppCatalog.shared.apps.count), without an icon: \(AppCatalog.shared.apps.filter { Icons.ready($0.path) == nil }.count)") }
+            if (16..<40).contains(n), n % 2 == 0 { _ = model.handle(down) }
+            if n == 48 { model.typed("c") }; if n == 52 { model.typed("ca") }; if n == 56 { model.typed("cal") }
+            if n == 68 { model.pop() }
+        }
         panel.orderOut(nil)
 
         // Window cards, invented: one closed, many at once, and the list changing at every frame (it crashed on that).
         let stage = CardStage(), cards = OverlayPanel { CardStageView(stage: stage) }, screen = CGSize(width: 1400, height: 800)
-        let icons = AppCatalog.shared.apps.prefix(48).map { Icons.icon(for: $0.path) }
+        let icons = AppCatalog.shared.apps.prefix(48).map { NSWorkspace.shared.icon(forFile: $0.path) }
         func set(_ ids: [Int], moving: Bool) {
             let grid = CardGrid.fit(ids.count, in: CGSize(width: screen.width * 0.94, height: screen.height * 0.94)), size = CardStage.slabSize(ids.count, grid)
             stage.set(ids.map { CardStage.Entry(id: $0, window: nil, icon: icons[abs($0) % icons.count], title: "Window \($0)") }, grid: grid,

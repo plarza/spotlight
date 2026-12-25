@@ -20,6 +20,8 @@ enum Check {
         log()
         importing()
         actions()
+        returning()
+        icons()
         print(failed == 0 ? "PASS" : "FAILED: \(failed)")
         return failed == 0 ? 0 : 1
     }
@@ -49,6 +51,78 @@ enum Check {
             expect("Copy Definition of “\(word)” is clean", text.count > 20 && !text.contains("▸") && !text.contains("<") && !text.contains("  \n") && !text.contains("❬"))
             print(text.split(separator: "\n", omittingEmptySubsequences: false).prefix(7).map { "      | " + $0 }.joined(separator: "\n"))
         }
+    }
+
+    // MARK: Return
+
+    /// Finds one row at once and, a moment later, another that goes before it.
+    private final class Slow: Screen {
+        let title = "", settles: Bool
+        var ran: [String] = []
+        init(settles: Bool) { self.settles = settles }
+        private func rows(_ names: [String]) -> [ResultSection] {
+            [ResultSection(title: nil, items: names.map { name in
+                Item(id: name, title: name, subtitle: "", icon: .symbol("circle"), actions: [LauncherAction("Run", symbol: "circle") { [weak self] in self?.ran.append(name); return .stay }], learns: false)
+            })]
+        }
+        func results(for query: String, filter: String?) -> [ResultSection] { rows(["soon " + query]) }
+        func isSettled(for query: String, _ results: [ResultSection]) -> Bool { settles }
+        func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
+            try? await Task.sleep(for: .milliseconds(256))
+            return Task.isCancelled ? nil : rows(settles ? ["soon " + query, "late " + query] : ["late " + query, "soon " + query])
+        }
+    }
+
+    /// What was typed decides what Return runs, however soon it is pressed.
+    private static func returning() {
+        func key(_ code: Int) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code))!
+        }
+        func pressed(after wait: Double, settles: Bool = false, _ before: (LauncherModel) -> Void = { _ in }) -> [String] {
+            let model = LauncherModel(), screen = Slow(settles: settles)
+            model.reset(to: [screen])
+            model.typed("a")
+            CLI.wait(upTo: 4) { model.pending == nil }
+            model.typed("ab")
+            RunLoop.main.run(until: Date().addingTimeInterval(wait))
+            before(model)
+            _ = model.handle(key(36))
+            if settles { return screen.ran }
+            CLI.wait(upTo: 4) { model.pending == nil }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.032))
+            return screen.ran
+        }
+        for wait in [0, 0.032, 0.128, 0.512] {
+            let ran = pressed(after: wait)
+            expect("Return \(Int(wait * 1000)) ms after a key runs what the text leads to, once", ran == ["late ab"], "\(ran)")
+        }
+        var ran = pressed(after: 0, settles: true)
+        expect("A first row that is certain runs at once", ran == ["soon ab"], "\(ran)")
+        ran = pressed(after: 0) { $0.search() }
+        expect("Searched again meanwhile: the same", ran == ["late ab"], "\(ran)")
+    }
+
+    // MARK: Icons
+
+    /// An app's icon is there before anything asks for it, and drawn again when the app is updated.
+    private static func icons() {
+        let app = folder("icons").appendingPathComponent("Invented.app"), contents = app.appendingPathComponent("Contents"), plist = contents.appendingPathComponent("Info.plist")
+        try! FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try! Data("<plist><dict/></plist>".utf8).write(to: plist)
+        let kept = Store.folder("Icons").path
+        func files() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: kept)) ?? []) }
+        let before = files()
+        expect("No icon before it is drawn", Icons.ready(app.path) == nil)
+        CLI.wait { await Icons.prepare([app.path]) }
+        let first = Icons.ready(app.path), drawn = files().subtracting(before)
+        expect("Drawn ahead, and kept", first != nil && drawn.count == 1, "\(drawn)")
+        CLI.wait { await Icons.prepare([app.path]) }
+        expect("Not drawn twice", Icons.ready(app.path) === first)
+        try! FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-86400)], ofItemAtPath: plist.path)
+        CLI.wait { await Icons.prepare([app.path]) }
+        let after = files().subtracting(before)
+        expect("Drawn again after an update, the old one gone", Icons.ready(app.path) !== first && after.count == 1 && after != drawn, "\(after)")
+        for name in after { try? FileManager.default.removeItem(atPath: kept + "/" + name) }
     }
 
     // MARK: Actions
@@ -262,6 +336,39 @@ enum CardCheck {
         }
         panel.orderOut(nil)
         print("PASS: \(closed) windows closed under the cards")
+        return 0
+    }
+}
+
+/// `--check-page`: the definition page while another word is typed, and its lines become fewer under what is drawn.
+enum PageCheck {
+    @Observable final class Shown { var page: Definitions.Page; init(_ page: Definitions.Page) { self.page = page } }
+
+    static func run() -> Int32 {
+        guard !Store.isInstalled else { return 64 }
+        setvbuf(stdout, nil, _IOLBF, 0)
+        struct Host: View { let shown: Shown; var body: some View { DefinitionView(page: shown.page) } }
+        var state: UInt64 = 25
+        func next(_ n: Int) -> Int { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return Int(state % UInt64(n)) }
+        func page(_ n: Int) -> Definitions.Page {
+            let entries = (0...next(4)).map { e in
+                Definitions.Entry(word: "word \(n)", source: "Dictionary \(e)", groups: (0..<next(4)).map { g in
+                    Definitions.Group(part: "part \(g)", senses: (0..<next(40)).map { Definitions.Sense(number: "\($0)", text: "sense \($0) of \(n)", senses: next(5) == 0 ? [Definitions.Sense(text: "under it")] : []) })
+                }, sections: next(3) == 0 ? [Definitions.Section(title: "Origin", text: "from \(n)")] : [])
+            }
+            return Definitions.Page(word: "word \(n)", entries: entries)
+        }
+        let shown = Shown(page(0)), panel = OverlayPanel { Host(shown: shown) }
+        panel.setFrame(NSRect(x: -20000, y: -20000, width: 680, height: 460), display: true)
+        panel.orderFrontRegardless()
+        for n in 1...4096 {
+            shown.page = page(n)
+            if next(4) == 0 { shown.page = page(n + 5000) }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+            panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
+        }
+        panel.orderOut(nil)
+        print("PASS: 4,096 words shown one after another")
         return 0
     }
 }

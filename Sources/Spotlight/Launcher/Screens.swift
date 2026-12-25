@@ -36,13 +36,6 @@ final class ClipboardScreen: Screen {
         return shown
     }
 
-    private static func day(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) || date > .now { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.timeIntervalSinceNow > -7 * 86400 ? "Last 7 Days" : "Earlier"
-    }
-
     private func sections(_ found: [ClipboardHistory.Clip], query: String, filter: String?) -> [ResultSection] {
         var clips = found
         if let kind = filter.flatMap({ Self.kinds[$0] }) { clips = clips.filter { $0.kind == kind } }
@@ -53,8 +46,10 @@ final class ClipboardScreen: Screen {
         let pinned = clips.filter(\.pinned).map(Items.clip)
         var sections = [ResultSection(title: "Pinned", items: pinned)]
         // By day, newest first.
+        let calendar = Calendar.current, today = calendar.startOfDay(for: .now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today, week = calendar.date(byAdding: .day, value: -7, to: today) ?? today
         for clip in clips where !clip.pinned {
-            let day = Self.day(clip.date)
+            let day = clip.date >= today ? "Today" : clip.date >= yesterday ? "Yesterday" : clip.date >= week ? "Last 7 Days" : "Earlier"
             if sections[sections.count - 1].title != day { sections.append(ResultSection(title: day, items: [])) }
             sections[sections.count - 1].items.append(Items.clip(clip))
         }
@@ -76,6 +71,7 @@ final class EmojiScreen: Screen {
     init(query: String = "") { initialQuery = query }
 
     /// What was last found, and as it was shown, while the next search runs.
+    private static var made: (tone: Int, groups: [ResultSection])?
     private var found: (query: String, emoji: [EmojiCatalog.Emoji])?
     private var shown: [ResultSection] = []
 
@@ -110,10 +106,11 @@ final class EmojiScreen: Screen {
         if let group { return [ResultSection(title: nil, items: items(all.filter { $0.group == group }))] }
         let byCharacter = Dictionary(all.map { ($0.character, $0) }) { first, _ in first }
         var sections = [ResultSection(title: "Frequently Used", items: items(EmojiCatalog.Usage.shared.frequent.compactMap { byCharacter[$0] }))]
-        for group in EmojiCatalog.groups {
-            sections.append(ResultSection(title: group, items: items(all.filter { $0.group == group })))
+        // The nineteen hundred of them are made once for each skin tone.
+        if Self.made?.tone != Pref.emojiSkinTone.value {
+            Self.made = (Pref.emojiSkinTone.value, EmojiCatalog.groups.map { group in ResultSection(title: group, items: items(all.filter { $0.group == group })) })
         }
-        return sections
+        return sections + Self.made!.groups
     }
 }
 
@@ -178,8 +175,10 @@ final class FilesScreen: Screen {
         let reading = Task { filter == "Folders" ? [] : await FileIndex.shared.findText(query, limit: filter == nil ? 40 : 200) }
         let named = await FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
         let sooner = Task {
-            guard (try? await Task.sleep(for: .milliseconds(16))) != nil, !Task.isCancelled, !named.isEmpty else { return }
-            partly(sections(named, [], query, filter))
+            guard (try? await Task.sleep(for: .milliseconds(16))) != nil, !Task.isCancelled else { return }
+            // Without a name, what the files say comes first: that is waited for.
+            let names = sections(named, [], query, filter)
+            if names.contains(where: { $0.title == "Names" }) { partly(names) }
         }
         let said = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
         sooner.cancel()
@@ -230,9 +229,15 @@ final class DefinitionScreen: Screen {
 
     func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
         let word = query.trimmed
-        guard !word.isEmpty, Definitions.known(word) == nil else { return nil }
-        await Definitions.look(up: [word], suggesting: nil)
-        return results(for: query, filter: filter)
+        guard !word.isEmpty else { return nil }
+        if Definitions.known(word) == nil {
+            await Definitions.look(up: [word], suggesting: nil)
+            partly(results(for: query, filter: filter))
+        }
+        guard case let page?? = Definitions.known(word), !page.isWhole else { return results(for: query, filter: filter) }
+        // The other dictionaries go under what is there.
+        _ = await Definitions.whole(word)
+        return Task.isCancelled ? nil : results(for: query, filter: filter)
     }
 }
 

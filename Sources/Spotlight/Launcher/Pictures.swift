@@ -2,9 +2,12 @@ import AppKit
 import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
+import Synchronization
 import UniformTypeIdentifiers
 
-/// File and app icons, drawn ahead and kept: the first row to show one never waits for it.
+/// File and app icons, drawn once and kept, in memory and on the disk. macOS takes some 25 ms to draw an app's icon, so
+/// a screen of apps would hold everything up for a second: here that happens once, away from the main thread, as an app is
+/// installed or updated. Apps' icons stay in memory, where macOS can't clear them away under a grid of them.
 nonisolated enum Icons {
     nonisolated(unsafe) private static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -12,32 +15,99 @@ nonisolated enum Icons {
         return cache
     }()
 
-    static func icon(for path: String) -> NSImage {
+    /// Apps and System Settings' panes, by path, with what they were drawn from.
+    private static let apps = Mutex<[String: (state: String, image: NSImage)]>([:])
+
+    /// How icons look now: macOS draws them differently in dark mode, and tinted or clear if that is chosen.
+    private static let look = Mutex(current)
+    private static var current: String {
+        let all = UserDefaults.standard
+        return (all.string(forKey: "AppleInterfaceStyle") ?? "Light") + "-" + (all.string(forKey: "AppleIconAppearanceTheme") ?? "Regular")
+    }
+
+    /// When icons look different: they are drawn again, each shown as it was until then.
+    static func refresh() {
+        let now = current
+        guard look.withLock({ look in defer { look = now }; return look != now }) else { return }
+        cache.removeAllObjects()
+        let known = apps.withLock { Array($0.keys) }
+        Task.detached(priority: .userInitiated) { await prepare(known) }
+    }
+
+    /// The icon if it has been drawn.
+    static func ready(_ path: String) -> NSImage? {
+        apps.withLock { $0[path]?.image } ?? cache.object(forKey: key(path).name as NSString)
+    }
+
+    @concurrent static func make(_ path: String) async -> NSImage { draw(path) }
+
+    /// Draws these, new or changed since they were drawn, before anything shows them; done once all are there.
+    @concurrent static func prepare(_ paths: [String]) async {
+        await withTaskGroup { group in
+            for lane in 0..<4 {
+                group.addTask {
+                    for n in stride(from: lane, to: paths.count, by: 4) {
+                        let path = paths[n], state = state(path)
+                        if apps.withLock({ $0[path]?.state == state }) { continue }
+                        cache.removeObject(forKey: path as NSString)
+                        let image = draw(path)
+                        apps.withLock { $0[path] = (state, image) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What an icon was drawn from: the app as it was last changed, and the look then.
+    private static func state(_ path: String) -> String {
+        var info = stat(), plist = stat()
+        stat(path, &info)
+        // An update may leave the app's folder as it was and change what is in it.
+        stat(path + "/Contents/Info.plist", &plist)
+        return "\(info.st_mtimespec.tv_sec) \(info.st_ino) \(plist.st_mtimespec.tv_sec) \(look.withLock { $0 })"
+    }
+
+    /// What the icon is kept under. A file looks like others of its kind, unless it was given an icon of its own.
+    private static func key(_ path: String) -> (name: String, kind: String?) {
         let kind = (path as NSString).pathExtension.lowercased()
-        // A file looks like others of its kind, unless it was given an icon. Asking for each file's own takes a
-        // millisecond or more, for the same picture.
-        let plain = !kind.isEmpty && kind != "app" && !hasOwn(path) && !isFolder(path)
-        return image(plain ? "." + kind : path) { plain ? NSWorkspace.shared.icon(for: UTType(filenameExtension: kind) ?? .data) : NSWorkspace.shared.icon(forFile: path) }
+        let plain = !kind.isEmpty && kind != "app" && kind != "appex" && !hasOwn(path) && !isFolder(path)
+        return plain ? ("." + kind, kind) : (path, nil)
     }
 
-    /// Draws these off the main thread, for when they are wanted.
-    static func warm(_ paths: [String]) {
-        Task.detached(priority: .utility) { for path in paths { _ = icon(for: path) } }
-    }
-
-    private static func image(_ key: String, _ make: () -> NSImage) -> NSImage {
-        if let cached = cache.object(forKey: key as NSString) { return cached }
-        let icon = make(), size = NSSize(width: 64, height: 64)
-        // Drawn now, at twice the size: left as it is, it would be drawn on the main thread when first shown.
+    private static func draw(_ path: String) -> NSImage {
+        let (name, kind) = key(path), size = NSSize(width: 64, height: 64)
+        if let cached = cache.object(forKey: name as NSString) { return cached }
+        let look = look.withLock { $0 }
+        // Kept by what it is and what it was drawn from: an update may bring another icon.
+        let folder = Store.folder("Icons"), id = String(Checksum.of(Data("\(name) \(look)".utf8)), radix: 16) + String(name.utf8.count) + "-"
+        let file = folder.appendingPathComponent(id + String(Checksum.of(Data((kind == nil ? state(path) : "").utf8)), radix: 16) + ".png")
+        if let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+           let kept = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) {
+            let image = NSImage(cgImage: kept, size: size)
+            cache.setObject(image, forKey: name as NSString)
+            return image
+        }
+        let icon = kind.map { NSWorkspace.shared.icon(for: UTType(filenameExtension: $0) ?? .data) } ?? NSWorkspace.shared.icon(forFile: path)
         guard let context = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.displayP3)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return icon }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        icon.draw(in: NSRect(x: 0, y: 0, width: 128, height: 128))
-        NSGraphicsContext.restoreGraphicsState()
-        let drawn = context.makeImage().map { NSImage(cgImage: $0, size: size) } ?? icon
-        cache.setObject(drawn, forKey: key as NSString)
-        return drawn
+        (NSAppearance(named: look.hasPrefix("Dark") ? .darkAqua : .aqua) ?? .currentDrawing()).performAsCurrentDrawingAppearance {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            icon.draw(in: NSRect(x: 0, y: 0, width: 128, height: 128))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        guard let drawn = context.makeImage() else { return icon }
+        let image = NSImage(cgImage: drawn, size: size)
+        cache.setObject(image, forKey: name as NSString)
+        if let out = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(out, drawn, nil)
+            CGImageDestinationFinalize(out)
+        }
+        // The one from before the update goes.
+        for old in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where old.hasPrefix(id) && old != file.lastPathComponent {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(old))
+        }
+        return image
     }
 
     private static func isFolder(_ path: String) -> Bool {
@@ -49,6 +119,18 @@ nonisolated enum Icons {
     private static func hasOwn(_ path: String) -> Bool {
         var info = [UInt8](repeating: 0, count: 32)
         return getxattr(path, "com.apple.FinderInfo", &info, 32, 0, 0) >= 10 && info[8] & 0x04 != 0
+    }
+}
+
+/// An app's or a file's icon. One never drawn before is drawn away from the main thread and shows when it is there.
+struct FileIcon: View {
+    let path: String
+    @State private var made: (path: String, image: NSImage)?
+
+    var body: some View {
+        let image = Icons.ready(path) ?? made.flatMap { $0.path == path ? $0.image : nil }
+        Group { if let image { Image(nsImage: image).resizable() } else { Color.clear } }
+            .task(id: path) { if image == nil { made = (path, await Icons.make(path)) } }
     }
 }
 
@@ -106,7 +188,7 @@ struct FilePicture: View {
             if let image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: size == .row ? 4 : 8, style: .continuous))
             } else {
-                Image(nsImage: Icons.icon(for: url.path)).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: size == .row ? nil : 128)
+                FileIcon(path: url.path).aspectRatio(contentMode: .fit).frame(maxWidth: size == .row ? nil : 128)
             }
         }
         .task(id: url) { if let image = await Pictures.make(url, size) { made = (url, image) } }

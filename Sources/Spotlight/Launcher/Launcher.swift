@@ -51,7 +51,11 @@ final class Launcher: Feature {
         guard !isSetUp else { return }
         isSetUp = true
         AppCatalog.shared.start()
-        SettingsPanes.warm()
+        LoginItem.shared.refresh()
+        // The first opening finds everything read.
+        Task { await SettingsPanes.warm(); RootScreen.shared.prepare() }
+        // Light and dark have icons of their own: drawn as it changes, not as the launcher next opens.
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { _ in Icons.refresh() }
         EmojiCatalog.warm()
         Rates.shared.refreshIfNeeded()
         _ = panel  // Built now: the first render of a SwiftUI panel is slow.
@@ -103,6 +107,8 @@ final class Launcher: Feature {
     private func show() {
         RootScreen.shared.prepare()
         FileIndex.shared.opening()
+        LoginItem.shared.refresh()
+        Icons.refresh()
         Rates.shared.refreshIfNeeded()
         model.search(select: .first)
         let screen = NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]

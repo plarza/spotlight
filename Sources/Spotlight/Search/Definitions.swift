@@ -10,6 +10,8 @@ nonisolated enum Definitions {
     struct Page: Sendable, Hashable {
         let word: String
         let entries: [Entry]
+        /// Every dictionary was asked, not only as far as the first that has the word.
+        var isWhole = true
 
         /// The word's entries in the first dictionary that has it, without the phrases it is in: what a row shows.
         var first: [Entry] { entries.filter { $0.source == entries[0].source && $0.word.lowercased() == word.lowercased() } }
@@ -114,7 +116,16 @@ nonisolated enum Definitions {
     /// The page, looked up now if it is not known.
     static func lookup(_ word: String) -> Page? {
         if let known = known(word) { return known }
-        let page = dictionary.withLock { _ in read(word) }
+        return keep(dictionary.withLock { _ in read(word, whole: false) }, for: word)
+    }
+
+    /// The page with every dictionary's entries.
+    @concurrent static func whole(_ word: String) async -> Page? {
+        if let known = known(word), known?.isWhole != false { return known }
+        return keep(dictionary.withLock { _ in read(word, whole: true) }, for: word)
+    }
+
+    private static func keep(_ page: Page?, for word: String) -> Page? {
         cache.withLock { cache in
             let key = word.lowercased()
             if cache.entries.updateValue(page, forKey: key) == nil { cache.order.append(key) }
@@ -129,12 +140,15 @@ nonisolated enum Definitions {
         return page
     }
 
-    private static func read(_ word: String) -> Page? {
-        var entries: [Entry] = []
+    /// One dictionary after another; all of them takes up to a second for a word like "run", so a row makes do with the
+    /// first that has it.
+    private static func read(_ word: String, whole: Bool) -> Page? {
+        var entries: [Entry] = [], isWhole = true
         for dictionary in DCSGetActiveDictionaries()?.takeUnretainedValue() as? [AnyObject] ?? [] {
             let source = DCSDictionaryGetName(dictionary)?.takeUnretainedValue() as String? ?? ""
             // A test can look at one dictionary alone.
             if !Store.isInstalled, let only = ProcessInfo.processInfo.environment["SPOTLIGHT_LAB_DICTIONARY"], !source.contains(only) { continue }
+            if !whole, !entries.isEmpty { isWhole = false; break }
             let records = DCSCopyRecordsForSearchString(dictionary, word as CFString, nil, nil) as? [AnyObject] ?? []
             let found = records.compactMap { record in
                 (DCSRecordCopyData(record, 0) as String?).flatMap { EntryReader.read($0, source: source) }
@@ -149,7 +163,7 @@ nonisolated enum Definitions {
             guard let text = DCSCopyTextDefinition(nil, word as CFString, range)?.takeRetainedValue() as String? else { return nil }
             entries = [Entry(word: word, groups: [Group(senses: [Sense(text: text.trimmed)])])]
         }
-        return Page(word: entries[0].word, entries: entries)
+        return Page(word: entries[0].word, entries: entries, isWhole: isWhole)
     }
 
     /// Looks the words up, and for `suggesting` (a word asked about) with no

@@ -56,10 +56,14 @@ import SwiftUI
     /// Counts searches: a result for an older one is dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var nextLevel = 0
+    /// Return was pressed before the first row was certain: it runs once it is.
+    @ObservationIgnored private var entered = false
     /// What the last search found at once, not shown yet.
     @ObservationIgnored private var held: (results: [ResultSection], select: Selection)?
     /// The selection was moved by hand since the text last changed.
     @ObservationIgnored private var moved = false
+    /// The first row is the one the text leads to; nothing still on its way comes before it.
+    @ObservationIgnored private var isSettled = true
     /// The level the results on screen belong to.
     @ObservationIgnored private var shownLevel: Int?
     /// The search's fuller results, on their way.
@@ -138,6 +142,7 @@ import SwiftUI
         pending?.cancel()
         pending = nil
         held = nil
+        entered = false
         generation += 1
         isRecordingShortcut = false
         // The next opening starts fresh at the root search.
@@ -176,13 +181,15 @@ import SwiftUI
         query = text
         if text.isEmpty { expanded = false }
         scrollOffset = 0
+        entered = false
         search(select: .first)
     }
 
     /// Searches again for what is typed, keeping the selection: something
     /// the results depend on changed.
     func search() {
-        search(select: .id(selected?.id, fallback: selection))
+        // Text whose results aren't in yet has no row of its own to keep: what is selected belongs to the text before it.
+        search(select: isSettled || moved ? .id(selected?.id, fallback: selection) : .first)
     }
 
     /// Shows the screen's results, with its fuller ones if they are there within a frame, so a key draws once and not
@@ -192,7 +199,8 @@ import SwiftUI
         guard let screen else { return }
         pending?.cancel()
         generation += 1
-        if case .first = select { moved = false }
+        var isTyped = false
+        if case .first = select { (moved, isTyped, isSettled) = (false, true, false) }
         let (current, query, filter) = (generation, query, filter)
         let results = withObservationTracking {
             screen.results(for: query, filter: filter)
@@ -205,31 +213,34 @@ import SwiftUI
         // A search that takes a moment says so only if it does: a note that flashes by is worse than what was there.
         let isNote = results.count == 1 && results[0].items.first?.id == Items.searching.items[0].id
         held = (results, select)
+        if screen.isSettled(for: query, results) { isSettled = true }
         if levels.last?.id != shownLevel {
             // Another screen's results don't belong here; the panel keeps its size for those to come.
             if isNote { (items, sections, isWaiting) = ([], [], true) } else { showHeld() }
         }
         if held != nil {
             Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(isNote ? 256 : 16))
+                try? await Task.sleep(for: .milliseconds(isNote ? 256 : 64))
                 guard let self, self.generation == current else { return }
                 self.showHeld()
             }
         }
         let found: ([ResultSection]) -> Void = { [weak self] later in
             guard let self, self.generation == current else { return }
-            // Nothing shown for this search yet: the selection it asked for. Files that were asked for are what is
-            // wanted, not the web search that stood there until they came.
-            let asked = later.first { !$0.items.isEmpty }?.title == "Files" && self.selected?.id.hasPrefix("fallback:") == true && !self.moved
-            let select = self.held?.select ?? (asked ? .first : .id(self.selected?.id, fallback: self.selection))
+            // Until it is moved by hand the first row is the one chosen: an answer that came a moment later, too.
+            let first: Selection = self.moved ? .id(self.selected?.id, fallback: self.selection) : .first
+            let select = self.held?.select ?? (isTyped ? first : .id(self.selected?.id, fallback: self.selection))
             self.held = nil
+            self.isSettled = true
             self.show(later, select: select)
         }
         pending = Task { [weak self] in
             let later = await screen.later(for: query, filter: filter, partly: found)
             guard let self, self.generation == current else { return }
             self.pending = nil
+            self.isSettled = true
             if let later { found(later) } else { self.showHeld() }
+            self.enter()
         }
     }
 
@@ -258,6 +269,14 @@ import SwiftUI
         }
         warm()
         onResize()
+        enter()
+    }
+
+    /// Runs what Return was pressed for, once the first row is certain.
+    private func enter() {
+        guard entered, isSettled, held == nil else { return }
+        entered = false
+        if let item = selected, let action = item.primary { run(action, on: item) }
     }
 
     /// Pictures next to the selection, for when it gets there.
@@ -370,7 +389,8 @@ import SwiftUI
         let control = flags == .control
 
         if isRecordingShortcut { return false }
-        // Typed and pressed within a frame: the key means what was typed.
+        // What was typed decides what Return does, never what was found first: it waits for the first row to be certain.
+        if key == kVK_Return, flags.isEmpty, !moved, !isSettled, pending != nil { entered = true; return true }
         showHeld()
 
         // ⌘K: every action for the selection.

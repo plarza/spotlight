@@ -29,7 +29,9 @@ struct LauncherView: View {
                 // screen was left.
                 // The height is the panel's, not the screen's: going from one screen to another moves it too.
                 VStack(spacing: 0) { content.id(model.level?.id) }
-                    .animation(reduceMotion ? nil : Motion.move) { $0.frame(height: model.contentHeight, alignment: .top) }
+                    .transaction { $0.animation = nil }
+                    .modifier(PanelHeight(height: model.contentHeight))
+                    .animation(reduceMotion ? nil : Motion.move, value: model.contentHeight)
             }
         }
         .frame(width: Self.width)
@@ -101,6 +103,13 @@ struct LauncherView: View {
             }
         }
     }
+}
+
+/// The height of what is under the field, on its way from one to another.
+private struct PanelHeight: ViewModifier, Animatable {
+    var height: CGFloat
+    nonisolated var animatableData: CGFloat { get { height } set { height = newValue } }
+    func body(content: Content) -> some View { content.frame(height: height, alignment: .top).clipped() }
 }
 
 // What follows the selection, each on its own: moving it draws these and two rows, not the whole panel.
@@ -453,7 +462,7 @@ struct IconView: View {
     var body: some View {
         switch icon {
         case .file(let path):
-            Image(nsImage: Icons.icon(for: path)).resizable().frame(width: size, height: size)
+            FileIcon(path: path).frame(width: size, height: size)
         case .symbol(let name):
             SettingsTile(symbol: name, color: .systemGray, size: size)
         case .tile(let name, let color):

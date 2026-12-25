@@ -83,13 +83,20 @@ struct CardGrid: Layout {
 
 struct CardStageView: View {
     var stage: CardStage
+    private struct Place: Hashable { let id: Int, row: Int }
 
     var body: some View {
         stage.grid {
             // The cards themselves, never their places: a card on its way out must not look up what is no longer there.
-            ForEach(stage.entries) { entry in StageCard(stage: stage, entry: entry).transition(.opacity) }
+            // One that goes to another row fades there: flying, it would cross the others.
+            ForEach(Array(stage.entries.enumerated()), id: \.element.id) { index, entry in
+                StageCard(stage: stage, entry: entry).id(Place(id: entry.id, row: index / max(1, stage.grid.columns))).transition(.opacity)
+            }
         }
         .padding(Card.spacing)
+        .frame(width: stage.slab.width, height: stage.slab.height, alignment: .top)
+        // Cards that came with the slab still growing stay inside it.
+        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
         .position(x: stage.slab.midX, y: stage.slab.midY)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

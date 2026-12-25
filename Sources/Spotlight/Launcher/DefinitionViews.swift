@@ -20,11 +20,15 @@ nonisolated struct DefinitionRow: RichRow {
 
     /// Senses with text of their own, or the first of those under them.
     private var shown: [Line] {
-        var lines: [Line] = []
+        var lines: [Line] = [], number = 0
         for (n, group) in groups.enumerated() {
+            // Counted from one again only under another part of speech.
+            let isNew = n > 0 && !group.part.isEmpty && group.part != groups[n - 1].part
+            if isNew { number = 0 }
             for (m, sense) in group.senses.enumerated() where lines.count < Self.most {
                 let told = sense.text.isEmpty ? sense.senses.first ?? sense : sense
-                lines.append(Line(part: n > 0 && m == 0 ? group.part : nil, number: count > 1 ? "\(m + 1)" : "", sense: told))
+                number += 1
+                lines.append(Line(part: isNew && m == 0 ? group.part : nil, number: count > 1 ? "\(number)" : "", sense: told))
             }
         }
         return lines
