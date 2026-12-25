@@ -300,6 +300,16 @@ enum Settings {
             }.detail("From an exported file").words("backup", "restore")
         }
         add("quit", .about, after: .close) { .action("Quit Spotlight", symbol: "power") { NSApp.terminate(nil) }.detail("Everything it holds is handed back") }
+        // A list has no name of its own among other rows: each stands behind one that says what it is.
+        for n in list.indices where ["launcher.aliases", "launcher.hidden", "clipboard.ignored", "files.scopes", "files.ignored", "quitOnClose.exceptions"].contains(list[n].id) {
+            let make = list[n].make
+            list[n].drawn = {
+                let setting = make(), count = setting.valueText ?? "0", isEmpty = count == "0"
+                return .page(setting.name, symbol: setting.symbolName, value: isEmpty ? "None" : count) {
+                    SettingGroup(note: setting.line) { setting; if isEmpty { Setting.status("None yet") } }
+                }.detail(setting.line)
+            }
+        }
         return list
     }
 

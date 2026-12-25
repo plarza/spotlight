@@ -48,6 +48,9 @@ enum Bench {
             }
             return
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--settings-page") {
+            return settingsPage(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--motion") {
             motion(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
@@ -429,6 +432,23 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
         panel.orderOut(nil)
     }
 
+    /// The settings page drawn into files, its window never shown: a window with a title could be moved onto a display.
+    private static func settingsPage(into folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        CLI.wait { await Icons.prepare(["/System/Applications/Calculator.app"]) }
+        let window = SettingsPanel.make()
+        func shot(_ name: String, _ path: [String] = [], width: CGFloat = 896, dark: Bool = false) {
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.setContentSize(NSSize(width: width, height: 640))
+            SettingsPanel.place.path = path
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        shot("top"); shot("dock", ["Dock"]); shot("clipboard", ["Clipboard"], dark: true); shot("shortcuts", ["Window layout", "Layout shortcuts"]); shot("never", ["Clipboard", "Never keep from"]); shot("scopes", ["File search", "Search in"]); shot("aliases", ["Launcher", "Aliases"]); shot("narrow", width: 512)
+    }
+
     /// Pictures of every frame of what moves, off every display, and what jumped: `<folder>/<name>/000.png`…
     private static func motion(into folder: URL) {
         NSApp.appearance = NSAppearance(named: .aqua)
@@ -476,20 +496,6 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
             if n == 68 { model.pop() }
         }
         panel.orderOut(nil)
-
-        // The settings page: opened, travelled, a page inside a group, a setting changed elsewhere, dark, narrow.
-        let settings = SettingsPanel.make()
-        settings.setFrameOrigin(NSPoint(x: -20000, y: -20000)); settings.orderFrontRegardless()
-        film(settings, "settings", frames: 120) { n in
-            if n == 12 { SettingsPanel.place.path = ["Dock"] }
-            if n == 36 { Pref.dockPreview.value.toggle() }
-            if n == 48 { Pref.dockPreview.value.toggle() }
-            if n == 56 { SettingsPanel.place.path = ["Window layout", "Layout shortcuts"] }
-            if n == 84 { NSApp.appearance = NSAppearance(named: .darkAqua) }
-            if n == 100 { settings.setContentSize(NSSize(width: 512, height: 640)) }
-        }
-        NSApp.appearance = NSAppearance(named: .aqua)
-        settings.orderOut(nil)
 
         // Window cards, invented: one closed, many at once, and the list changing at every frame (it crashed on that).
         let stage = CardStage(), cards = OverlayPanel { CardStageView(stage: stage) }, screen = CGSize(width: 1400, height: 800)
