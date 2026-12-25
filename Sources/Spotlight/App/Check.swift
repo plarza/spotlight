@@ -40,14 +40,14 @@ enum Check {
             return Paste.board.string(forType: .string) ?? "nothing"
         }
         RootScreen.shared.prepare()
-        for (query, action, wanted) in [("12% of 80", "Copy Answer", "9.6"), ("1200 * 1200", "Copy Answer", "1,440,000"), ("1200 * 1200", "Copy Number", "1440000"),
-                                        ("5 mi in km", "Copy Answer", "8.04672 km"), ("5 mi in km", "Copy Number", "8.04672"), ("#ff5733", "Copy HEX", "#FF5733"),
-                                        ("#ff5733", "Copy RGB", "rgb(255, 87, 51)"), ("#ff5733", "Copy HSL", "hsl(11, 100%, 60%)"), ("2026-12-25 + 1 day", "Copy Number", "2026-12-26")] {
+        for (query, action, wanted) in [("12% of 80", "Copy answer", "9.6"), ("1200 * 1200", "Copy answer", "1,440,000"), ("1200 * 1200", "Copy number", "1440000"),
+                                        ("5 mi in km", "Copy answer", "8.04672 km"), ("5 mi in km", "Copy number", "8.04672"), ("#ff5733", "Copy HEX", "#FF5733"),
+                                        ("#ff5733", "Copy RGB", "rgb(255, 87, 51)"), ("#ff5733", "Copy HSL", "hsl(11, 100%, 60%)"), ("2026-12-25 + 1 day", "Copy number", "2026-12-26")] {
             let got = copied(query, action)
             expect("\(action) of “\(query)”", got == wanted, got)
         }
         for word in ["serendipity", "run", "iphone"] {
-            let text = copied("define " + word, "Copy Definition")
+            let text = copied("define " + word, "Copy definition")
             expect("Copy Definition of “\(word)” is clean", text.count > 20 && !text.contains("▸") && !text.contains("<") && !text.contains("  \n") && !text.contains("❬"))
             print(text.split(separator: "\n", omittingEmptySubsequences: false).prefix(7).map { "      | " + $0 }.joined(separator: "\n"))
         }

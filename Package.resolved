@@ -1,5 +1,5 @@
 {
-  "originHash" : "088809c94879f4a7be45a17951f1580dd63f7ecb35a7f9302239896092dc4b78",
+  "originHash" : "df937a44e9be1e8aa6bba8aa8539fa7146aab0ec1367a17d46beaf74641a5431",
   "pins" : [
     {
       "identity" : "libwebp-xcode",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "2b5256c29ff4e20f2a0d5ee863b62b1a22144434",
         "version" : "1.6.0"
+      }
+    },
+    {
+      "identity" : "protocol",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/plarza/protocol",
+      "state" : {
+        "revision" : "8ee627d4a0727a30d034499ea93ba7ffecbb9da6",
+        "version" : "0.5.3"
       }
     }
   ],

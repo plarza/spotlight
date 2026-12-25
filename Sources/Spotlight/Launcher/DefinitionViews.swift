@@ -1,3 +1,4 @@
+import AzaSystem
 import SwiftUI
 
 /// A word in the results, set as a dictionary sets it: the word, how it is said and what it is; its first senses,
@@ -54,10 +55,10 @@ nonisolated struct DefinitionRow: RichRow {
             VStack(alignment: .leading, spacing: 6) {
                 DefinitionTitle(word: page.word, pronunciation: page.first.first?.pronunciation, part: groups.first?.part ?? "", size: 24)
                 ForEach(Array(shown.enumerated()), id: \.offset) { n, line in
-                    if let part = line.part, !part.isEmpty { Text(part).font(.system(size: 13)).italic().foregroundStyle(.primary.opacity(0.7)) }
+                    if let part = line.part, !part.isEmpty { Text(part).type(.detail).italic().foregroundStyle(.primary.opacity(0.7)) }
                     SenseText(number: line.number, sense: line.sense, examples: n == 0 || shown.count < 3 ? 1 : 0, lines: shown.count == 1 ? 4 : 2)
                 }
-                if let rest { Text(rest).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.6)) }
+                if let rest { Text(rest).type(.note).foregroundStyle(.primary.opacity(0.6)) }
             }
         }
         .padding(.vertical, 10)
@@ -71,9 +72,9 @@ private struct DefinitionTitle: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(word).font(.system(size: size, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
-            if let pronunciation { Text("/\(pronunciation)/").font(.system(size: 14)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1) }
-            if !part.isEmpty { Text(part).font(.system(size: 14)).italic().foregroundStyle(.primary.opacity(0.7)).lineLimit(1) }
+            Text(word).font(.system(size: size, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)  // aza: the word looked up
+            if let pronunciation { Text("/\(pronunciation)/").type(.body).foregroundStyle(.primary.opacity(0.7)).lineLimit(1) }
+            if !part.isEmpty { Text(part).type(.body).italic().foregroundStyle(.primary.opacity(0.7)).lineLimit(1) }
         }
     }
 }
@@ -88,7 +89,7 @@ private struct SenseText: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if !number.isEmpty {
-                Text(number).font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(.primary.opacity(0.6)).frame(minWidth: 12, alignment: .leading)
+                Text(number).font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(.primary.opacity(0.6)).frame(minWidth: 12, alignment: .leading)  // aza: a sense's number
             }
             VStack(alignment: .leading, spacing: 3) {
                 if !meaning.characters.isEmpty { Text(meaning).lineLimit(lines).fixedSize(horizontal: false, vertical: true) }
@@ -97,7 +98,7 @@ private struct SenseText: View {
                         Text(example.text).foregroundStyle(.primary.opacity(0.7))
                         if !example.translation.isEmpty { Text(example.translation) }
                     }
-                    .font(.system(size: 13)).lineLimit(lines == nil ? nil : 1)
+                    .type(.detail).lineLimit(lines == nil ? nil : 1)
                     .padding(.leading, 12)
                 }
             }
@@ -172,23 +173,23 @@ struct DefinitionView: View {
         case .source(let name, let first):
             VStack(alignment: .leading, spacing: 12) {
                 if !first { Divider() }
-                Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.7))
+                Text(name).type(.label).foregroundStyle(.primary.opacity(0.7))
             }
             .padding(.top, first ? 0 : 12)
         case .word(let entry):
             DefinitionTitle(word: entry.word, pronunciation: entry.pronunciation, part: "", size: 26)
         case .group(let group):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(group.part).font(.system(size: 14, weight: .semibold)).italic()
-                Text(group.note).font(.system(size: 13)).foregroundStyle(.primary.opacity(0.7))
+                Text(group.part).type(.strong).italic()
+                Text(group.note).type(.detail).foregroundStyle(.primary.opacity(0.7))
             }
             .padding(.top, 4)
         case .sense(let sense, let number, let inset):
             SenseText(number: number, sense: sense).padding(.leading, inset)
         case .section(let section):
             VStack(alignment: .leading, spacing: 3) {
-                Text(section.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.7))
-                Text(section.text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                Text(section.title).type(.label).foregroundStyle(.primary.opacity(0.7))
+                Text(section.text).type(.detail).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 8)
         }

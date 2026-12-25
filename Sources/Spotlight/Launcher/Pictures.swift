@@ -1,4 +1,5 @@
 import AppKit
+import AzaSystem
 import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
@@ -186,7 +187,7 @@ struct FilePicture: View {
         let image = made.flatMap { $0.url == url ? $0.image : nil } ?? Pictures.ready(url, size)
         Group {
             if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: size == .row ? 4 : 8, style: .continuous))
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: size == .row ? Space.x4 : Corner.small, style: .continuous))  // aza: a small picture has half the corner
             } else {
                 FileIcon(path: url.path).aspectRatio(contentMode: .fit).frame(maxWidth: size == .row ? nil : 128)
             }

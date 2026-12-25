@@ -28,37 +28,37 @@ nonisolated enum WindowManager {
         var spec: Spec {
             let third = 1.0 / 3
             let half = ["snap", "tile", "split", "half"], corner = ["corner", "quarter", "snap"], column = ["third", "snap", "column"]
-            let fill = ["fill", "zoom", "big", "full"], display = ["monitor", "screen", "move"]
+            let fill = ["fill", "maximize", "zoom", "big", "full"], display = ["monitor", "screen", "move"]
             func box(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> CGRect { CGRect(x: x, y: y, width: width, height: height) }
             switch self {
-            case .leftHalf: return Spec("Left Half", "rectangle.lefthalf.filled", half, box(0, 0, 0.5, 1), kVK_LeftArrow)
-            case .rightHalf: return Spec("Right Half", "rectangle.righthalf.filled", half, box(0.5, 0, 0.5, 1), kVK_RightArrow)
-            case .topHalf: return Spec("Top Half", "rectangle.tophalf.filled", half, box(0, 0, 1, 0.5), kVK_UpArrow)
-            case .bottomHalf: return Spec("Bottom Half", "rectangle.bottomhalf.filled", half, box(0, 0.5, 1, 0.5), kVK_DownArrow)
-            case .topLeft: return Spec("Top Left Quarter", "rectangle.inset.topleft.filled", corner, box(0, 0, 0.5, 0.5), kVK_ANSI_U)
-            case .topRight: return Spec("Top Right Quarter", "rectangle.inset.topright.filled", corner, box(0.5, 0, 0.5, 0.5), kVK_ANSI_I)
-            case .bottomLeft: return Spec("Bottom Left Quarter", "rectangle.inset.bottomleft.filled", corner, box(0, 0.5, 0.5, 0.5), kVK_ANSI_J)
+            case .leftHalf: return Spec("Left half", "rectangle.lefthalf.filled", half, box(0, 0, 0.5, 1), kVK_LeftArrow)
+            case .rightHalf: return Spec("Right half", "rectangle.righthalf.filled", half, box(0.5, 0, 0.5, 1), kVK_RightArrow)
+            case .topHalf: return Spec("Top half", "rectangle.tophalf.filled", half, box(0, 0, 1, 0.5), kVK_UpArrow)
+            case .bottomHalf: return Spec("Bottom half", "rectangle.bottomhalf.filled", half, box(0, 0.5, 1, 0.5), kVK_DownArrow)
+            case .topLeft: return Spec("Top left quarter", "rectangle.inset.topleft.filled", corner, box(0, 0, 0.5, 0.5), kVK_ANSI_U)
+            case .topRight: return Spec("Top right quarter", "rectangle.inset.topright.filled", corner, box(0.5, 0, 0.5, 0.5), kVK_ANSI_I)
+            case .bottomLeft: return Spec("Bottom left quarter", "rectangle.inset.bottomleft.filled", corner, box(0, 0.5, 0.5, 0.5), kVK_ANSI_J)
             case .bottomRight:
-                return Spec("Bottom Right Quarter", "rectangle.inset.bottomright.filled", corner, box(0.5, 0.5, 0.5, 0.5), kVK_ANSI_K)
-            case .firstThird: return Spec("First Third", "rectangle.leadingthird.inset.filled", column, box(0, 0, third, 1), kVK_ANSI_D)
-            case .centerThird: return Spec("Center Third", "rectangle.center.inset.filled", column, box(third, 0, third, 1), kVK_ANSI_F)
-            case .lastThird: return Spec("Last Third", "rectangle.trailingthird.inset.filled", column, box(2 * third, 0, third, 1), kVK_ANSI_G)
+                return Spec("Bottom right quarter", "rectangle.inset.bottomright.filled", corner, box(0.5, 0.5, 0.5, 0.5), kVK_ANSI_K)
+            case .firstThird: return Spec("First third", "rectangle.leadingthird.inset.filled", column, box(0, 0, third, 1), kVK_ANSI_D)
+            case .centerThird: return Spec("Centre third", "rectangle.center.inset.filled", column + ["center"], box(third, 0, third, 1), kVK_ANSI_F)
+            case .lastThird: return Spec("Last third", "rectangle.trailingthird.inset.filled", column, box(2 * third, 0, third, 1), kVK_ANSI_G)
             case .firstTwoThirds:
-                return Spec("First Two Thirds", "rectangle.leadingthird.inset.filled", column, box(0, 0, 2 * third, 1), kVK_ANSI_E)
+                return Spec("First two thirds", "rectangle.leadingthird.inset.filled", column, box(0, 0, 2 * third, 1), kVK_ANSI_E)
             case .lastTwoThirds:
-                return Spec("Last Two Thirds", "rectangle.trailingthird.inset.filled", column, box(third, 0, 2 * third, 1), kVK_ANSI_T)
-            case .maximize: return Spec("Maximize", "rectangle.inset.filled", fill, box(0, 0, 1, 1), kVK_Return)
-            case .almostMaximize: return Spec("Almost Maximize", "rectangle.center.inset.filled", fill, box(0.08, 0.08, 0.84, 0.84), nil)
-            case .maximizeHeight: return Spec("Maximize Height", "arrow.up.and.down.square", fill, box(0.3, 0, 0.4, 1), kVK_UpArrow, .shift)
-            case .center: return Spec("Center", "rectangle.center.inset.filled", ["middle"], box(0.25, 0.2, 0.5, 0.6), kVK_ANSI_C)
+                return Spec("Last two thirds", "rectangle.trailingthird.inset.filled", column, box(third, 0, 2 * third, 1), kVK_ANSI_T)
+            case .maximize: return Spec("Maximise", "rectangle.inset.filled", fill, box(0, 0, 1, 1), kVK_Return)
+            case .almostMaximize: return Spec("Almost maximise", "rectangle.center.inset.filled", fill, box(0.08, 0.08, 0.84, 0.84), nil)
+            case .maximizeHeight: return Spec("Maximise height", "arrow.up.and.down.square", fill, box(0.3, 0, 0.4, 1), kVK_UpArrow, .shift)
+            case .center: return Spec("Centre", "rectangle.center.inset.filled", ["middle", "center"], box(0.25, 0.2, 0.5, 0.6), kVK_ANSI_C)
             case .restore: return Spec("Restore", "arrow.uturn.backward.square", ["undo", "back", "original", "reset"], nil, kVK_Delete)
-            case .larger: return Spec("Make Larger", "plus.rectangle", ["grow", "bigger", "increase"], nil, kVK_ANSI_Equal)
-            case .smaller: return Spec("Make Smaller", "minus.rectangle", ["shrink", "decrease"], nil, kVK_ANSI_Minus)
+            case .larger: return Spec("Make larger", "plus.rectangle", ["grow", "bigger", "increase"], nil, kVK_ANSI_Equal)
+            case .smaller: return Spec("Make smaller", "minus.rectangle", ["shrink", "decrease"], nil, kVK_ANSI_Minus)
             case .nextDisplay:
-                return Spec("Next Display", "rectangle.righthalf.inset.filled.arrow.right", display, nil, kVK_RightArrow, .command)
+                return Spec("Next display", "rectangle.righthalf.inset.filled.arrow.right", display, nil, kVK_RightArrow, .command)
             case .previousDisplay:
-                return Spec("Previous Display", "rectangle.lefthalf.inset.filled.arrow.left", display, nil, kVK_LeftArrow, .command)
-            case .fullScreen: return Spec("Toggle Full Screen", "arrow.up.left.and.arrow.down.right", ["fullscreen"], nil, nil)
+                return Spec("Previous display", "rectangle.lefthalf.inset.filled.arrow.left", display, nil, kVK_LeftArrow, .command)
+            case .fullScreen: return Spec("Toggle full screen", "arrow.up.left.and.arrow.down.right", ["fullscreen"], nil, nil)
             }
         }
     }

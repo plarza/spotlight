@@ -7,7 +7,9 @@ let package = Package(
     dependencies: [
         // libwebp, compiled into the app: ImageIO on macOS 27 still cannot
         // encode WebP (CGImageDestinationCopyTypeIdentifiers lists no webp).
-        .package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", exact: "1.6.0")
+        .package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", exact: "1.6.0"),
+        // Settings, movement, type and colour, as in every aza app: ./deps.sh unpacks it.
+        .package(path: ".deps/ui"),
     ],
     targets: [
         // Declarations for the window-server, accessibility and HID calls that
@@ -19,7 +21,7 @@ let package = Package(
         .executableTarget(name: "files-lab", dependencies: ["Files"], path: "Lab/files"),
         .executableTarget(
             name: "Spotlight",
-            dependencies: ["Private", "Files", .product(name: "libwebp", package: "libwebp-Xcode")],
+            dependencies: ["Private", "Files", .product(name: "libwebp", package: "libwebp-Xcode"), .product(name: "AzaSystem", package: "ui")],
             path: "Sources/Spotlight",
             swiftSettings: [
                 // Panels, menus and settings: the main actor, unless marked.

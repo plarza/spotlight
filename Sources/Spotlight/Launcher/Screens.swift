@@ -1,16 +1,18 @@
 import AppKit
+import AzaSystem
+import SwiftUI
 import Carbon.HIToolbox
 
 // MARK: Clipboard
 
 final class ClipboardScreen: Screen {
-    let title = "Clipboard History"
+    let title = "Clipboard history"
     let placeholder = "Clipboard"
     let symbol = "doc.on.clipboard"
     /// The clip in full beside the list: the whole text, the picture.
     let layout = ScreenLayout.split
-    let filters = ["All", "Text", "Images", "Links", "Colors", "Files"]
-    private static let kinds: [String: ClipboardHistory.Kind] = ["Text": .text, "Images": .image, "Links": .link, "Colors": .color, "Files": .files]
+    let filters = ["All", "Text", "Images", "Links", "Colours", "Files"]
+    private static let kinds: [String: ClipboardHistory.Kind] = ["Text": .text, "Images": .image, "Links": .link, "Colours": .color, "Files": .files]
     let initialQuery: String
     /// What the last search found, shown while the next one runs.
     private var shown: [ResultSection] = []
@@ -60,7 +62,7 @@ final class ClipboardScreen: Screen {
 // MARK: Emoji
 
 final class EmojiScreen: Screen {
-    let title = "Emoji & Symbols"
+    let title = "Emoji and symbols"
     let placeholder = "Emoji"
     let layout = ScreenLayout.grid(columns: 10)
     let symbol = "face.smiling"
@@ -85,7 +87,7 @@ final class EmojiScreen: Screen {
 
     func results(for query: String, filter: String?) -> [ResultSection] {
         let group = filter.flatMap { chip in EmojiCatalog.groups.first { $0.hasPrefix(chip) } }
-        let tone = LauncherAction("Change Skin Tone", symbol: "hand.raised", key: .command(kVK_ANSI_T)) {
+        let tone = LauncherAction("Change skin tone", symbol: "hand.raised", key: .command(kVK_ANSI_T)) {
             Pref.emojiSkinTone.value = (Pref.emojiSkinTone.value + 1) % 6
             return .refresh
         }
@@ -105,7 +107,7 @@ final class EmojiScreen: Screen {
         let all = EmojiCatalog.all
         if let group { return [ResultSection(title: nil, items: items(all.filter { $0.group == group }))] }
         let byCharacter = Dictionary(all.map { ($0.character, $0) }) { first, _ in first }
-        var sections = [ResultSection(title: "Frequently Used", items: items(EmojiCatalog.Usage.shared.frequent.compactMap { byCharacter[$0] }))]
+        var sections = [ResultSection(title: "Frequently used", items: items(EmojiCatalog.Usage.shared.frequent.compactMap { byCharacter[$0] }))]
         // The nineteen hundred of them are made once for each skin tone.
         if Self.made?.tone != Pref.emojiSkinTone.value {
             Self.made = (Pref.emojiSkinTone.value, EmojiCatalog.groups.map { group in ResultSection(title: group, items: items(all.filter { $0.group == group })) })
@@ -117,7 +119,7 @@ final class EmojiScreen: Screen {
 // MARK: Files
 
 final class FilesScreen: Screen {
-    let title = "Search Files"
+    let title = "Search files"
     let placeholder = "Files"
     let symbol = "folder"
     let filters = ["All", "Folders", "Documents", "Images", "PDFs", "Code"]
@@ -141,7 +143,7 @@ final class FilesScreen: Screen {
             return [ResultSection(title: nil, items: [Items.note("File search is off in Settings", symbol: "doc.text.magnifyingglass")])]
         case .needsAccess:
             return [ResultSection(title: nil, items: [
-                Item(id: "files:access", title: "Allow Full Disk Access to search your files", subtitle: "Spotlight keeps a private index on this Mac",
+                Item(id: "files:access", title: "Allow full Disk access to search your files", subtitle: "Spotlight keeps a private index on this Mac",
                      icon: .symbol("lock.shield"), actions: [LauncherAction("Open Privacy Settings", symbol: "gearshape") {
                     Permissions.shared.requestFullDiskAccess()
                     return .close
@@ -291,7 +293,7 @@ final class UninstallScreen: Screen {
         let filter = query.trimmed
         let rows = found.filter { filter.isEmpty || $0.url.path.localizedCaseInsensitiveContains(filter) }.map { leftover -> Item in
             let included = !excluded.contains(leftover.id)
-            var actions = [LauncherAction(included ? "Keep This" : "Remove This", symbol: included ? "checkmark.circle" : "circle") { [weak self] in
+            var actions = [LauncherAction(included ? "Keep this" : "Remove this", symbol: included ? "checkmark.circle" : "circle") { [weak self] in
                 if leftover.isApp { return .stay }
                 if included { self?.excluded.insert(leftover.id) } else { self?.excluded.remove(leftover.id) }
                 return .refresh
@@ -331,14 +333,14 @@ final class AliasScreen: Screen {
         var items: [Item] = []
         if !alias.isEmpty {
             items.append(Item(id: "alias:save", title: "Save “\(alias)” as the alias", icon: .symbol("character.cursor.ibeam"),
-                              actions: [LauncherAction("Save Alias", symbol: "checkmark") {
+                              actions: [LauncherAction("Save alias", symbol: "checkmark") {
                 LauncherMemory.shared.setAlias(alias, for: id)
                 Launcher.shared.model.pop()
                 return .refresh
             }], learns: false))
         }
         if LauncherMemory.shared.alias(id) != nil {
-            items.append(Item(id: "alias:remove", title: "Remove the alias", icon: .symbol("xmark"), actions: [LauncherAction("Remove Alias", symbol: "xmark") {
+            items.append(Item(id: "alias:remove", title: "Remove the alias", icon: .symbol("xmark"), actions: [LauncherAction("Remove alias", symbol: "xmark") {
                 LauncherMemory.shared.setAlias(nil, for: id)
                 Launcher.shared.model.pop()
                 return .refresh
@@ -357,7 +359,7 @@ final class ShortcutScreen: Screen {
         case command(String)
         /// A shortcut stored under a key; the window switcher's must have a
         /// modifier, since it is held.
-        case pref(key: String, needsModifier: Bool)
+        case setting(Binding<KeyShortcut?>, needsModifier: Bool)
     }
 
     let title: String
@@ -379,7 +381,7 @@ final class ShortcutScreen: Screen {
         switch target {
         case .app(let path): return AppShortcuts.shortcut(for: path)
         case .command(let id): return Commands.byID[id]?.shortcut
-        case .pref(let key, _): return Shortcut(rawValue: Pref.string(key))
+        case .setting(let keys, _): return keys.wrappedValue.map(Shortcut.init)
         }
     }
 
@@ -387,7 +389,7 @@ final class ShortcutScreen: Screen {
         switch target {
         case .app(let path): AppShortcuts.set(shortcut, for: path)
         case .command(let id): Pref.store.set(shortcut?.rawValue ?? "", forKey: Pref.shortcutKey(id))
-        case .pref(let key, _): Pref.store.set(shortcut?.rawValue ?? "", forKey: key)
+        case .setting(let keys, _): keys.wrappedValue = shortcut?.keys
         }
         Commands.syncShortcuts()
     }
@@ -400,7 +402,7 @@ final class ShortcutScreen: Screen {
             if model.screen === self { model.pop() }
         }
         var needsModifier = false
-        if case .pref(_, let needs) = target { needsModifier = needs }
+        if case .setting(_, let needs) = target { needsModifier = needs }
         recorder.start(needsModifier: needsModifier) { [weak self] shortcut in
             model.isRecordingShortcut = false
             guard let self else { return }

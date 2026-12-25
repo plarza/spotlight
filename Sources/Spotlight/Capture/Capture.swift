@@ -17,15 +17,15 @@ final class Capture {
     enum Mode { case screenshot, text }
 
     static let commands: [Command] = [
-        Command(id: "capture.screenshot", title: "Screenshot Area", group: "Capture", symbol: "camera.viewfinder",
+        Command(id: "capture.screenshot", title: "Screenshot area", group: "Capture", symbol: "camera.viewfinder",
                 keywords: ["screen", "capture", "snap", "grab", "webp", "picture"],
                 defaultShortcut: Shortcut(key: 1, [.command, .shift]), setting: Pref.screenshot,
                 needsAccessibility: false, run: { shared.begin(.screenshot) }),
-        Command(id: "capture.text", title: "Capture Text", group: "Capture", symbol: "text.viewfinder",
+        Command(id: "capture.text", title: "Capture text", group: "Capture", symbol: "text.viewfinder",
                 keywords: ["ocr", "recognize", "read", "copy text", "scan", "extract"],
                 defaultShortcut: Shortcut(key: 19, [.command, .shift]), setting: Pref.captureText,
                 needsAccessibility: false, run: { shared.begin(.text) }),
-        Command(id: "capture.color", title: "Pick Color", group: "Capture", symbol: "eyedropper",
+        Command(id: "capture.color", title: "Pick colour", group: "Capture", symbol: "eyedropper",
                 keywords: ["color picker", "eyedropper", "hex", "rgb", "colour"], setting: Pref.colorPicker,
                 needsAccessibility: false, run: { ColorPicker.pick() }),
     ]

@@ -15,7 +15,7 @@ nonisolated enum Uninstaller {
 
     /// Folders apps leave things in, under ~/Library and /Library.
     private static let places = [
-        "Application Support", "Caches", "Preferences", "Containers", "Group Containers", "Saved Application State",
+        "Application Support", "Caches", "Preferences", "Containers", "Group Containers", "Saved Application State",  // aza: macOS's own folder
         "HTTPStorages", "WebKit", "Logs", "Cookies", "LaunchAgents", "Application Scripts", "Preferences/ByHost",
         "Caches/com.apple.helpd/Generated", "Application Support/CrashReporter",
     ]

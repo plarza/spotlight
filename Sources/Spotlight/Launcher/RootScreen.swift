@@ -1,4 +1,5 @@
 import AppKit
+import AzaSystem
 import Carbon.HIToolbox
 import UniformTypeIdentifiers
 
@@ -52,11 +53,12 @@ final class RootScreen: Screen {
         }
         // Settings by name; shortcuts stay in Settings, where they belong,
         // and on each command (⇧⌘K).
-        for setting in Settings.all where !memory.isHidden("setting:" + setting.id) {
-            if case .shortcut = setting.kind { continue }
-            entries.append(Entry(id: "setting:" + setting.id, names: [Fuzzy.Name(setting.title)],
-                                 keywords: ([setting.section.rawValue + " " + setting.title] + setting.keywords).map(Fuzzy.Name.init)) {
-                Settings.item(setting, inSearch: true)
+        for entry in Settings.all where !memory.isHidden("setting:" + entry.id) {
+            let setting = entry.make()
+            if case .shortcut = setting.handle { continue }
+            entries.append(Entry(id: "setting:" + entry.id, names: [Fuzzy.Name(setting.name)],
+                                 keywords: ([entry.section.rawValue + " " + setting.name] + setting.searchWords).map(Fuzzy.Name.init)) {
+                Settings.item(entry, inSearch: true)
             })
         }
         for section in SettingsSection.allCases {
@@ -250,12 +252,12 @@ final class RootScreen: Screen {
         }], learns: false))
         if Pref.dictionary.value, definedWord == nil, Self.isWord(query), case let entry?? = Definitions.known(query) {
             items.insert(Item(id: "fallback:define", title: "Define “\(entry.word)”", subtitle: entry.summary, icon: .file(Items.Apps.dictionary),
-                              actions: [LauncherAction("Show Definition", symbol: "character.book.closed") {
+                              actions: [LauncherAction("Show definition", symbol: "character.book.closed") {
                 .push(DefinitionScreen(word: query)) }], learns: false), at: hasMatches ? 1 : 0)
         }
         if Pref.files.value {
             items.append(Item(id: "fallback:files", title: "Search Files for “\(query)”", subtitle: "Files",
-                              icon: .file(Items.Apps.finder), actions: [LauncherAction("Search Files", symbol: "doc.text.magnifyingglass") {
+                              icon: .file(Items.Apps.finder), actions: [LauncherAction("Search files", symbol: "doc.text.magnifyingglass") {
                 .push(FilesScreen(query: query)) }], learns: false))
         }
         return items
@@ -272,7 +274,7 @@ final class RootScreen: Screen {
             if index < 9 { item.accessory = "⌘\(index + 1)" }
             favorites.append(item)
         }
-        var sections = [ResultSection(title: "Favorites", items: favorites)]
+        var sections = [ResultSection(title: "Favourites", items: favorites)]
         if Pref.launcherShowRecent.value {
             let favored = Set(memory.state.favorites)
             let recent = memory.mostUsed(12).filter { !favored.contains($0) }.compactMap { byID[$0]?.make() }.prefix(6)
@@ -301,7 +303,7 @@ enum Intents {
         var rest = String(text.dropFirst(start.count)).trimmed
         let keep = KeepAwake.shared
         if ["off", "stop", "end", "cancel", "no", "disable"].contains(rest) {
-            return Item(id: "intent:awake.off", title: "Stop Keeping Awake", subtitle: keep.isOn ? keep.status : "Not keeping awake now",
+            return Item(id: "intent:awake.off", title: "Stop keeping awake", subtitle: keep.isOn ? keep.status : "Not keeping awake now",
                         icon: .tile("moon.zzz.fill", .systemIndigo), actions: [LauncherAction("Stop", symbol: "moon.zzz") {
                 keep.stop()
                 return .close
@@ -332,7 +334,7 @@ enum Intents {
             : KeepAwake.describe(end).replacingOccurrences(of: "Keeping", with: "Keep")
         return Item(id: "intent:awake", title: title,
                     subtitle: keep.isOn ? "Keep Awake · now \(keep.status.lowercased())" : "Keep Awake · stops the Mac from sleeping",
-                    icon: .tile("cup.and.saucer.fill", .systemBrown), actions: [LauncherAction("Keep Awake", symbol: "cup.and.saucer") {
+                    icon: .tile("cup.and.saucer.fill", .systemBrown), actions: [LauncherAction("Keep awake", symbol: "cup.and.saucer") {
             keep.start(until: end)
             return .close
         }], learns: false)
@@ -422,8 +424,8 @@ enum Intents {
         guard let url = URL(string: candidate), let host = url.host, host.contains(".") || host == "localhost" else { return nil }
         return Item(id: "intent:url", title: "Open \(text)", subtitle: "Website · " + url.absoluteString, icon: .file(Items.Apps.browser),
                     actions: [
-                        LauncherAction("Open in Browser", symbol: "safari") { NSWorkspace.shared.open(url); return .close },
-                        LauncherAction("Copy Link", symbol: "link", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(url.absoluteString); return .close },
+                        LauncherAction("Open in browser", symbol: "safari") { NSWorkspace.shared.open(url); return .close },
+                        LauncherAction("Copy link", symbol: "link", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(url.absoluteString); return .close },
                     ], learns: false)
     }
 
@@ -449,8 +451,8 @@ enum Intents {
             var isDirectory: ObjCBool = false
             if fm.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue, !NSWorkspace.shared.isFilePackage(atPath: path) {
                 let typed = path.abbreviatingTilde + "/"
-                item.actions.insert(LauncherAction("Open Folder", symbol: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: path)); return .close }, at: 0)
-                item.actions.append(LauncherAction("Go Into", symbol: "arrow.right", key: Shortcut(key: UInt16(kVK_Tab), [])) { .query(typed) })
+                item.actions.insert(LauncherAction("Open folder", symbol: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: path)); return .close }, at: 0)
+                item.actions.append(LauncherAction("Go into", symbol: "arrow.right", key: Shortcut(key: UInt16(kVK_Tab), [])) { .query(typed) })
                 item.accessory = "⇥"
             }
             return item

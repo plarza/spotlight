@@ -25,7 +25,7 @@ enum Items {
             actions += [
                 LauncherAction("Quit", symbol: "xmark.circle", key: .command(kVK_ANSI_Q, .control)) { running.terminate(); return .refresh },
                 LauncherAction("Restart", symbol: "arrow.clockwise", key: .command(kVK_ANSI_R)) { restart(running, url); return .close },
-                LauncherAction("Force Quit", symbol: "bolt.circle", key: .command(kVK_ANSI_Q, [.control, .option]), destructive: true) {
+                LauncherAction("Force quit", symbol: "bolt.circle", key: .command(kVK_ANSI_Q, [.control, .option]), destructive: true) {
                     running.forceTerminate(); return .refresh },
             ]
         }
@@ -55,33 +55,33 @@ enum Items {
     private static func entryActions(_ id: String, name: String, path: String?) -> [LauncherAction] {
         let memory = LauncherMemory.shared
         var actions = [
-            LauncherAction(memory.isFavorite(id) ? "Remove from Favorites" : "Add to Favorites", symbol: memory.isFavorite(id) ? "star.slash" : "star",
+            LauncherAction(memory.isFavorite(id) ? "Remove from favourites" : "Add to favourites", symbol: memory.isFavorite(id) ? "star.slash" : "star",
                            key: .command(kVK_ANSI_F, .shift)) {
                 memory.toggleFavorite(id)
                 return .refresh
             },
-            LauncherAction(memory.alias(id) == nil ? "Set Alias…" : "Change Alias…", symbol: "character.cursor.ibeam", key: .command(kVK_ANSI_A, .shift)) {
+            LauncherAction(memory.alias(id) == nil ? "Set alias…" : "Change alias…", symbol: "character.cursor.ibeam", key: .command(kVK_ANSI_A, .shift)) {
                 .push(AliasScreen(id: id, name: name))
             },
         ]
         if memory.isFavorite(id) {
             actions += [
-                LauncherAction("Move Favorite Up", symbol: "arrow.up", key: .command(kVK_UpArrow, .option)) { memory.moveFavorite(id, by: -1); return .refresh },
-                LauncherAction("Move Favorite Down", symbol: "arrow.down", key: .command(kVK_DownArrow, .option)) { memory.moveFavorite(id, by: 1); return .refresh },
+                LauncherAction("Move favourite up", symbol: "arrow.up", key: .command(kVK_UpArrow, .option)) { memory.moveFavorite(id, by: -1); return .refresh },
+                LauncherAction("Move favourite down", symbol: "arrow.down", key: .command(kVK_DownArrow, .option)) { memory.moveFavorite(id, by: 1); return .refresh },
             ]
         }
         if let path {
-            actions.append(LauncherAction(AppShortcuts.shortcut(for: path) == nil ? "Set Shortcut…" : "Change Shortcut…", symbol: "command",
+            actions.append(LauncherAction(AppShortcuts.shortcut(for: path) == nil ? "Set shortcut…" : "Change shortcut…", symbol: "command",
                                           key: .command(kVK_ANSI_K, .shift)) { .push(ShortcutScreen(target: .app(path), name: name)) })
-            actions.append(LauncherAction("Copy Path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(path); return .close })
+            actions.append(LauncherAction("Copy path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(path); return .close })
         }
-        actions.append(LauncherAction("Hide from Search", symbol: "eye.slash", key: .command(kVK_ANSI_H, .shift)) {
+        actions.append(LauncherAction("Hide from search", symbol: "eye.slash", key: .command(kVK_ANSI_H, .shift)) {
             memory.setHidden(true, id)
             RootScreen.shared.prepare()
             return .refresh
         })
         if memory.hasLearned(id) {
-            actions.append(LauncherAction("Reset Ranking", symbol: "arrow.counterclockwise") { memory.forget(id); return .refresh })
+            actions.append(LauncherAction("Reset ranking", symbol: "arrow.counterclockwise") { memory.forget(id); return .refresh })
         }
         return actions
     }
@@ -124,7 +124,7 @@ enum Items {
         let verb: String
         switch kind {
         case "quit": verb = "Quit"
-        case "forceQuit": verb = "Force Quit"
+        case "forceQuit": verb = "Force quit"
         case "restart": verb = "Restart"
         case "hide": verb = "Hide"
         default: return nil
@@ -154,7 +154,7 @@ enum Items {
         if let state = command.state {
             let on = state()
             if command.id.hasPrefix("toggle.") { title = (on ? "Turn Off " : "Turn On ") + command.title }
-            else if command.id == "awake.toggle", on { title = "Stop Keeping Awake" }
+            else if command.id == "awake.toggle", on { title = "Stop keeping awake" }
         }
         // A command that opens a launcher screen keeps the launcher open.
         let opensScreen = (command.group == "Launcher" && command.id != "launcher.open") || command.id == "app.settings"
@@ -171,9 +171,9 @@ enum Items {
             }
             return .stay
         }]
-        actions.append(LauncherAction(command.shortcut == nil ? "Set Shortcut…" : "Change Shortcut…", symbol: "command",
+        actions.append(LauncherAction(command.shortcut == nil ? "Set shortcut…" : "Change shortcut…", symbol: "command",
                                       key: .command(kVK_ANSI_K, .shift)) { .push(ShortcutScreen(target: .command(command.id), name: command.title)) })
-        actions += entryActions(id, name: command.title, path: nil).filter { $0.title != "Copy Path" }
+        actions += entryActions(id, name: command.title, path: nil).filter { $0.title != "Copy path" }
         var details = [command.group]
         if let alias = LauncherMemory.shared.alias(id) { details.append("“\(alias)”") }
         return Item(id: id, title: title, subtitle: details.joined(separator: " · "), icon: icon(command),
@@ -222,13 +222,13 @@ enum Items {
 
     static func calculation(_ result: Calculator.Result) -> Item {
         Item(id: "answer:calc", title: result.value,
-             icon: .file(result.label == "Time Zone" ? Apps.clock : result.label == "Date" ? Apps.calendar : Apps.calculator),
+             icon: .file(result.label == "Time zone" ? Apps.clock : result.label == "Date" ? Apps.calendar : Apps.calculator),
              actions: result.isPending ? [] : [
-                LauncherAction("Copy Answer", symbol: "doc.on.doc") { Paste.copy(result.value); return .close },
-                LauncherAction("Copy Number", symbol: "number", key: .command(kVK_Return)) { Paste.copy(result.plain); return .close },
-                LauncherAction("Paste Answer", symbol: "doc.on.clipboard", key: .command(kVK_Return, .shift)) { Paste.text(result.value); return .close },
+                LauncherAction("Copy answer", symbol: "doc.on.doc") { Paste.copy(result.value); return .close },
+                LauncherAction("Copy number", symbol: "number", key: .command(kVK_Return)) { Paste.copy(result.plain); return .close },
+                LauncherAction("Paste answer", symbol: "doc.on.clipboard", key: .command(kVK_Return, .shift)) { Paste.text(result.value); return .close },
              ], learns: false, rich: Answer(value: result.value, detail: result.question, label: result.label, unit: result.unit, note: result.note,
-                                                icon: result.label == "Time Zone" ? Apps.clock : result.label == "Date" ? Apps.calendar : Apps.calculator))
+                                                icon: result.label == "Time zone" ? Apps.clock : result.label == "Date" ? Apps.calendar : Apps.calculator))
     }
 
     static func color(_ color: ColorValue) -> Item {
@@ -237,15 +237,15 @@ enum Items {
             LauncherAction("Copy HEX", symbol: "number") { Paste.copy(color.hex); return .close },
             LauncherAction("Copy RGB", symbol: "paintpalette", key: .command(kVK_Return)) { Paste.copy(color.rgb); return .close },
             LauncherAction("Copy HSL", symbol: "paintpalette", key: .command(kVK_Return, .shift)) { Paste.copy(color.hsl); return .close },
-        ], learns: false, rich: Answer(value: color.hex, detail: values.dropFirst().joined(separator: "   ·   "), label: "Color", color: color.color),
+        ], learns: false, rich: Answer(value: color.hex, detail: values.dropFirst().joined(separator: "   ·   "), label: "Colour", color: color.color),
            preview: .color(color.color, values))
     }
 
     /// `close`: a word spelled much like what was typed. A line each, since there may be six.
     static func definition(_ page: Definitions.Page, close: Bool = false) -> Item {
         Item(id: "answer:define:\(page.word)", title: page.word, subtitle: close ? page.summary : "", icon: .file(Apps.dictionary), actions: [
-            LauncherAction("Show Definition", symbol: "character.book.closed") { .push(DefinitionScreen(word: page.word)) },
-            LauncherAction("Copy Definition", symbol: "doc.on.doc", key: .command(kVK_Return)) { Paste.copy(page.plain); return .close },
+            LauncherAction("Show definition", symbol: "character.book.closed") { .push(DefinitionScreen(word: page.word)) },
+            LauncherAction("Copy definition", symbol: "doc.on.doc", key: .command(kVK_Return)) { Paste.copy(page.plain); return .close },
             LauncherAction("Open in Dictionary", symbol: "book", key: .command(kVK_ANSI_D)) { Definitions.openInDictionary(page.word); return .close },
         ], learns: false, rich: close ? nil : DefinitionRow(page: page), preview: .definition(page))
     }
@@ -256,17 +256,17 @@ enum Items {
         let character = emoji.preferred
         return Item(id: "emoji:" + emoji.character, title: emoji.name.capitalizedFirst, icon: .emoji(character), accessory: "",
                     actions: [
-                        LauncherAction("Paste Emoji", symbol: "face.smiling") {
+                        LauncherAction("Paste emoji", symbol: "face.smiling") {
                             EmojiCatalog.Usage.shared.used(emoji.character)
                             Paste.text(character)
                             return .close
                         },
-                        LauncherAction("Copy Emoji", symbol: "doc.on.doc", key: .command(kVK_Return)) {
+                        LauncherAction("Copy emoji", symbol: "doc.on.doc", key: .command(kVK_Return)) {
                             EmojiCatalog.Usage.shared.used(emoji.character)
                             Paste.copy(character)
                             return .close
                         },
-                        LauncherAction("Copy Name", symbol: "textformat", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(emoji.name); return .close },
+                        LauncherAction("Copy name", symbol: "textformat", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(emoji.name); return .close },
                     ], learns: false)
     }
 
@@ -317,7 +317,7 @@ enum Items {
                 preview = url.map(Preview.file) ?? .text("")
             }
         }
-        let kind = ["text": "Text", "link": "Link", "color": "Color", "image": "Image", "files": "File"][clip.kind.rawValue] ?? ""
+        let kind = ["text": "Text", "link": "Link", "color": "Colour", "image": "Image", "files": "File"][clip.kind.rawValue] ?? ""
         let from = clip.appName.map { "\(kind) from \($0)" } ?? kind
         let subtitle = "\(from) · \(when(clip.date))"
         var actions = [
@@ -329,16 +329,16 @@ enum Items {
             LauncherAction("Copy", symbol: "doc.on.doc", key: .command(kVK_Return)) { history.copy(clip); return .close },
         ]
         if clip.kind == .text || clip.kind == .link {
-            actions.append(LauncherAction("Paste as Plain Text", symbol: "textformat", key: .command(kVK_Return, .option)) {
+            actions.append(LauncherAction("Paste as plain text", symbol: "textformat", key: .command(kVK_Return, .option)) {
                 Paste.text(history.fullText(clip) ?? "")
                 return .close
             })
         }
         if clip.kind == .link, let text = clip.text, let url = URL(string: text) {
-            actions.append(LauncherAction("Open Link", symbol: "safari", key: .command(kVK_ANSI_O)) { NSWorkspace.shared.open(url); return .close })
+            actions.append(LauncherAction("Open link", symbol: "safari", key: .command(kVK_ANSI_O)) { NSWorkspace.shared.open(url); return .close })
         }
         if clip.kind == .image, let recognized = clip.recognized {
-            actions.append(LauncherAction("Copy Text in Image", symbol: "text.viewfinder", key: .command(kVK_ANSI_T, .shift)) {
+            actions.append(LauncherAction("Copy text in image", symbol: "text.viewfinder", key: .command(kVK_ANSI_T, .shift)) {
                 Paste.copy(recognized); return .close })
         }
         if let url = history.imageURL(clip) {
@@ -349,7 +349,7 @@ enum Items {
             LauncherAction(clip.pinned ? "Unpin" : "Pin", symbol: clip.pinned ? "pin.slash" : "pin", key: .command(kVK_ANSI_P)) {
                 history.togglePin(clip); return .refresh },
             LauncherAction("Delete", symbol: "trash", key: .command(kVK_Delete), destructive: true) { history.delete(clip); return .refresh },
-            LauncherAction("Delete All Unpinned", symbol: "trash.slash", key: .command(kVK_Delete, .shift), destructive: true) {
+            LauncherAction("Delete all unpinned", symbol: "trash.slash", key: .command(kVK_Delete, .shift), destructive: true) {
                 history.clear(); return .refresh },
         ]
         var item = Item(id: "clip:" + clip.id.uuidString, title: clip.title, subtitle: subtitle, icon: icon,
@@ -366,8 +366,8 @@ enum Items {
             LauncherAction("Open", symbol: "arrow.up.forward.square") { NSWorkspace.shared.open(url); return .close },
             LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_Return)) {
                 NSWorkspace.shared.activateFileViewerSelecting([url]); return .close },
-            LauncherAction("Copy Path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(path); return .close },
-            LauncherAction("Copy File", symbol: "doc.on.clipboard", key: .command(kVK_ANSI_C, .option)) {
+            LauncherAction("Copy path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(path); return .close },
+            LauncherAction("Copy file", symbol: "doc.on.clipboard", key: .command(kVK_ANSI_C, .option)) {
                 Paste.board.clearContents()
                 Paste.board.writeObjects([url as NSURL])
                 return .close
@@ -381,7 +381,7 @@ enum Items {
                 try? task.run()
                 return .stay
             },
-            LauncherAction(memory.isFavorite(id) ? "Remove from Favorites" : "Add to Favorites", symbol: "star", key: .command(kVK_ANSI_F, .shift)) {
+            LauncherAction(memory.isFavorite(id) ? "Remove from favourites" : "Add to favourites", symbol: "star", key: .command(kVK_ANSI_F, .shift)) {
                 memory.toggleFavorite(id); return .refresh },
         ]
         actions.append(LauncherAction("Move to Trash", symbol: "trash", key: .command(kVK_Delete), destructive: true) {

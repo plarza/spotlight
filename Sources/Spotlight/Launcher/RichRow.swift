@@ -1,3 +1,4 @@
+import AzaSystem
 import SwiftUI
 
 /// A result with a row of its own design. A type is its data and its view, nothing else:
@@ -64,14 +65,14 @@ nonisolated struct Answer: RichRow {
         let under = note.isEmpty ? detail.hasSuffix(" =") ? String(detail.dropLast(2)) : detail : note
         HStack(spacing: 12) {
             if let color {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: color)).frame(width: 32, height: 52)
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.15)))
+                RoundedRectangle(cornerRadius: Corner.small, style: .continuous).fill(Color(nsColor: color)).frame(width: 32, height: 52)  // aza: the colour he asked for
+                    .overlay(RoundedRectangle(cornerRadius: Corner.small, style: .continuous).strokeBorder(.primary.opacity(0.15)))
             } else {
                 IconView(icon: .file(icon), size: 32)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(written).lineLimit(1).minimumScaleFactor(0.5)
-                if !under.isEmpty { Text(under).font(.system(size: 13)).monospacedDigit().foregroundStyle(.primary.opacity(0.7)).lineLimit(1) }
+                if !under.isEmpty { Text(under).type(.detail).monospacedDigit().foregroundStyle(.primary.opacity(0.7)).lineLimit(1) }
             }
         }
     }

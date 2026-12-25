@@ -1,10 +1,6 @@
 import AppKit
+import AzaSystem
 import SwiftUI
-
-/// How things move, in one place. AzaUI's motion takes its place.
-enum Motion {
-    static let move = Animation.smooth(duration: 0.25)
-}
 
 /// Where window cards go: rows of `columns`, each row centred, all of one size. The cards are one flat list, each known
 /// by its window, so when one goes the others move to where they belong, also from row to row.
@@ -73,7 +69,7 @@ struct CardGrid: Layout {
 
     /// `moving`: it is on screen, so what changes moves there.
     func set(_ entries: [Entry], grid: CardGrid, slab: CGRect, moving: Bool) {
-        withAnimation(moving && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? Motion.move : nil) {
+        withTransaction(Transaction(animation: moving ? Motion.move.animation : nil)) {
             (self.entries, self.grid, self.slab) = (entries, grid, slab)
         }
         let windows = entries.compactMap { $0.window?.id }
@@ -96,8 +92,8 @@ struct CardStageView: View {
         .padding(Card.spacing)
         .frame(width: stage.slab.width, height: stage.slab.height, alignment: .top)
         // Cards that came with the slab still growing stay inside it.
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Corner.large, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Corner.large, style: .continuous))
         .position(x: stage.slab.midX, y: stage.slab.midY)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -78,11 +78,12 @@ enum Backup {
     }
 
     /// Replaces the settings with a file's. Returns what happened.
-    static func importFile(_ url: URL) -> String {
+    static func importFile(_ url: URL) -> (text: String, problem: String?) {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let data = try? Data(contentsOf: url), let archive = try? decoder.decode(Archive.self, from: data) else {
-            return "That file is not a Spotlight settings backup"
+            let wrong = "That file doesn’t hold Spotlight’s settings"
+            return (wrong, wrong)
         }
         // Settings not in the file go back to their defaults.
         for key in Pref.store.dictionaryRepresentation().keys where isSetting(key) && archive.settings[key] == nil {
@@ -93,6 +94,6 @@ enum Backup {
             LauncherMemory.shared.replace(with: launcher)
             RootScreen.shared.prepare()
         }
-        return "Imported \(archive.settings.count) settings"
+        return ("Imported \(archive.settings.count) settings", nil)
     }
 }

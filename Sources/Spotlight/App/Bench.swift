@@ -266,7 +266,7 @@ enum Bench {
         // Something behind the glass, as there is on a desktop.
         if let content = panel.contentView, let frame = content.superview {
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.12)] : [Color(red: 0.86, green: 0.91, blue: 0.96), Color(red: 0.95, green: 0.95, blue: 0.93)], startPoint: .top, endPoint: .bottom)
+let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.12)] : [Color(red: 0.86, green: 0.91, blue: 0.96), Color(red: 0.95, green: 0.95, blue: 0.93)], startPoint: .top, endPoint: .bottom)  // aza: a wallpaper to test on
             // `--busy`: the worst wallpaper there is, small and loud.
             let busy = CommandLine.arguments.contains("--busy")
             let back = NSHostingView(rootView: ZStack {
@@ -275,7 +275,7 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
                     Canvas { context, size in
                         for n in 0..<1200 {
                             let x = Double(n * 7919 % 997) / 997 * size.width, y = Double(n * 104729 % 991) / 991 * size.height, r = Double(8 + n * 31 % 50)
-                            context.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Color(hue: Double(n * 37 % 100) / 100, saturation: 0.9, brightness: n % 3 == 0 ? 1 : 0.35)))
+                            context.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Color(hue: Double(n * 37 % 100) / 100, saturation: 0.9, brightness: n % 3 == 0 ? 1 : 0.35)))  // aza: a wallpaper to test on
                         }
                     }
                 }
@@ -432,6 +432,8 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
     /// Pictures of every frame of what moves, off every display, and what jumped: `<folder>/<name>/000.png`…
     private static func motion(into folder: URL) {
         NSApp.appearance = NSAppearance(named: .aqua)
+        CLI.wait { await SettingsPanes.warm() }
+        CLI.wait { await Definitions.look(up: ["word"], suggesting: nil) }
         let (model, panel, _) = offscreen(into: folder)
         func film(_ window: NSWindow, _ name: String, frames: Int, _ step: (Int) -> Void) {
             let place = folder.appendingPathComponent(name)
@@ -474,6 +476,20 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
             if n == 68 { model.pop() }
         }
         panel.orderOut(nil)
+
+        // The settings page: opened, travelled, a page inside a group, a setting changed elsewhere, dark, narrow.
+        let settings = SettingsPanel.make()
+        settings.setFrameOrigin(NSPoint(x: -20000, y: -20000)); settings.orderFrontRegardless()
+        film(settings, "settings", frames: 120) { n in
+            if n == 12 { SettingsPanel.place.path = ["Dock"] }
+            if n == 36 { Pref.dockPreview.value.toggle() }
+            if n == 48 { Pref.dockPreview.value.toggle() }
+            if n == 56 { SettingsPanel.place.path = ["Window layout", "Layout shortcuts"] }
+            if n == 84 { NSApp.appearance = NSAppearance(named: .darkAqua) }
+            if n == 100 { settings.setContentSize(NSSize(width: 512, height: 640)) }
+        }
+        NSApp.appearance = NSAppearance(named: .aqua)
+        settings.orderOut(nil)
 
         // Window cards, invented: one closed, many at once, and the list changing at every frame (it crashed on that).
         let stage = CardStage(), cards = OverlayPanel { CardStageView(stage: stage) }, screen = CGSize(width: 1400, height: 800)

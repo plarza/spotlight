@@ -248,7 +248,7 @@ enum Calculator {
         let shown = TimeText.value(moment)
         return Result(value: shown, question: context.isEmpty ? "\(question) =" : "\(question) (\(context))",
                       plain: TimeText.plain(moment),
-                      label: moment.zone != nil || moment.readZone != nil ? "Time Zone" : "Date",
+                      label: moment.zone != nil || moment.readZone != nil ? "Time zone" : "Date",
                       note: [moment.place ?? "", context].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 

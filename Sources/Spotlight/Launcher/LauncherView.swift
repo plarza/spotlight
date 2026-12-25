@@ -1,4 +1,5 @@
 import AppKit
+import AzaSystem
 import QuickLookThumbnailing
 import SwiftUI
 
@@ -6,7 +7,6 @@ struct LauncherView: View {
     var model: LauncherModel
     let field: SearchFieldController
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
     static let width: CGFloat = 680
@@ -28,16 +28,19 @@ struct LauncherView: View {
                 // Each screen gets a list of its own, which starts where that
                 // screen was left.
                 // The height is the panel's, not the screen's: going from one screen to another moves it too.
+                // The list has its full size at once and the panel opens over it, so a row chosen is never scrolled for a
+                // height that is still on its way.
                 VStack(spacing: 0) { content.id(model.level?.id) }
+                    .frame(height: model.contentHeight, alignment: .top)
                     .transaction { $0.animation = nil }
                     .modifier(PanelHeight(height: model.contentHeight))
-                    .animation(reduceMotion ? nil : Motion.move, value: model.contentHeight)
+                    .motion(.move, value: model.contentHeight)
             }
         }
         .frame(width: Self.width)
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         // Glass alone lets a busy wallpaper through to the small text and the highlight.
-        .background(Color(white: scheme == .dark ? 0.26 : 0.93).opacity(0.55), in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+        .background(Color(white: scheme == .dark ? 0.26 : 0.93).opacity(0.55), in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))  // aza: glass over any wallpaper, measured for the panel
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         .padding(LauncherModel.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -48,7 +51,7 @@ struct LauncherView: View {
         HStack(spacing: 10) {
             Button { if model.levels.count > 1 { model.pop() } } label: {
                 Image(systemName: model.screen?.symbol ?? "magnifyingglass")
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))  // aza: the search field's symbol
                     .foregroundStyle(.primary.opacity(0.7))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
@@ -63,7 +66,7 @@ struct LauncherView: View {
                     HStack(spacing: 0) {
                         Color.clear.frame(width: field.textWidth(model.query) + 6)
                         Text("— \(completion)")
-                            .font(.system(size: 22))
+                            .font(.system(size: 22))  // aza: the search field
                             .foregroundStyle(.primary.opacity(0.55))
                             .lineLimit(1)
                     }
@@ -71,7 +74,7 @@ struct LauncherView: View {
                 }
             }
             if model.isRecordingShortcut {
-                Text("Press the new shortcut").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7))
+                Text("Press the new shortcut").type(.note).foregroundStyle(.primary.opacity(0.7))
             }
             ActionsButton(model: model)
         }
@@ -137,7 +140,7 @@ private struct ChosenName: View {
     var body: some View {
         if let selected = model.selected {
             Divider().opacity(0.5)
-            Text(selected.title).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
+            Text(selected.title).type(.note).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                 .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
         }
     }
@@ -189,7 +192,7 @@ private struct Chips: View {
                     let chosen = (model.filter ?? filters.first) == filter
                     Button { model.choose(filter: filter) } label: {
                         Text(filter)
-                            .font(.system(size: 13, weight: chosen ? .semibold : .regular))
+                            .font(.system(size: 13, weight: chosen ? .semibold : .regular))  // aza: a chip keeps its size when chosen
                             .foregroundStyle(.primary.opacity(chosen ? 1 : 0.7))
                             .padding(.horizontal, 10.5)
                             .frame(height: 28)
@@ -210,7 +213,7 @@ private struct Chips: View {
 private struct EmptyState: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(.primary.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: .infinity)
+        Text(text).type(.detail).foregroundStyle(.primary.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -234,7 +237,7 @@ private struct ResultList: View {
                     ForEach(Array(model.sections.enumerated()), id: \.offset) { sectionIndex, section in
                         if let title = section.title {
                             Text(title)
-                                .font(.system(size: 12, weight: .semibold))
+                                .type(.label)
                                 .foregroundStyle(.primary.opacity(0.7))
                                 .padding(.horizontal, 10.5)
                                 .padding(.bottom, 4)
@@ -313,12 +316,12 @@ struct ResultRow: View {
             IconView(icon: item.icon, size: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title)
-                    .font(.system(size: 14.5))
+                    .type(.body)
                     .lineLimit(1)
                     .truncationMode(item.isProse ? .tail : .middle)
                 if !item.subtitle.isEmpty {
                     Text(item.subtitle)
-                        .font(.system(size: 12))
+                        .type(.note)
                         .foregroundStyle(.primary.opacity(0.7))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -327,12 +330,12 @@ struct ResultRow: View {
             Spacer(minLength: 8)
             if !item.accessory.isEmpty {
                 Text(item.accessory)
-                    .font(.system(size: 12))
+                    .type(.note)
                     .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.06)))
+                    .background(RoundedRectangle(cornerRadius: Corner.small, style: .continuous).fill(.primary.opacity(0.06)))
             }
             if let on = item.toggle {
                 // A setting's switch, as it is: ↩ flips it.
@@ -393,7 +396,7 @@ private struct ResultGrid: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(model.sections.enumerated()), id: \.offset) { sectionIndex, section in
                         if let title = section.title {
-                            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.7))
+                            Text(title).type(.label).foregroundStyle(.primary.opacity(0.7))
                                 .padding(.horizontal, 10).padding(.top, 6)
                         } else if sectionIndex > 0 {
                             Divider().padding(.horizontal, 10).padding(.vertical, 6).opacity(0.6)
@@ -436,12 +439,12 @@ private struct GridCell: View {
     var body: some View {
         Group {
             if case .emoji(let emoji) = item.icon {
-                Text(emoji).font(.system(size: 34)).frame(height: 58)
+                Text(emoji).font(.system(size: 34)).frame(height: 58)  // aza: an emoji is a picture here
             } else {
                 // An app: its icon with its name under it.
                 VStack(spacing: 6) {
                     IconView(icon: item.icon, size: 56)
-                    Text(item.title).font(.system(size: 11.5)).lineLimit(1).truncationMode(.tail)
+                    Text(item.title).type(.note).lineLimit(1).truncationMode(.tail)
                 }
                 .padding(.vertical, 8)
                 .padding(.horizontal, 4)
@@ -470,15 +473,15 @@ struct IconView: View {
         case .layout(let part):
             WindowLayoutGlyph(part: part, size: size)
         case .emoji(let emoji):
-            Text(emoji).font(.system(size: size * 0.82)).frame(width: size, height: size)
+            Text(emoji).font(.system(size: size * 0.82)).frame(width: size, height: size)  // aza: an emoji is a picture here
         case .image(let image):
             Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(width: size, height: size)
         case .thumbnail(let url):
             FilePicture(url: url, size: .row).frame(width: size, height: size)
         case .color(let color):
-            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).fill(Color(nsColor: color))
+            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).fill(Color(nsColor: color))  // aza: an app icon's shape, or a colour he copied
                 .frame(width: size * 0.86, height: size * 0.86)
-                .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).strokeBorder(.primary.opacity(0.15)))
+                .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).strokeBorder(.primary.opacity(0.15)))  // aza: an app icon's shape, or a colour he copied
                 .frame(width: size, height: size)
         case .none:
             Color.clear.frame(width: size, height: size)
@@ -499,7 +502,7 @@ private struct PreviewPane: View {
             if let item, !item.subtitle.isEmpty, !isFile {
                 Divider().opacity(0.5)
                 Text(item.subtitle)
-                    .font(.system(size: 11))
+                    .type(.note)
                     .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -529,10 +532,10 @@ private struct PreviewPane: View {
                 FilePreview(url: url)
             case .color(let color, let values):
                 VStack(spacing: 14) {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: color))
+                    RoundedRectangle(cornerRadius: Corner.medium, style: .continuous).fill(Color(nsColor: color))  // aza: a colour he copied
                         .frame(width: 140, height: 140)
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.15)))
-                    ForEach(values, id: \.self) { Text($0).font(.system(size: 13, design: .monospaced)).textSelection(.enabled) }
+                        .overlay(RoundedRectangle(cornerRadius: Corner.medium, style: .continuous).strokeBorder(.primary.opacity(0.15)))
+                    ForEach(values, id: \.self) { Text($0).font(.system(size: 13, design: .monospaced)).textSelection(.enabled) }  // aza: a colour's values line up
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .definition(let entry):
@@ -549,7 +552,7 @@ private struct LongText: View {
         ScrollView {
             // A screenful and more: drawing all of a very long text would hold up the launcher.
             Text(text.count > 6000 ? text.prefix(6000) + "…" : text)
-                .font(.system(size: 12.5, design: text.looksLikeCode ? .monospaced : .default))
+                .font(.system(size: 12.5, design: text.looksLikeCode ? .monospaced : .default))  // aza: code he copied
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
@@ -567,8 +570,8 @@ private struct PicturePreview: View {
             FilePicture(url: url, size: .preview).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 8) {
-                Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30)).foregroundStyle(.primary.opacity(0.55))
-                Text("The file is gone").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7))
+                Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30)).foregroundStyle(.primary.opacity(0.55))  // aza: a picture that is gone
+                Text("The file is gone").type(.note).foregroundStyle(.primary.opacity(0.7))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -581,11 +584,11 @@ private struct FilePreview: View {
     var body: some View {
         VStack(spacing: 12) {
             FilePicture(url: url, size: .preview).frame(width: 220, height: 200)
-            Text(url.lastPathComponent).font(.system(size: 14, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
-            Text(url.deletingLastPathComponent().path.abbreviatingTilde).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
+            Text(url.lastPathComponent).type(.strong).lineLimit(2).multilineTextAlignment(.center)
+            Text(url.deletingLastPathComponent().path.abbreviatingTilde).type(.note).foregroundStyle(.primary.opacity(0.7))
                 .lineLimit(2).multilineTextAlignment(.center).truncationMode(.middle)
             if let details = details {
-                Text(details).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.55))
+                Text(details).type(.note).foregroundStyle(.primary.opacity(0.55))
             }
         }
         .padding(16)
@@ -619,10 +622,10 @@ struct SettingsTile: View {
     let size: CGFloat
 
     var body: some View {
-        let tint = Color(nsColor: color)
-        RoundedRectangle(cornerRadius: size * 0.235, style: .continuous)
+        let tint = Color(nsColor: color)  // aza: a colour he copied
+        RoundedRectangle(cornerRadius: size * 0.235, style: .continuous)  // aza: an app icon's shape, or a colour he copied
             .fill(LinearGradient(colors: [tint.mix(with: .white, by: 0.18), tint], startPoint: .top, endPoint: .bottom))
-            .overlay(Image(systemName: symbol).font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(.white))
+            .overlay(Image(systemName: symbol).font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(.white))  // aza: drawn like an app's icon
             .frame(width: size * 0.94, height: size * 0.94)
             .shadow(color: .black.opacity(0.12), radius: 0.5, y: 0.5)
             .frame(width: size, height: size)
@@ -636,14 +639,14 @@ private struct WindowLayoutGlyph: View {
     let size: CGFloat
 
     var body: some View {
-        let tint = Color(nsColor: .systemBlue)
+        let tint = Color(nsColor: .systemBlue)  // aza: drawn like an app's icon
         let width = size * 0.6, height = size * 0.44
-        RoundedRectangle(cornerRadius: size * 0.235, style: .continuous)
+        RoundedRectangle(cornerRadius: size * 0.235, style: .continuous)  // aza: an app icon's shape, or a colour he copied
             .fill(LinearGradient(colors: [tint.mix(with: .white, by: 0.18), tint], startPoint: .top, endPoint: .bottom))
             .overlay {
                 ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).strokeBorder(.white, lineWidth: 1.5)
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).strokeBorder(.white, lineWidth: 1.5)  // aza: drawn like an app's icon
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)  // aza: drawn like an app's icon
                         .fill(.white)
                         .frame(width: max(2, (width - 5) * part.width), height: max(2, (height - 5) * part.height))
                         .offset(x: 2.5 + (width - 5) * part.minX, y: 2.5 + (height - 5) * part.minY)

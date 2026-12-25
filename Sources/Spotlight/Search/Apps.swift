@@ -108,14 +108,14 @@ import CoreServices
         if !names.contains(file) { names.append(file) }
         let bundleID = info?["CFBundleIdentifier"] as? String
         names += otherNames[bundleID ?? ""] ?? []
-        let category = (info?["LSApplicationCategoryType"] as? String).map(categoryName)
+        let category = (info?["LSApplicationCategoryType"] as? String).map(categoryName).flatMap(\.nonEmpty)
         return App(path: path, name: display, bundleID: bundleID, category: category, names: names.map(Fuzzy.Name.init))
     }
 
     /// What people call Apple's apps besides their names: "settings" is
-    /// System Settings, as it was "System Preferences" before.
+    /// System Settings, as it was "System Preferences" before.  // aza: what people type
     private nonisolated static let otherNames: [String: [String]] = [
-        "com.apple.systempreferences": ["Settings", "macOS Settings", "Mac Settings", "System Preferences", "Preferences"],
+        "com.apple.systempreferences": ["Settings", "macOS Settings", "Mac Settings", "System Preferences", "Preferences"],  // aza: what people type
         "com.apple.finder": ["File Browser", "Explorer"],
         "com.apple.ActivityMonitor": ["Task Manager"],
         "com.apple.Terminal": ["Command Line", "Shell"],

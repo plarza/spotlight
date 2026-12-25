@@ -456,7 +456,7 @@ import SwiftUI
             pop()
             return true
         case kVK_ANSI_Comma where flags == .command:
-            push(SettingsScreen())
+            Launcher.shared.openSettings()
             return true
         case kVK_ANSI_W where flags == .command:
             onClose()
@@ -473,7 +473,7 @@ import SwiftUI
         }
         // ⌘1 … ⌘9: favorites, from the root.
         if flags == .command, let digit = Self.digits.firstIndex(of: key), levels.count == 1 {
-            let favorites = sections.first { $0.title == "Favorites" }?.items ?? []
+            let favorites = sections.first { $0.title == "Favourites" }?.items ?? []
             if favorites.indices.contains(digit), let action = favorites[digit].primary { run(action, on: favorites[digit]) }
             return true
         }
@@ -549,12 +549,12 @@ final class SearchFieldController: NSObject, NSTextFieldDelegate {
 
     /// How wide typed text is in the field, to place the completion after it.
     func textWidth(_ text: String) -> CGFloat {
-        (text as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 22)]).width
+        (text as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 22)]).width  // aza: the search field
     }
 
     func setPlaceholder(_ text: String) {
         field.placeholderAttributedString = NSAttributedString(string: text, attributes: [
-            .foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 22, weight: .regular),
+            .foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 22, weight: .regular),  // aza: the search field
         ])
     }
 }

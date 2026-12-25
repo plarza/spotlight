@@ -1,58 +1,57 @@
 import AppKit
+import AzaSystem
 import SwiftUI
 
-/// A short confirmation near the bottom of the screen: "Copied #FF5733",
-/// "Keeping awake for 2 hours". Gone by itself after a moment.
+/// A short note at the bottom of the screen, for what the launcher did as it closed: AzaUI's passing message, for an app
+/// that has no window then to show it in.
 enum Toast {
     private static var panel: OverlayPanel?
     private static let model = ToastModel()
-    private static var hide: Task<Void, Never>?
+    private static var leaving: Task<Void, Never>?
 
-    /// - Parameter duration: how long it stays; the next toast replaces it
-    ///   sooner.
-    static func show(_ text: String, symbol: String? = nil, color: NSColor? = nil, duration: TimeInterval = 1.6) {
-        model.text = text
-        model.symbol = symbol
-        model.color = color
+    /// - Parameter duration: how long it stays; the next one takes its place sooner.
+    static func show(_ text: String, symbol: String? = nil, color: NSColor? = nil, duration: TimeInterval = 2) {
         let panel = self.panel ?? OverlayPanel(level: .popUpMenu) { ToastView(model: model) }
         self.panel = panel
-        let screen = NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]
-        let size = CGSize(width: 440, height: 90)
-        let frame = screen.visibleFrame
+        let frame = (NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]).visibleFrame, size = CGSize(width: 512, height: 128)
         panel.ignoresMouseEvents = true
-        panel.show(NSRect(x: frame.midX - size.width / 2, y: frame.minY + 60, width: size.width, height: size.height))
-        hide?.cancel()
-        hide = Task {
+        panel.show(NSRect(x: frame.midX - size.width / 2, y: frame.minY, width: size.width, height: size.height))
+        move(.move) { model.message = .init(text: text, symbol: symbol, color: color) }
+        AccessibilityNotification.Announcement(text).post()
+        leaving?.cancel()
+        leaving = Task {
             guard (try? await Task.sleep(for: .seconds(duration))) != nil else { return }
-            panel.orderOut(nil)
+            move(.move) { model.message = nil } then: { if model.message == nil { panel.orderOut(nil) } }
         }
     }
 }
 
 @Observable final class ToastModel {
-    var text = ""
-    var symbol: String?
-    var color: NSColor?
+    struct Message { let text: String, symbol: String?, color: NSColor? }
+    var message: Message?
 }
 
 private struct ToastView: View {
     var model: ToastModel
 
     var body: some View {
-        HStack(spacing: 10) {
-            if let color = model.color {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color(nsColor: color))
-                    .frame(width: 20, height: 20)
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white.opacity(0.3)))
-            } else if let symbol = model.symbol {
-                Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+        VStack {
+            Spacer(minLength: 0)
+            if let message = model.message {
+                HStack(spacing: 12) {
+                    if let color = message.color {
+                        Circle().fill(Color(nsColor: color)).strokeBorder(Color.line).frame(width: 20, height: 20)  // aza: the colour he picked
+                    } else if let symbol = message.symbol {
+                        Image(systemName: symbol).font(.system(.body, weight: .medium)).accessibilityHidden(true)
+                    }
+                    Text(message.text).type(.detail).lineLimit(2)
+                }
+                .foregroundStyle(Color.ink).padding(.horizontal, 20).frame(minHeight: 48)
+                .background(Color.raised.opacity(0.875), in: .capsule).glassEffect(.regular, in: .capsule)
+                .padding(.bottom, Space.x32)
+                .transition(.from(.bottom))
             }
-            Text(model.text).font(.system(size: 14, weight: .medium)).lineLimit(1)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .glassEffect(.regular, in: Capsule())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

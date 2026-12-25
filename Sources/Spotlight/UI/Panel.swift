@@ -1,4 +1,5 @@
 import AppKit
+import AzaSystem
 import SwiftUI
 
 /// A floating panel that shows above everything without taking the keyboard
@@ -142,7 +143,7 @@ struct Card: View {
                 // One weight and colour whether selected or not, so the title
                 // never reflows or cuts off differently as the selection moves.
                 Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .type(.note)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -153,7 +154,7 @@ struct Card: View {
         .padding(8)
         .frame(width: size.width, height: size.height)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: Corner.medium, style: .continuous)
             shape.fill(.primary.opacity(isSelected ? 0.16 : hovered ? 0.07 : 0))
                 .overlay(shape.strokeBorder(.primary.opacity(isSelected ? 0.22 : 0), lineWidth: 1))
         }
@@ -163,8 +164,8 @@ struct Card: View {
         .overlay(alignment: .topLeading) {
             if hovered || isSelected { CloseButton(action: onClose).padding(4) }
         }
-        .animation(.easeOut(duration: 0.12), value: isSelected)
-        .animation(.easeOut(duration: 0.12), value: hovered)
+        .motion(.touch, value: isSelected)
+        .motion(.touch, value: hovered)
     }
 
     @ViewBuilder private var preview: some View {
@@ -172,7 +173,7 @@ struct Card: View {
             Image(decorative: image, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Corner.small, style: .continuous))
                 .shadow(color: .black.opacity(0.25), radius: 5, y: 2)
         } else if let icon {
             // No window to show, or no Screen Recording permission.
@@ -188,13 +189,13 @@ struct CloseButton: View {
 
     var body: some View {
         Image(systemName: "xmark")
-            .font(.system(size: 9, weight: .bold))
+            .font(.system(size: 9, weight: .bold))  // aza: the ✕ of a window's card, as macOS sizes it
             .foregroundStyle(.primary.opacity(hovered ? 1 : 0.75))
             .frame(width: 22, height: 22)
             .glassEffect(.regular.interactive(), in: Circle())
             .scaleEffect(hovered ? 1.1 : 1)
             .overlay { PointerArea(onHover: { hovered = $0 }, onClick: action) }
-            .animation(.easeOut(duration: 0.1), value: hovered)
+            .motion(.touch, value: hovered)
     }
 }
 

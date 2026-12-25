@@ -16,27 +16,27 @@ final class Launcher: Feature {
     private var resignObserver: NSObjectProtocol?
 
     static let commands: [Command] = [
-        Command(id: "launcher.open", title: "Open Launcher", group: "Launcher", symbol: "magnifyingglass",
+        Command(id: "launcher.open", title: "Open launcher", group: "Launcher", symbol: "magnifyingglass",
                 keywords: ["search", "spotlight"], defaultShortcut: Shortcut(key: UInt16(kVK_Space), [.command]),
                 setting: Pref.launcher, needsAccessibility: false, run: { shared.toggle() }),
-        Command(id: "launcher.clipboard", title: "Clipboard History", group: "Launcher", symbol: "doc.on.clipboard",
+        Command(id: "launcher.clipboard", title: "Clipboard history", group: "Launcher", symbol: "doc.on.clipboard",
                 keywords: ["paste", "copied", "pasteboard", "history"], defaultShortcut: Shortcut(key: UInt16(kVK_ANSI_V), [.command, .control]),
                 setting: Pref.clipboard, needsAccessibility: false, run: { shared.open(ClipboardScreen()) }),
-        Command(id: "launcher.emoji", title: "Emoji & Symbols", group: "Launcher", symbol: "face.smiling",
+        Command(id: "launcher.emoji", title: "Emoji and symbols", group: "Launcher", symbol: "face.smiling",
                 keywords: ["emoji", "emoticon", "smiley", "symbols", "character"],
                 defaultShortcut: Shortcut(key: UInt16(kVK_Space), [.command, .control]),
                 setting: Pref.emoji, needsAccessibility: false, run: { shared.open(EmojiScreen()) }),
-        Command(id: "launcher.files", title: "Search Files", group: "Launcher", symbol: "doc.text.magnifyingglass",
+        Command(id: "launcher.files", title: "Search files", group: "Launcher", symbol: "doc.text.magnifyingglass",
                 keywords: ["find", "file", "folder", "documents"], setting: Pref.files, needsAccessibility: false,
                 run: { shared.open(FilesScreen()) }),
-        Command(id: "launcher.apps", title: "All Applications", group: "Launcher", symbol: "square.grid.3x3",
+        Command(id: "launcher.apps", title: "All applications", group: "Launcher", symbol: "square.grid.3x3",
                 keywords: ["launchpad", "apps", "grid"], needsAccessibility: false, run: { shared.open(AppsScreen()) }),
-        Command(id: "launcher.actions", title: "All Actions", group: "Launcher", symbol: "square.stack.3d.up",
+        Command(id: "launcher.actions", title: "All actions", group: "Launcher", symbol: "square.stack.3d.up",
                 keywords: ["commands", "shortcuts"], needsAccessibility: false, run: { shared.open(ActionsScreen()) }),
-        Command(id: "launcher.define", title: "Define Word", group: "Launcher", symbol: "character.book.closed",
+        Command(id: "launcher.define", title: "Define word", group: "Launcher", symbol: "character.book.closed",
                 keywords: ["dictionary", "meaning", "definition", "thesaurus"], setting: Pref.dictionary, needsAccessibility: false,
                 run: { shared.open(query: "define ") }),
-        Command(id: "launcher.uninstall", title: "Uninstall App", group: "Launcher", symbol: "trash",
+        Command(id: "launcher.uninstall", title: "Uninstall app", group: "Launcher", symbol: "trash",
                 keywords: ["remove", "delete app", "cleaner", "appcleaner"], setting: Pref.uninstaller, needsAccessibility: false,
                 run: { shared.open(query: "uninstall ") }),
     ]
@@ -54,6 +54,8 @@ final class Launcher: Feature {
         LoginItem.shared.refresh()
         // The first opening finds everything read.
         Task { await SettingsPanes.warm(); RootScreen.shared.prepare() }
+        // macOS opens its dictionaries at the first word looked up: that is this one.
+        if Pref.dictionary.value { Task(priority: .utility) { await Definitions.look(up: ["word"], suggesting: nil) } }
         // Light and dark have icons of their own: drawn as it changes, not as the launcher next opens.
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { _ in Icons.refresh() }
         EmojiCatalog.warm()
@@ -65,10 +67,11 @@ final class Launcher: Feature {
     }
     private var isSetUp = false
 
-    /// Spotlight's settings, in the launcher: all of them, or one section.
+    /// Spotlight's settings page: all of it, or at one section.
     func openSettings(_ section: SettingsSection? = nil) {
         setUp()
-        open(section.map { SettingsSectionScreen(section: $0) } ?? SettingsScreen())
+        close()
+        SettingsPanel.show(section)
     }
 
     func stop() { close() }
