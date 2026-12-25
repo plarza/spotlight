@@ -22,6 +22,10 @@ struct SettingEntry: Identifiable {
     var page: String?
     /// As it is now.
     let make: () -> Setting
+    /// Drawn by Spotlight on the page.
+    var drawn: (() -> Setting)?
+
+    var onPage: Setting { (drawn ?? make)() }
 }
 
 /// Tells views that a setting changed, wherever it was changed.
@@ -255,7 +259,7 @@ enum Settings {
             var groups: [String] = []
             for command in Commands.all where !groups.contains(command.group) { groups.append(command.group) }
             return .page("All shortcuts", symbol: "command", value: count(Commands.all.filter { $0.shortcut != nil }.count, "shortcut")) {
-                groups.map { group in SettingGroup(group) { Commands.all.filter { $0.group == group }.compactMap { shortcut($0.id, .shortcuts)?.make().id("all." + $0.id) } } }
+                groups.map { group in SettingGroup(group) { Commands.all.filter { $0.group == group }.compactMap { shortcut($0.id, .shortcuts)?.onPage.id("all." + $0.id) } } }
             }.detail("Every command and its key")
         }
 
@@ -319,12 +323,19 @@ enum Settings {
     }
 
     private static func shortcut(key: String, id: String, title: String, detail: String?, symbol: String, standard: Shortcut?, _ section: SettingsSection) -> SettingEntry {
-        SettingEntry(id: id, section: section, standard: standard) {
-            Setting.shortcut(title, symbol: symbol, Binding {
-                _ = PrefChanges.shared.count
-                return (Pref.store.string(forKey: key).map { Shortcut(rawValue: $0) } ?? standard)?.keys
-            } set: { Pref.store.set($0.map { Shortcut($0).rawValue } ?? "", forKey: key) }).detail(detail).words("shortcut", "hotkey", "key").id(id)
+        let keys = Binding<KeyShortcut?> {
+            _ = PrefChanges.shared.count
+            return (Pref.store.string(forKey: key).map { Shortcut(rawValue: $0) } ?? standard)?.keys
+        } set: { Pref.store.set($0.map { Shortcut($0).rawValue } ?? "", forKey: key) }
+        var entry = SettingEntry(id: id, section: section, standard: standard) {
+            Setting.shortcut(title, symbol: symbol, keys).detail(detail).words("shortcut", "hotkey", "key").id(id)
         }
+        // AzaUI's own can't record a combination in use, and takes a bare letter from every app.
+        entry.drawn = {
+            Setting.own(title) { ShortcutRow(title: title, detail: detail, symbol: symbol, keys: keys, standard: standard, needsModifier: id == "switcher.keys") }
+                .detail(detail).words("shortcut", "hotkey", "key").id(id)
+        }
+        return entry
     }
 
     private static func delay(_ title: String, _ detail: String, _ key: Pref.Key<Double>, _ options: [Double]) -> Setting {
@@ -364,10 +375,10 @@ enum Settings {
     static func rows(_ entries: [SettingEntry]) -> [Setting] {
         var out: [Setting] = [], pages: Set<String> = []
         for entry in entries {
-            guard let page = entry.page else { out.append(entry.make()); continue }
+            guard let page = entry.page else { out.append(entry.onPage); continue }
             guard pages.insert(page).inserted else { continue }
             let inside = entries.filter { $0.page == page }
-            out.append(.page(page, symbol: "command", value: "\(inside.count)") { SettingGroup { inside.map { $0.make() } } })
+            out.append(.page(page, symbol: "command", value: "\(inside.count)") { SettingGroup { inside.map(\.onPage) } })
         }
         return out
     }
