@@ -22,6 +22,8 @@ struct SettingEntry: Identifiable {
     var page: String?
     /// As it is now.
     let make: () -> Setting
+    /// AzaUI's page has it already: only for the launcher.
+    var isOnPage = true
     /// Drawn by Spotlight on the page.
     var drawn: (() -> Setting)?
 
@@ -300,6 +302,8 @@ enum Settings {
             }.detail("From an exported file").words("backup", "restore")
         }
         add("quit", .about, after: .close) { .action("Quit Spotlight", symbol: "power") { NSApp.terminate(nil) }.detail("Everything it holds is handed back") }
+        add("version", .about) { .status("Version", symbol: "info.circle", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–").detail("Spotlight").words("about", "build", "update") }
+        list[list.count - 1].isOnPage = false
         // A list has no name of its own among other rows: each stands behind one that says what it is.
         for n in list.indices where ["launcher.aliases", "launcher.hidden", "clipboard.ignored", "files.scopes", "files.ignored", "quitOnClose.exceptions"].contains(list[n].id) {
             let make = list[n].make
@@ -384,7 +388,7 @@ enum Settings {
     /// The rows of a section; those of a page of their own behind one row, where the first of them stood.
     static func rows(_ entries: [SettingEntry]) -> [Setting] {
         var out: [Setting] = [], pages: Set<String> = []
-        for entry in entries {
+        for entry in entries where entry.isOnPage {
             guard let page = entry.page else { out.append(entry.onPage); continue }
             guard pages.insert(page).inserted else { continue }
             let inside = entries.filter { $0.page == page }

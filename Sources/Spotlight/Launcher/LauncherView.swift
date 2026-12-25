@@ -20,9 +20,6 @@ struct LauncherView: View {
             fieldRow.frame(height: LauncherModel.fieldHeight)
             if model.showsResults {
                 Divider().padding(.horizontal, 20).opacity(0.5)
-                if let filters = model.screen?.filters, !filters.isEmpty {
-                    Chips(model: model, filters: filters)
-                }
                 // Only the height animates; the rows themselves change at
                 // once, never cross-fading into each other.
                 // Each screen gets a list of its own, which starts where that
@@ -30,11 +27,16 @@ struct LauncherView: View {
                 // The height is the panel's, not the screen's: going from one screen to another moves it too.
                 // The list has its full size at once and the panel opens over it, so a row chosen is never scrolled for a
                 // height that is still on its way.
-                VStack(spacing: 0) { content.id(model.level?.id) }
-                    .frame(height: model.contentHeight, alignment: .top)
-                    .transaction { $0.animation = nil }
-                    .modifier(PanelHeight(height: model.contentHeight))
-                    .motion(.move, value: model.contentHeight)
+                // The chips are in it too: outside, their coming and going moved its edge over the first row.
+                let filters = model.screen?.filters ?? [], height = model.contentHeight + (filters.isEmpty ? 0 : LauncherModel.chipsHeight)
+                VStack(spacing: 0) {
+                    if !filters.isEmpty { Chips(model: model, filters: filters) }
+                    VStack(spacing: 0) { content.id(model.level?.id) }.frame(height: model.contentHeight, alignment: .top)
+                }
+                .frame(height: height, alignment: .top)
+                .transaction { $0.animation = nil }
+                .modifier(PanelHeight(height: height))
+                .motion(.move, value: height)
             }
         }
         .frame(width: Self.width)
