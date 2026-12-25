@@ -417,6 +417,17 @@ final class AppSwitcher: Feature {
     var onClose: (Int) -> Void = { _ in }
     var onHover: (Int) -> Void = { _ in }
 
+    /// The cards row by row, each with its entry. A card SwiftUI is still drawing when its window closes must not look
+    /// it up by place in a list that has just got shorter: that ended the whole app.
+    struct Row: Identifiable {
+        struct Place: Identifiable { let id: Int, entry: Entry }
+        let id: Int, places: [Place]
+    }
+    var cardRows: [Row] {
+        let entries = entries
+        return Grid.rows(entries.count, columns: columns).map { row in Row(id: row.lowerBound, places: row.map { Row.Place(id: $0, entry: entries[$0]) }) }
+    }
+
     var rows: Int { (entries.count + columns - 1) / max(columns, 1) }
 
     /// The panel size that fits the cards exactly.
@@ -458,10 +469,10 @@ private struct SwitcherGrid: View {
     var body: some View {
         GlassPanel {
             VStack(spacing: Card.spacing) {
-                ForEach(Grid.rows(model.entries.count, columns: model.columns), id: \.lowerBound) { row in
+                ForEach(model.cardRows) { row in
                     HStack(spacing: Card.spacing) {
-                        ForEach(Array(row), id: \.self) { index in
-                            let entry = model.entries[index]
+                        ForEach(row.places) { place in
+                            let (index, entry) = (place.id, place.entry)
                             Card(
                                 image: entry.window.flatMap { previews.images[$0.id] },
                                 icon: entry.app.icon,

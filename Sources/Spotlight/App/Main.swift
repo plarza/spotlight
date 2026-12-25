@@ -28,6 +28,10 @@ enum Main {
             Answers.run(Array(CommandLine.arguments[(index + 1)...]))
             exit(0)
         }
+        if CommandLine.arguments.contains("--check-cards") {
+            _ = NSApplication.shared
+            exit(CardCheck.run())
+        }
         if CommandLine.arguments.contains("--check") {
             _ = NSApplication.shared
             exit(Check.run())

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Files
 
 /// `Spotlight --check`: what can be checked without a screen, on invented data and a clipboard of its own. Only a
@@ -224,5 +225,43 @@ enum Answers {
                 emit(["q": query, "r": sections.flatMap { s in s.items.map { [s.title ?? "", $0.id, $0.title, ($0.rich as? Answer)?.value ?? ""] } }])
             }
         }
+    }
+}
+
+/// `--check-cards`: windows closing and opening while ⌘Tab's cards are on screen, many times over, in a panel off every
+/// display. On 25 December one window closing at the wrong moment ended the whole app.
+enum CardCheck {
+    static func run() -> Int32 {
+        guard !Store.isInstalled else { return 64 }
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let model = SwitcherModel()
+        let panel = OverlayPanel { SwitcherView(model: model) }
+        var state: UInt64 = 25
+        func next(_ n: Int) -> Int { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return Int(state % UInt64(n)) }
+        func set(_ ids: [Int]) {
+            model.entries = ids.map { SwitcherModel.Entry(app: .current, window: AppWindow(id: CGWindowID($0), pid: getpid(), title: "Window \($0)", hiddenSpace: nil, element: nil)) }
+            model.selection = min(model.selection, max(0, ids.count - 1))
+            model.columns = max(1, min(ids.count, 6))
+        }
+        func turn() {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+            panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
+        }
+        var ids = Array(1...20), fresh = 21, closed = 0
+        set(ids)
+        panel.setFrame(NSRect(x: -20000, y: -20000, width: 1600, height: 900), display: true)
+        panel.orderFrontRegardless()
+        turn()
+        for round in 0..<4096 {
+            // Mostly windows closing, one or several, as quitting an app does; the selection moves meanwhile.
+            for _ in 0...next(4) where ids.count > 1 { ids.remove(at: next(ids.count)); closed += 1 }
+            model.selection = next(max(1, model.entries.count))
+            set(ids)
+            if ids.count < 4 { for _ in 0..<(8 + next(16)) { ids.append(fresh); fresh += 1 }; if round % 2 == 0 { turn() }; set(ids) }
+            turn()
+        }
+        panel.orderOut(nil)
+        print("PASS: \(closed) windows closed under the cards")
+        return 0
     }
 }
