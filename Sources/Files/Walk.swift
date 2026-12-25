@@ -40,6 +40,46 @@ public struct Scope: Sendable, Equatable {
         return .folder
     }
 
+    // MARK: Folders of made things
+
+    /// Always made by tools, never written by hand.
+    private static let made: Set<String> = ["node_modules", "DerivedData", "CoreSimulator", "__pycache__", "Caches"]
+    /// In a folder of made things and nowhere else: what says so (cachedir.tag), and what Xcode leaves.
+    static let marks = ["CACHEDIR.TAG", "ModuleCache.noindex"]
+    private static let more = ["CMakeCache.txt", ".ninja_log", "XCBuildData", "Intermediates.noindex", "Build/Intermediates.noindex"]
+
+    /// Whether tools made what is in this folder. It is shown and not looked into, as a package is: builds change
+    /// thousands of files a minute in there, and nobody looks for one of them. "build" and the like may also be a
+    /// folder of one's own scripts, so by name alone it isn't enough: git must leave it out, or its contents tell.
+    func isMade(_ name: String, in parent: String) -> Bool {
+        if Self.made.contains(name) { return true }
+        let path = parent + "/" + name
+        if Self.marks.contains(where: { access(path + "/" + $0, F_OK) == 0 }) { return true }
+        guard ["build", "target", "out", "dist", "coverage"].contains(name.lowercased()) || ["build-", "build_", "build.", "cmake-build", "target-"].contains(where: name.lowercased().hasPrefix) else { return false }
+        return Self.more.contains { access(path + "/" + $0, F_OK) == 0 } || isLeftOut(name, in: parent)
+    }
+
+    /// Whether git leaves the folder out, by the .gitignore files from here up to the top of the repository.
+    private func isLeftOut(_ name: String, in parent: String) -> Bool {
+        var folder = parent, below = name
+        while folder.count > 1 {
+            if let text = try? String(contentsOfFile: folder + "/.gitignore", encoding: .utf8) {
+                for line in text.split(whereSeparator: \.isNewline) {
+                    var pattern = line.trimmingCharacters(in: .whitespaces)
+                    guard !pattern.isEmpty, !pattern.hasPrefix("#"), !pattern.hasPrefix("!") else { continue }
+                    let isAnchored = pattern.dropLast().contains("/")
+                    pattern = pattern.trimmingCharacters(in: ["/"])
+                    if pattern.hasPrefix("**/") { pattern.removeFirst(3) }
+                    if fnmatch(pattern, isAnchored ? below : name, 0) == 0 { return true }
+                }
+            }
+            if access(folder + "/.git", F_OK) == 0 { return false }
+            below = (folder as NSString).lastPathComponent + "/" + below
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+        return false
+    }
+
     /// Tells one scope from another in a saved index.
     var signature: UInt64 {
         let text = (folders + ["|"] + ignoredNames.sorted() + ["|"] + ignoredPaths.sorted()).joined(separator: "\u{1}")
@@ -80,9 +120,10 @@ struct Listing {
     /// An entry's flags; nil when it is left out.
     static func flags(_ name: UnsafeBufferPointer<UInt8>, _ type: UInt8, _ parent: String, _ scope: Scope) -> UInt8? {
         guard type == 2 else { return 0 }
-        switch scope.kind(String(decoding: name, as: UTF8.self), in: parent) {
+        let name = String(decoding: name, as: UTF8.self)
+        switch scope.kind(name, in: parent) {
         case .left: return nil
-        case .folder: return Names.folder
+        case .folder: return scope.isMade(name, in: parent) ? Names.package : Names.folder
         case .package: return Names.package
         }
     }

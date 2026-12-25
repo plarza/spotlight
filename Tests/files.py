@@ -1,4 +1,4 @@
-"""The file index end to end, on invented files on a small disk image: ordinary changes, killed once, a disk that goes
+"""The file index end to end, on invented files on a small disk image: ordinary changes, software being built, killed once, a disk that goes
 away and comes back, a full disk, a damaged file, many changes at once, quitting while busy, and idling."""
 import json, os, shutil, signal, subprocess, sys, time
 lab = sys.argv[1]; scratch = os.path.realpath(sys.argv[2]); base = os.path.realpath('/private/tmp') + f'/spotlight-files-{os.getpid()}/x'; os.makedirs(os.path.dirname(base))
@@ -37,6 +37,32 @@ say('Changed again: by what it says now', i.ask('lines tide table')['lines'] == 
 u = i.ask('usage')['cpu']; [write(f'{t}/many/heap {n}.txt') for n in range(4000)]; ok = i.until('heap 3999', {'heap 3999.txt'}); shutil.rmtree(t + '/many'); ok = ok and i.until('heap 3999', set()); u = i.ask('usage')['cpu'] - u
 say(f'4,000 files made and removed: {u:.2f} s of CPU', ok and u < 2.5)
 ms = i.ask('busy')['ms']; say(f'Quit while reading everything: {ms:.0f} ms', ms < 1000)
+
+# Folders of made things: shown, not looked into, also when it turns out later. One's own scripts in build/ are found.
+t = fresh(base + '/made'); write(t + '/anchor/.git/HEAD'); write(t + '/anchor/.gitignore', '# made\n/build/\n'); write(t + '/anchor/build/reef one.txt')
+write(t + '/beacon/.git/HEAD'); write(t + '/beacon/build/reef two.sh'); write(t + '/beacon/any/CACHEDIR.TAG'); write(t + '/beacon/any/deep/reef three.txt'); write(t + '/beacon/later/reef four.txt')
+write(t + '/beacon/node_modules/reef five.txt'); write(t + '/out/ModuleCache.noindex/x'); write(t + '/out/reef six.txt')
+i = Index(t, fresh(base + '/made-index')); say('Made things are left out, one\'s own build scripts are not', i.until('reef', {'reef two.sh', 'reef four.txt'}), i.names('reef'))
+say('The folder itself is still found', i.names('any') == {'any'}, i.names('any'))
+write(t + '/beacon/later/CACHEDIR.TAG'); say('A folder that turns out to be made', i.until('reef', {'reef two.sh'}), i.names('reef'))
+r = i.ask('heard')['read']; [(write(t + f'/beacon/any/new{n}.part/x.o'), os.rename(t + f'/beacon/any/new{n}.part', t + f'/beacon/any/new{n}')) for n in range(300)]; time.sleep(1); i.ask('settle')
+say('Building in it reads nothing', i.ask('heard')['read'] == r, i.ask('heard')['read'] - r)
+os.rename(t + '/beacon/any', t + '/gone'); shutil.rmtree(t + '/gone'); write(t + '/beacon/any/reef seven.txt'); say('Gone, and one of that name by hand', i.until('reef', {'reef two.sh', 'reef seven.txt'}), i.names('reef')); i.stop()
+
+# A folder that keeps changing is read ever more seldom; the others at once; all of it when the launcher asks.
+t = fresh(base + '/busy'); [write(f'{t}/works/part{n}/x.o') for n in range(200)]; write(t + '/quiet/shoal one.txt')
+i = Index(t, fresh(base + '/busy-index'), '0.25'); time.sleep(1); r = i.ask('heard')['read']
+for n in range(80): os.rename(t + '/works', t + '/moved'); os.rename(t + '/moved', t + '/works'); write(f'{t}/works/shoal {n}.txt'); time.sleep(.1)
+r = i.ask('heard')['read'] - r; say(f'Renamed 160 times, with 200 folders in it: {r} folders read, 32,000 if each time', r < 3200)
+write(t + '/quiet/shoal two.txt'); at = time.time()
+while 'shoal two.txt' not in i.names('shoal two') and time.time() - at < 8: time.sleep(.05)
+say(f'Another folder meanwhile: {time.time() - at:.1f} s', time.time() - at < 2)
+write(t + '/works/shoal last.txt'); i.ask('refresh'); at = time.time()
+while 'shoal last.txt' not in i.names('shoal last') and time.time() - at < 8: time.sleep(.05)
+say(f'The busy one, as the launcher opens: {time.time() - at:.2f} s', time.time() - at < 1)
+u = i.ask('usage')['cpu']; [write(f'{t}/works/drift {n}.o') for n in range(10000)]; time.sleep(2); u = i.ask('usage')['cpu'] - u; say(f'10,000 files in the busy folder: {u:.2f} s of CPU', u < 1.5)
+i.ask('settle'); time.sleep(.3); i.ask('settle'); want = {f'shoal {n}.txt' for n in range(80)} | {'shoal one.txt', 'shoal two.txt', 'shoal last.txt'}
+say('Nothing is missed', i.until('shoal', want), len(i.names('shoal') ^ want)); i.stop()
 
 # A disk that is taken away, changed elsewhere, and brought back.
 image, here, away = scratch + '/small.sparseimage', base + '-small', base + '-away'

@@ -9,8 +9,11 @@ import Synchronization
 /// The disk is walked once. From then on the system tells what changes (FSEvents). What it tells is a hint of where to
 /// look, never what happened: each path is looked up again. A folder is watched before it is read, so nothing falls in
 /// between. What changed while this wasn't running isn't asked of the system, whose history has holes: the saved index
-/// is used at once, and checked against the disk in the background. Nothing runs while no file changes: there are no
-/// timers.
+/// is used at once, and checked against the disk in the background. Nothing runs while no file changes.
+///
+/// A Mac where software is built changes thousands of files a minute, all day. So folders of made things aren't looked
+/// into (`Scope.isMade`), only what is told of is read, and a folder that keeps changing is looked at ever more seldom
+/// (`Heat`), until the launcher opens and asks for it.
 public final class FilesIndex: Sendable {
     public struct Hit: Sendable {
         public let path: String
@@ -56,7 +59,30 @@ public final class FilesIndex: Sendable {
         /// How many files' text is still to be read, and whether that goes on.
         var reading = 0, total = 0
         var segments = 0
+        var heat: [String: Heat] = [:]
+        /// Counts the batches of changes, and when the one put off longest is due.
+        var turn = 0, due = Double.infinity
+        /// Until when nothing is put off, for a search about to be typed.
+        var hurry = 0.0
+        /// The folders searched, as they are for the batch at hand.
+        var roots: [(entry: UInt32, folder: UInt32, path: String)] = []
     }
+
+    /// How often a folder changes, and what changed in it that wasn't looked at yet. One under a path and "/" is for
+    /// reading that folder whole.
+    private struct Heat {
+        /// The batch it was last looked at in, and when that was; how long it is left alone since, and until when.
+        var turn = 0, last = -Double.infinity, wait = 0.0, next = 0.0
+        /// How long looking took in this batch.
+        var took = 0.0
+        var waiting: [String: FSEventStreamEventFlags] = [:]
+    }
+
+    /// The longest a folder that keeps changing is left alone.
+    private static let longest = 256.0
+    /// Looking at a folder may take this part of the time at most.
+    private static let share = 1.0 / 128
+    private static var now: Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 
     private let shared = Shared(), watch = Watch()
     private let work: DispatchQueue
@@ -148,7 +174,12 @@ public final class FilesIndex: Sendable {
 
     /// Asks for changes still being gathered: when a search is about to be typed.
     public func refresh() {
-        work.async { [self] in for stream in watch.streams { FSEventStreamFlushAsync(stream) } }
+        work.async { [self] in
+            watch.hurry = Self.now + 2
+            for stream in watch.streams { FSEventStreamFlushAsync(stream) }
+            // What changed in busy folders too, but for those that take long to read.
+            if watch.running { catchUp { !$0.hasSuffix("/") } }
+        }
     }
 
     /// Waits for all that was asked for so far: for tests.
@@ -156,7 +187,7 @@ public final class FilesIndex: Sendable {
         // Not the waiting kind of flush: called on the way out, it must not wait for ever.
         work.sync { for stream in watch.streams { FSEventStreamFlushAsync(stream) } }
         usleep(1 << 14)
-        work.sync {}
+        work.sync { if watch.running { catchUp { _ in true } } }
     }
 
     /// Whether text is still being read, and how many files' text is known: for tests.
@@ -302,29 +333,105 @@ public final class FilesIndex: Sendable {
     // MARK: Changes
 
     private func apply(_ path: String, _ flags: FSEventStreamEventFlags) {
-        let has = { (flag: Int) in flags & FSEventStreamEventFlags(flag) != 0 }
+        let has = { (any: Int) in flags & FSEventStreamEventFlags(any) != 0 }
         let swapped = has(kFSEventStreamEventFlagRootChanged)
         if swapped { visitRoots() }
-        guard let root = shared.names.roots().filter({ path == $0.path || path.hasPrefix($0.path + "/") }).max(by: { $0.path.count < $1.path.count }) else {
+        if swapped { watch.roots = shared.names.roots() }
+        guard let root = watch.roots.filter({ path == $0.path || path.hasPrefix($0.path + "/") }).max(by: { $0.path.count < $1.path.count }) else {
             // Something above all of it.
-            if has(kFSEventStreamEventFlagMustScanSubDirs) { for root in shared.names.roots() { reread(root.folder, root.path, deep: true) } }
+            if has(kFSEventStreamEventFlagMustScanSubDirs) { for root in watch.roots { whenCool(root.path + "/", root.path, flags) { reread(root.folder, root.path, deep: true) } } }
             return
         }
         let whole = swapped || has(kFSEventStreamEventFlagMustScanSubDirs) || has(kFSEventStreamEventFlagItemRenamed) || has(kFSEventStreamEventFlagItemCloned)
             || has(kFSEventStreamEventFlagMount) || has(kFSEventStreamEventFlagUnmount)
         let parts = path.dropFirst(root.path.count).utf8.split(separator: 47).map(Array.init)
-        guard let last = parts.last else { return reread(root.folder, root.path, deep: whole) }
+        guard let last = parts.last else { return whenCool(root.path + (whole ? "/" : ""), path, flags) { reread(root.folder, root.path, deep: whole) } }
+        // What says that a folder is one of made things came, or went: that is about the folder.
+        if parts.count > 1, Scope.marks.contains(String(decoding: last, as: UTF8.self)) { return apply((path as NSString).deletingLastPathComponent, FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated)) }
         var folder = root.folder, above = root.path
         for part in parts.dropLast() {
             guard let entry = shared.names.find(part, in: folder) else {
                 // A folder not heard of yet: all of it comes with it, if it isn't one left out.
-                return update(part, in: folder, above, whole: true)
+                let name = String(decoding: part, as: UTF8.self)
+                guard scope.kind(name, in: above) != .left else { return }
+                return whenCool(above, above + "/" + name, FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated)) { update(part, in: folder, above, whole: true) }
             }
             // In a package.
             guard let next = shared.names.number(of: entry) else { return }
             (folder, above) = (next, above + "/" + String(decoding: part, as: UTF8.self))
         }
-        update(last, in: folder, above, whole: whole)
+        let known = shared.names.find(last, in: folder)
+        if known == nil, has(kFSEventStreamEventFlagItemIsDir), scope.kind(String(decoding: last, as: UTF8.self), in: above) == .left { return }
+        // A folder told of because something in it changed: only its time is new, and it isn't what keeps changing.
+        let structure = kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemCloned
+        if let known, shared.names.number(of: known) != nil {
+            if whole { return whenCool(path + "/", path, flags) { update(last, in: folder, above, whole: true) } }
+            if !has(structure) { return update(last, in: folder, above, whole: false) }
+        }
+        whenCool(above, path, flags) { update(last, in: folder, above, whole: whole) }
+    }
+
+    /// Looks now, or later if this folder keeps changing: each time it has changed again the wait doubles.
+    private func whenCool(_ key: String, _ path: String, _ flags: FSEventStreamEventFlags, _ look: () -> Void) {
+        let now = Self.now
+        var heat = watch.heat[key] ?? Heat()
+        if heat.turn != watch.turn {
+            guard now >= heat.next || now < watch.hurry && !key.hasSuffix("/") else {
+                // Where it is kept, not in a copy: a build leaves thousands waiting.
+                watch.heat[key]!.waiting[path, default: 0] |= flags
+                return
+            }
+            (heat.turn, heat.took) = (watch.turn, 0)
+        }
+        look()
+        heat.took += Self.now - now
+        watch.heat[key] = heat
+    }
+
+    /// After a batch: how long each folder looked at is left alone, and when to look at what waits.
+    private func cool() {
+        let now = Self.now
+        var first = Double.infinity
+        for (key, var heat) in watch.heat {
+            if heat.turn == watch.turn {
+                let again = now - heat.last < 2 * max(heat.wait, latency)
+                heat.wait = again ? min(Self.longest, max(latency, heat.wait * 2)) : 0
+                heat.next = now + max(heat.wait, heat.took / Self.share)
+                (heat.last, heat.turn) = (now, 0)
+                watch.heat[key] = heat
+            } else if heat.waiting.isEmpty, now - heat.last > 2 * max(heat.wait, latency), now >= heat.next {
+                watch.heat[key] = nil
+            }
+            if !heat.waiting.isEmpty { first = min(first, heat.next) }
+        }
+        guard first < watch.due else { return }
+        watch.due = first
+        work.asyncAfter(deadline: .now() + max(0, first - now)) { [self] in
+            // Another came since that was due sooner, and did this.
+            guard watch.running, watch.due == first else { return }
+            catchUp { _ in false }
+        }
+    }
+
+    /// Looks at what was put off and is due, or is wanted now.
+    private func catchUp(_ wanted: (String) -> Bool) {
+        let now = Self.now
+        var all: [(String, FSEventStreamEventFlags)] = []
+        for (key, heat) in watch.heat where !heat.waiting.isEmpty && (now >= heat.next || wanted(key)) {
+            all += heat.waiting.map { ($0.key, $0.value) }
+            watch.heat[key]!.waiting = [:]
+            watch.heat[key]!.next = 0
+        }
+        watch.due = .infinity
+        if !all.isEmpty { batch(all) } else { cool() }
+    }
+
+    private func batch(_ all: [(String, FSEventStreamEventFlags)]) {
+        watch.turn += 1
+        watch.roots = shared.names.roots()
+        for (path, flags) in all { apply(path, flags) }
+        cool()
+        settled()
     }
 
     /// Makes one entry what the disk has now.
@@ -349,6 +456,7 @@ public final class FilesIndex: Sendable {
             return names.add(real, to: folder, flags: flags, time: time)
         }
         if flags == 0 { touch(Walk.File(path: above + "/" + String(decoding: real, as: UTF8.self), size: Int(found.size), modified: Int(found.modified), stamp: Walk.stamp(found))) }
+        // One that was there is read whole only if another may have taken its place.
         if known == nil || whole, let number = shared.names.number(of: entry) { reread(number, above + "/" + String(decoding: real, as: UTF8.self), deep: true) }
     }
 
@@ -512,6 +620,8 @@ public final class FilesIndex: Sendable {
     private func deafen() {
         for stream in watch.streams { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
         watch.streams = []
+        watch.heat = [:]
+        watch.due = .infinity
         watch.paths = []
         watch.tops.values.forEach { $0.cancel() }
         watch.tops = [:]
@@ -524,13 +634,41 @@ public final class FilesIndex: Sendable {
         heard.add(paths.count, ordering: .relaxed)
         // Each path once, with all that happened to it: what counts is what is there now.
         var order: [String] = [], all: [String: FSEventStreamEventFlags] = [:]
+        // Most of what a build changes is in a few folders that aren't looked into: known by how the path starts, the
+        // last one met first. Found anew for each batch, as such a folder may have gone. Its own events come through.
+        var shut: [[CChar]] = []
+        let roots = shared.names.roots()
         for i in paths.indices {
+            if let n = shut.firstIndex(where: { strncmp(paths[i], $0, $0.count) == 0 }) {
+                if n > 0 { shut.swapAt(0, n) }
+                continue
+            }
             var path = String(cString: paths[i])
-            while path.count > 1, path.hasSuffix("/") { path.removeLast() }
-            if all.updateValue((all[path] ?? 0) | flags[i], forKey: path) == nil { order.append(path) }
+            while path.utf8.count > 1, path.utf8.last == 47 { path.removeLast() }
+            if all.updateValue((all[path] ?? 0) | flags[i], forKey: path) == nil {
+                order.append(path)
+                if shut.count < 64, let folder = shutFolder(above: path, roots) {
+                    shut.insert((folder + "/").utf8.map { CChar(bitPattern: $0) }, at: 0)
+                    all[path] = nil
+                    order.removeLast()
+                }
+            }
         }
-        for path in order { apply(path, all[path]!) }
-        settled()
+        if !order.isEmpty { batch(order.map { ($0, all[$0]!) }) }
+    }
+
+    /// The folder this is in that isn't looked into, if there is one.
+    private func shutFolder(above path: String, _ roots: [(entry: UInt32, folder: UInt32, path: String)]) -> String? {
+        guard let root = roots.filter({ path.hasPrefix($0.path + "/") }).max(by: { $0.path.count < $1.path.count }) else { return nil }
+        var folder = root.folder, above = root.path
+        for part in path.dropFirst(root.path.count).utf8.split(separator: 47).dropLast() {
+            let name = String(decoding: part, as: UTF8.self)
+            guard let entry = shared.names.find(Array(part), in: folder) else { return scope.kind(name, in: above) == .left ? above + "/" + name : nil }
+            above += "/" + name
+            guard let next = shared.names.number(of: entry) else { return above }
+            folder = next
+        }
+        return nil
     }
 
     private func topChanged(_ top: String) {

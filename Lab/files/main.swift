@@ -86,6 +86,7 @@ case "serve":
         case "count": emit(["count": index.count])
         case "heard": emit(["heard": index.heard.load(ordering: .relaxed), "read": index.read.load(ordering: .relaxed)])
         case "settle": index.settle(); emit(["count": index.count])
+        case "refresh": index.refresh(); emit(["count": index.count])
         case "rebuild": index.rebuild(); index.settle(); emit(["count": index.count])
         case "usage":
             let i = usage()
