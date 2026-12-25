@@ -104,6 +104,7 @@ enum Walk {
         struct State { var columns = Names.Columns(); var queue: [(UInt32, String)] = []; var busy = 0; var told = 0 }
         let state = Mutex(State()), more = Condition()
         state.withLock { state in
+            state.columns.reserveLots()
             for folder in scope.folders where access(folder, F_OK) == 0 {
                 let number = state.columns.root(Array(folder.utf8), look: Rank.look(root: folder))
                 state.queue.append((number, folder))

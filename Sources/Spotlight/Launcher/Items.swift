@@ -329,8 +329,10 @@ enum Items {
             LauncherAction("Delete All Unpinned", symbol: "trash.slash", key: .command(kVK_Delete, .shift), destructive: true) {
                 history.clear(); return .refresh },
         ]
-        return Item(id: "clip:" + clip.id.uuidString, title: clip.title, subtitle: subtitle, icon: icon,
+        var item = Item(id: "clip:" + clip.id.uuidString, title: clip.title, subtitle: subtitle, icon: icon,
                     actions: actions, learns: false, preview: preview)
+        item.isProse = clip.kind == .text
+        return item
     }
 
     static func file(_ path: String, modified: Date? = nil) -> Item {

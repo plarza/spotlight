@@ -61,6 +61,8 @@ struct Item: Identifiable {
     var actions: [LauncherAction]
     /// Counts toward what the launcher learns about your choices.
     var learns = true
+    /// A title that is a text someone wrote is cut at its end; a name in the middle, where its ending still shows.
+    var isProse = false
     /// How the row is drawn, if not as a plain one.
     var rich: (any RichRow)?
     /// A setting that is on or off, shown as a switch.

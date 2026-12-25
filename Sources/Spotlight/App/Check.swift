@@ -18,6 +18,7 @@ enum Check {
         secrets()
         log()
         importing()
+        actions()
         print(failed == 0 ? "PASS" : "FAILED: \(failed)")
         return failed == 0 ? 0 : 1
     }
@@ -46,6 +47,25 @@ enum Check {
             let text = copied("define " + word, "Copy Definition")
             expect("Copy Definition of “\(word)” is clean", text.count > 20 && !text.contains("▸") && !text.contains("<") && !text.contains("  \n") && !text.contains("❬"))
             print(text.split(separator: "\n", omittingEmptySubsequences: false).prefix(7).map { "      | " + $0 }.joined(separator: "\n"))
+        }
+    }
+
+    // MARK: Actions
+
+    /// Each kind of row's menu, without showing it: every action is in it, runs its own work from the menu and from
+    /// its key, and no two share a key.
+    private static func actions() {
+        let clip = ClipboardHistory.Clip(id: UUID(), kind: .link, text: "https://example.org", appName: "Notes", date: Date(), digest: "x")
+        let app = Items.app(AppCatalog.App(path: "/System/Applications/Calculator.app", name: "Calculator", bundleID: nil, category: nil, names: []))
+        for (name, item) in [("a clip", Items.clip(clip)), ("a file", Items.file("/usr/share/dict/words")), ("an app", app),
+                             ("a command", Items.command(Commands.byID["window.leftHalf"]!))] {
+            var ran: [String] = []
+            let menu = Launcher.menu(for: item) { ran.append($0.title) }
+            let entries = menu.items.filter { !$0.isSeparatorItem }
+            for entry in entries { _ = entry.target?.perform(entry.action) }
+            expect("Actions of \(name): all \(item.actions.count) in the menu, each runs", ran == item.actions.map(\.title) && entries.map(\.title) == ran, "\(ran)")
+            let keys = entries.map { "\($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent)" }.filter { !$0.hasSuffix(" ") }
+            expect("Their keys show and differ", Set(keys).count == keys.count && keys.count == item.actions.enumerated().filter { $0.offset == 0 || $0.element.key != nil }.count, "\(keys)")
         }
     }
 
@@ -172,5 +192,36 @@ enum Check {
         Pref.store.set("not a number", forKey: "clipboard.limit")
         expect("A setting of the wrong kind falls back", Pref.clipboardLimit.value == 1000)
         Pref.store.removePersistentDomain(forName: "network.aza.spotlight.lab")
+    }
+}
+
+/// `--answers <calc|root|fuzzy> <file of searches> [names]`: what each search gives, a line of JSON each, to set beside
+/// what another version gives.
+enum Answers {
+    static func run(_ arguments: [String]) {
+        func lines(_ path: String) -> [String] { ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+        func emit(_ value: [String: Any]) {
+            guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
+            FileHandle.standardOutput.write(data + Data("\n".utf8))
+        }
+        let searches = lines(arguments[1])
+        switch arguments[0] {
+        case "calc":
+            for query in searches {
+                let start = DispatchTime.now().uptimeNanoseconds, result = Calculator.evaluate(query)
+                emit(["q": query, "ms": [Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6],
+                      "r": result.map { [$0.value, $0.question, $0.plain, $0.label, "\($0.isPending)"] } ?? []])
+            }
+        case "fuzzy":
+            let names = lines(arguments[2]).map(Fuzzy.Name.init)
+            for query in searches { let typed = Fuzzy.Query(query); emit(["q": query, "s": names.map { Fuzzy.score(typed, $0) }]) }
+        default:
+            CLI.loadCatalogs()
+            RootScreen.shared.prepare()
+            for query in searches {
+                let sections = RootScreen.shared.results(for: query, filter: nil)
+                emit(["q": query, "r": sections.flatMap { s in s.items.map { [s.title ?? "", $0.id, $0.title, ($0.rich as? Answer)?.value ?? ""] } }])
+            }
+        }
     }
 }

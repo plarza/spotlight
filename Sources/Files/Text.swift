@@ -143,36 +143,42 @@ struct Text {
     }
 
     /// Files that may hold the text, newest first: read, they mostly do.
-    func candidates(_ query: [UInt8]) -> [(path: String, modified: Int, kept: (Segment, Int)?)] {
-        var found: [(String, Int, (Segment, Int)?)] = fresh.values.filter { !documents.contains($0.path) }.map { ($0.path, $0.modified, nil) }
-        for segment in segments {
-            for doc in segment.having(query) { found.append((segment.path(doc), segment.modified(doc), segment.kept(doc) > 0 ? (segment, doc) : nil)) }
-        }
-        return found.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+    func candidates(_ query: [UInt8]) -> [Candidate] {
+        var found = fresh.values.filter { !documents.contains($0.path) }.map { Candidate(modified: $0.modified, place: .file($0.path)) }
+        for segment in segments { for doc in segment.having(query) { found.append(Candidate(modified: segment.modified(doc), place: .doc(segment, doc))) } }
+        found.sort { $0.modified > $1.modified }
+        // At most this many are read: a text whose letters are everywhere but which is nowhere.
+        return Array(found.prefix(1 << 12))
+    }
+
+    struct Candidate: Sendable {
+        enum Place { case file(String), doc(Segment, Int) }
+        let modified: Int, place: Place
+        /// Put together only for those that are read.
+        var path: String { switch place { case .file(let path): path; case .doc(let segment, let doc): segment.path(doc) } }
+        var kept: (Segment, Int)? { if case .doc(let segment, let doc) = place, segment.kept(doc) > 0 { (segment, doc) } else { nil } }
     }
 
     /// Reads candidates, several at once, until enough hold the text.
-    static func read(_ candidates: [(path: String, modified: Int, kept: (Segment, Int)?)], for query: [UInt8], limit: Int, offline: [String],
+    static func read(_ candidates: [Candidate], for query: [UInt8], limit: Int, offline: [String],
                      cancelled: @Sendable () -> Bool) -> [Hit] {
         var hits: [Hit] = [], at = 0
-        // At most this many: a text whose letters are everywhere but which is nowhere.
-        let candidates = candidates.prefix(1 << 12)
         while at < candidates.count, hits.count < limit, !cancelled() {
-            nonisolated(unsafe) let batch = candidates[at..<min(candidates.count, at + 32)]
+            let batch = candidates[at..<min(candidates.count, at + 32)]
             at += batch.count
             let found = Mutex([Hit?](repeating: nil, count: batch.count))
             DispatchQueue.concurrentPerform(iterations: (batch.count + 3) / 4) { four in
                 var reader = FileReader()
                 for n in four * 4..<min(batch.count, four * 4 + 4) {
-                    let one = batch[batch.startIndex + n]
-                    if offline.contains(where: { one.path.hasPrefix($0 + "/") }) { continue }
+                    let one = batch[batch.startIndex + n], path = one.path
+                    if offline.contains(where: { path.hasPrefix($0 + "/") }) { continue }
                     var line: String?
                     if let (segment, doc) = one.kept {
-                        if access(one.path, F_OK) == 0 { line = segment.withKept(doc) { reader.line($0, query) } }
+                        if access(path, F_OK) == 0 { line = segment.withKept(doc) { reader.line($0, query) } }
                     } else {
-                        line = reader.read(one.path).flatMap { reader.line($0, query) }
+                        line = reader.read(path).flatMap { reader.line($0, query) }
                     }
-                    if let line { found.withLock { $0[n] = Hit(path: one.path, line: line, modified: one.modified) } }
+                    if let line { found.withLock { $0[n] = Hit(path: path, line: line, modified: one.modified) } }
                 }
             }
             hits += found.withLock { $0.compactMap(\.self) }

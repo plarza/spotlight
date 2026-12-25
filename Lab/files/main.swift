@@ -30,6 +30,7 @@ func open(_ scope: String, _ folder: String, latency: Double = 1) -> FilesIndex 
     precondition(!scope.hasPrefix(NSHomeDirectory()), "invented folders only")
     let index = FilesIndex(folder: URL(fileURLWithPath: folder), scope: Scope(folders: scope.split(separator: ":").map(String.init), ignored: ["node_modules", "Library"]),
                            quality: .userInitiated, latency: latency,
+                           reader: { $0.map { $0.hasSuffix(".pdf") ? "" : (try? String(contentsOfFile: $0, encoding: .utf8)) ?? "" } },
                            tell: { if case .ready = $0.names, ready.at == nil { ready.at = Date() } })
     index.start()
     index.settle()

@@ -23,6 +23,11 @@ enum Main {
         if CommandLine.arguments.contains("--window-host") {
             WindowHostTool.run()
         }
+        if let index = CommandLine.arguments.firstIndex(of: "--answers"), CommandLine.arguments.count > index + 2, !Store.isInstalled {
+            _ = NSApplication.shared
+            Answers.run(Array(CommandLine.arguments[(index + 1)...]))
+            exit(0)
+        }
         if CommandLine.arguments.contains("--check") {
             _ = NSApplication.shared
             exit(Check.run())

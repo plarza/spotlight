@@ -363,6 +363,9 @@ public final class FilesIndex: Sendable {
             watch.reading = 0
             tell(Text.ready(shared.text.count))
             if shared.text.changed { saveText() }
+            // Reading much leaves much behind: back to the system.
+            if watch.total > 1 << 10 { malloc_zone_pressure_relief(nil, 0) }
+            watch.total = 0
             return
         }
         watch.reading = shared.text.fresh.count

@@ -390,6 +390,9 @@ extension Names {
             starts.reserveCapacity(entries + 1); parents.reserveCapacity(entries); times.reserveCapacity(entries); flags.reserveCapacity(entries)
         }
 
+        /// Room for a big disk at once. Memory that isn't touched costs nothing; growing by copying takes twice as much.
+        mutating func reserveLots() { reserve(1 << 21); text.reserveCapacity(1 << 26) }
+
         mutating func root(_ path: [UInt8], look: UInt32) -> UInt32 {
             put(path, to: Names.none, flags: Names.folder, time: 0)
             folders.append(Folder(entry: UInt32(count - 1), first: 0, count: 0, look: look))

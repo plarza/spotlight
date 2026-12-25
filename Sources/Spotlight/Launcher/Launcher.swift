@@ -150,10 +150,18 @@ final class Launcher: Feature {
     /// keyboard navigation, and each action's shortcut shown the macOS way.
     private func showActionsMenu() {
         guard let item = model.selected, let view = panel.contentView else { return }
+        let menu = Self.menu(for: item) { [weak self] action in self?.model.run(action, on: item) }
+        // Under the ⋯ button, at the panel's top right.
+        let glassRight = LauncherModel.margin + LauncherView.width
+        let below = LauncherModel.windowHeight - LauncherModel.margin - LauncherModel.fieldHeight + 4
+        menu.popUp(positioning: nil, at: view.convert(NSPoint(x: glassRight - 40, y: below), from: nil), in: view)
+    }
+
+    static func menu(for item: Item, run: @escaping @MainActor (LauncherAction) -> Void) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for (index, action) in item.actions.enumerated() {
-            let entry = ClosureMenuItem(title: action.title) { [weak self] in self?.model.run(action, on: item) }
+            let entry = ClosureMenuItem(title: action.title) { run(action) }
             entry.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
             if action.isDestructive {
                 entry.attributedTitle = NSAttributedString(string: action.title, attributes: [.foregroundColor: NSColor.systemRed])
@@ -169,11 +177,7 @@ final class Launcher: Feature {
             // The everyday actions, then the rest.
             if index == 1, item.actions.count > 3 { menu.addItem(.separator()) }
         }
-        // Under the ⋯ button, at the panel's top right.
-        let glassRight = LauncherModel.margin + LauncherView.width
-        let below = LauncherModel.windowHeight - LauncherModel.margin - LauncherModel.fieldHeight + 4
-        let point = view.convert(NSPoint(x: glassRight - 40, y: below), from: nil)
-        menu.popUp(positioning: nil, at: point, in: view)
+        return menu
     }
 
     /// The character a menu shows for a key.

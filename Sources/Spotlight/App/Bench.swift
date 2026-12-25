@@ -258,7 +258,20 @@ enum Bench {
         // Something behind the glass, as there is on a desktop.
         if let content = panel.contentView, let frame = content.superview {
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            let back = NSHostingView(rootView: LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.12)] : [Color(red: 0.86, green: 0.91, blue: 0.96), Color(red: 0.95, green: 0.95, blue: 0.93)], startPoint: .top, endPoint: .bottom))
+let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.12)] : [Color(red: 0.86, green: 0.91, blue: 0.96), Color(red: 0.95, green: 0.95, blue: 0.93)], startPoint: .top, endPoint: .bottom)
+            // `--busy`: the worst wallpaper there is, small and loud.
+            let busy = CommandLine.arguments.contains("--busy")
+            let back = NSHostingView(rootView: ZStack {
+                gradient
+                if busy {
+                    Canvas { context, size in
+                        for n in 0..<1200 {
+                            let x = Double(n * 7919 % 997) / 997 * size.width, y = Double(n * 104729 % 991) / 991 * size.height, r = Double(8 + n * 31 % 50)
+                            context.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Color(hue: Double(n * 37 % 100) / 100, saturation: 0.9, brightness: n % 3 == 0 ? 1 : 0.35)))
+                        }
+                    }
+                }
+            })
             back.frame = content.frame; back.autoresizingMask = [.width, .height]
             frame.addSubview(back, positioned: .below, relativeTo: content)
         }

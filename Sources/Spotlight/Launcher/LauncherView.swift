@@ -7,6 +7,7 @@ struct LauncherView: View {
     let field: SearchFieldController
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
 
     static let width: CGFloat = 680
     static let radius: CGFloat = LauncherModel.fieldHeight / 2
@@ -33,6 +34,8 @@ struct LauncherView: View {
         }
         .frame(width: Self.width)
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+        // Glass alone lets a busy wallpaper through to the small text and the highlight.
+        .background(Color(white: scheme == .dark ? 0.26 : 0.93).opacity(0.55), in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         .padding(LauncherModel.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -257,7 +260,7 @@ struct ResultRow: View {
                 Text(item.title)
                     .font(.system(size: 14.5))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(item.isProse ? .tail : .middle)
                 if !item.subtitle.isEmpty {
                     Text(item.subtitle)
                         .font(.system(size: 12))
@@ -284,7 +287,8 @@ struct ResultRow: View {
         .padding(.horizontal, 10)
         .frame(height: LauncherModel.rowHeight)
         .background {
-            if isSelected { Highlight() }
+            // A note can't be chosen.
+            if isSelected, !item.actions.isEmpty { Highlight() }
         }
     }
 }

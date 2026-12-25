@@ -198,7 +198,12 @@ final class Segment: @unchecked Sendable {
             table = Table()
             pairs.removeAll(keepingCapacity: true)
         }
-        final class Worker: @unchecked Sendable { let reader = FileReader(); var seen = [UInt64](repeating: 0, count: 1 << 18), out = [UInt32](repeating: 0, count: TextKinds.maxText + 1) }
+        final class Worker: @unchecked Sendable {
+            let reader = FileReader()
+            // Only the parts used take memory.
+            let seen = calloc(1 << 18, 8)!.assumingMemoryBound(to: UInt64.self), out = UnsafeMutablePointer<UInt32>.allocate(capacity: TextKinds.maxText + 1)
+            deinit { free(seen); out.deallocate() }
+        }
         struct Read { var trigrams: [UInt32]; var kept: [UInt8]? }
         let workers = Mutex<[Worker]>([]), group = 64
         var texts: [String: String] = [:]
@@ -221,7 +226,7 @@ final class Segment: @unchecked Sendable {
                 let worker = workers.withLock { $0.popLast() } ?? Worker()
                 for n in stride(from: lane, to: batch.count, by: 4) {
                     func trigrams(_ text: UnsafeBufferPointer<UInt8>) -> [UInt32] {
-                        Array(worker.out[..<files_trigrams(text.baseAddress!, text.count, &worker.seen, &worker.out)])
+                        Array(UnsafeBufferPointer(start: worker.out, count: files_trigrams(text.baseAddress!, text.count, worker.seen, worker.out)))
                     }
                     var read: Read?
                     if documents.contains(n) {

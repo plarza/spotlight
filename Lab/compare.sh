@@ -1,12 +1,12 @@
 #!/bin/bash
 # Today's index against the new one on the invented trees, turn about: Lab/compare.sh <new files-lab> <old repo> <disk> <out> [times]
-cd "$(dirname "$0")/.."; L=$1 OLD=$2 M=$3 O=$4 T=${5:-3}; mkdir -p "$O" "$M/old"
+cd "$(dirname "$0")/.."; L=$1 OLD=$2 M=$3 O=$4 T=${5:-3}; mkdir -p "$O" "$M/old"; echo > "$O/none.txt"
 o() { SPOTLIGHT_LAB=$O/olddata Lab/quiet.sh "$OLD" --lab "$@" 2>/dev/null; }
 load() { uptime | sed 's/.*averages*: //'; }
 for n in 65536 262144 1048576; do
   for i in $(seq $T); do
     rm -f "$M/old/$n".*; echo "build old $n load $(load) $(o text $M/t$n $M/old/$n.idx $M/old/$n.text | tail -1)"
-    rm -rf "$M/new$n";   echo "build new $n load $(load) $($L text $M/t$n $M/new$n /dev/null 0 | head -1)"
+    rm -rf "$M/new$n";   echo "build new $n load $(load) $($L text $M/t$n $M/new$n $O/none.txt 0 | head -1)"
   done
   echo "disk old $n $(du -sk $M/old/$n.idx $M/old/$n.text | awk '{s+=$1} END {print s}') KB, new $(du -sk $M/new$n | cut -f1) KB"
   echo "launch new $n load $(load) $($L names $M/t$n $M/new$n | tail -1)"
