@@ -221,12 +221,19 @@ enum Bench {
         model.pop()
         model.push(EmojiScreen())
         shot("8-emoji")
+        // Under the pointer, three sections down: the highlight has to be on that very cell.
+        for section in 1...3 where model.sections.indices.contains(section) {
+            let index = model.sections[..<section].reduce(0) { $0 + $1.items.count } + 13, frame = model.plan.frames[index]
+            if frame.maxY < 400 { model.hover(at: CGPoint(x: frame.midX, y: frame.midY), scrolled: true); shot("8-emoji-\(section)") }
+        }
+        model.choose(filter: "Food"); model.showHeld(); if model.items.count > 47 { let frame = model.plan.frames[47]; model.hover(at: CGPoint(x: frame.midX, y: frame.midY), scrolled: true); shot("8-emoji-47") }
         model.pop()
         model.push(ClipboardScreen())
         shot("9-clipboard")
         // The first picture, previewed.
         if let picture = model.items.firstIndex(where: { if case .thumbnail = $0.icon { true } else { false } }) {
-            model.hover(picture)
+            let frame = model.plan.frames[picture]
+            model.hover(at: CGPoint(x: frame.midX, y: frame.midY - model.scrollOffset), scrolled: true)
             CLI.wait(upTo: 2) { false }
             shot("10-clipboard-picture")
         }

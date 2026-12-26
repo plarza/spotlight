@@ -10,6 +10,7 @@ struct LauncherView: View {
     @Environment(\.colorScheme) private var scheme
 
     static let width: CGFloat = 680
+    static let sidebar: CGFloat = 184
     static let radius: CGFloat = LauncherModel.fieldHeight / 2
 
     var body: some View {
@@ -96,16 +97,12 @@ struct LauncherView: View {
             }
         case .sidebar:
             HStack(spacing: 0) {
-                Sidebar(model: model).frame(width: 184)
+                Sidebar(model: model).frame(width: Self.sidebar)
                 Divider().opacity(0.5)
                 ResultList(model: model).frame(maxWidth: .infinity)
             }
         case .grid(let columns):
-            VStack(spacing: 0) {
-                ResultGrid(model: model, columns: columns)
-                // A picture alone doesn't say what it is.
-                if columns > 8 { ChosenName(model: model) }
-            }
+            ResultGrid(model: model, columns: columns)
         case .document:
             if case .definition(let entry)? = model.selected?.preview {
                 DefinitionView(page: entry)
@@ -142,34 +139,33 @@ private struct ChosenPreview: View {
     var body: some View { PreviewPane(preview: model.selected?.preview, item: model.selected) }
 }
 
-private struct ChosenName: View {
-    var model: LauncherModel
-
-    var body: some View {
-        if let selected = model.selected {
-            Divider().opacity(0.5)
-            Text(selected.title).type(.note).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
-                .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
-        }
-    }
-}
-
-/// A row's highlight, its press and what VoiceOver hears of it.
+/// A row's press and what VoiceOver hears of it. It doesn't look at the selection, or moving that would draw every row there is.
 private struct Selectable: ViewModifier {
     var model: LauncherModel
     let index: Int
-    var radius: CGFloat = 10
-    /// A note can't be chosen.
-    var isNote = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var speaks
 
     func body(content: Content) -> some View {
-        let isSelected = index == model.selection
         content
-            .background { if isSelected, !isNote { Highlight(radius: radius) } }
             .contentShape(Rectangle())
             .onTapGesture { model.activate(index) }
-            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(speaks && index == model.selection ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { model.activate(index) }
+    }
+}
+
+/// The one highlight there is, where the selection is.
+private struct Chosen: View {
+    var model: LauncherModel
+    var radius: CGFloat = 10
+
+    var body: some View {
+        let index = model.selection
+        // A note can't be chosen.
+        if model.plan.frames.indices.contains(index), model.items.indices.contains(index), !model.items[index].actions.isEmpty {
+            let frame = model.plan.frames[index]
+            Highlight(radius: radius).frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
+        }
     }
 }
 
@@ -199,17 +195,7 @@ private struct Chips: View {
             HStack(spacing: 8) {
                 ForEach(filters, id: \.self) { filter in
                     let chosen = (model.filter ?? filters.first) == filter
-                    Button { model.choose(filter: filter) } label: {
-                        Text(filter)
-                            .font(.system(size: 13, weight: chosen ? .semibold : .regular))  // aza: a chip keeps its size when chosen
-                            .foregroundStyle(.primary.opacity(chosen ? 1 : 0.7))
-                            .padding(.horizontal, 10.5)
-                            .frame(height: 28)
-                            .background(Capsule().fill(.primary.opacity(chosen ? 0.16 : 0.06)))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                    Chip(name: filter, chosen: chosen) { model.choose(filter: filter) }
                 }
             }
             .padding(.horizontal, 16)
@@ -222,30 +208,56 @@ private struct Chips: View {
     }
 }
 
+private struct Chip: View {
+    let name: String, chosen: Bool, choose: () -> Void
+    @State private var over = false
+
+    var body: some View {
+        Button(action: choose) {
+            Text(name)
+                .font(.system(size: 13, weight: chosen ? .semibold : .regular))  // aza: a chip keeps its size when chosen
+                .foregroundStyle(.primary.opacity(chosen || over ? 1 : 0.7))
+                .padding(.horizontal, 10.5)
+                .frame(height: 28)
+                .background(Capsule().fill(.primary.opacity(chosen ? 0.16 : over ? 0.11 : 0.06)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .background(PointerMoves(left: { over = false }) { _ in if !over { over = true } })
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 /// The screen's filters down its left side; while something is searched for none is marked, for all are searched.
 private struct Sidebar: View {
     var model: LauncherModel
+    @State private var over: Int?
+    private static let row: CGFloat = 27, inset: CGFloat = 8
 
     var body: some View {
         let filters = model.screen?.filters ?? [], chosen = model.query.isEmpty ? model.filter ?? filters.first : nil
         VStack(spacing: 0) {
-            ForEach(filters, id: \.self) { filter in
+            ForEach(Array(filters.enumerated()), id: \.element) { n, filter in
                 Button { model.choose(filter: filter) } label: {
                     HStack(spacing: 8) {
                         IconView(icon: model.screen?.icon(of: filter) ?? .none, size: 20)
                         Text(filter).type(.body).lineLimit(1)
                     }
                     .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity, minHeight: 27, maxHeight: 27, alignment: .leading)
-                    .background { if filter == chosen { Highlight(radius: Corner.small).opacity(0.625) } }
+                    .frame(maxWidth: .infinity, minHeight: Self.row, maxHeight: Self.row, alignment: .leading)
+                    .background { if filter == chosen || n == over { Highlight(radius: Corner.small).opacity(filter == chosen ? 1 : 0.5) } }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(filter == chosen ? .isSelected : [])
             }
         }
-        .padding(8)
+        .padding(Self.inset)
         .frame(maxHeight: .infinity, alignment: .top)
+        .background(PointerMoves(left: { over = nil }) { point in
+            let n = Int(((point.y - Self.inset) / Self.row).rounded(.down)), now = filters.indices.contains(n) ? n : nil
+            if over != now { over = now }
+        })
     }
 }
 
@@ -261,6 +273,7 @@ private struct EmptyState: View {
 private struct ResultList: View {
     var model: LauncherModel
     @State private var position: ScrollPosition
+    @State private var pointer = PointerMoves.Spot()
 
     init(model: LauncherModel) {
         self.model = model
@@ -294,46 +307,27 @@ private struct ResultList: View {
                                     ResultRow(item: item).accessibilityElement(children: .combine)
                                 }
                             }
-                            .modifier(Selectable(model: model, index: index, isNote: item.actions.isEmpty))
+                            .modifier(Selectable(model: model, index: index))
                             .id(index)
                         }
                     }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
+                .background(alignment: .topLeading) { Chosen(model: model) }
             }
             .scrollIndicators(.never)
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
                 model.scrollOffset = offset
+                if model.wheeled { pointer.tell() }
             }
-            // One tracker for the whole list: the row under the pointer is
-            // worked out from the rows' heights, which are fixed.
-            .background(PointerMoves { point in
-                if let index = Self.row(at: point.y + model.scrollOffset, in: model.sections) { model.hover(index) }
-            })
+            .background(PointerMoves(spot: pointer) { model.hover(at: $0, scrolled: model.wheeled) })
             .background { Follow(model: model, proxy: proxy, position: $position) }
             // New results start at the top.
             .onChange(of: model.query) { position.scrollTo(y: 0) }
             .onChange(of: model.filter) { position.scrollTo(y: 0) }
         }
-    }
-
-    /// The row at a height in the list's content.
-    static func row(at y: CGFloat, in sections: [ResultSection]) -> Int? {
-        var top: CGFloat = 6
-        var index = 0
-        for section in sections {
-            if section.title != nil { top += LauncherModel.headerHeight }
-            for item in section.items {
-                let height = item.height
-                if y >= top, y < top + height { return index }
-                top += height
-                index += 1
-            }
-            if y < top { return nil }
-        }
-        return nil
     }
 
     static func offsets(_ sections: [ResultSection]) -> [Int] {
@@ -399,14 +393,7 @@ private struct ResultGrid: View {
     let columns: Int
     @State private var position: ScrollPosition
 
-    /// Where each section's cells are in the content, kept as they are laid
-    /// out; not state, since nothing is drawn from it.
-    @State private var geometry = Geometry()
-    private nonisolated static let space = "grid"
-
-    final class Geometry {
-        var frames: [Int: CGRect] = [:]
-    }
+    @State private var pointer = PointerMoves.Spot()
 
     init(model: LauncherModel, columns: Int) {
         self.model = model
@@ -414,57 +401,38 @@ private struct ResultGrid: View {
         _position = State(initialValue: ScrollPosition(y: model.scrollOffset))
     }
 
-    /// The cell at a point in the content.
-    private func cell(at point: CGPoint) -> Int? {
-        guard let (section, frame) = geometry.frames.first(where: { $0.value.contains(point) }),
-              model.sections.indices.contains(section) else { return nil }
-        let count = model.sections[section].items.count
-        let rows = (count + columns - 1) / columns
-        guard rows > 0, frame.width > 0 else { return nil }
-        let column = min(columns - 1, Int((point.x - frame.minX) / (frame.width / CGFloat(columns))))
-        let row = min(rows - 1, Int((point.y - frame.minY) / (frame.height / CGFloat(rows))))
-        let inSection = row * columns + column
-        guard inSection < count else { return nil }
-        return ResultList.offsets(model.sections)[section] + inSection
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 let offsets = ResultList.offsets(model.sections)
-                LazyVStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: Plan.gridSpacing) {
                     ForEach(Array(model.sections.enumerated()), id: \.offset) { sectionIndex, section in
                         if let title = section.title {
                             Text(title).type(.label).foregroundStyle(.primary.opacity(0.7))
-                                .padding(.horizontal, 10).padding(.top, 6)
+                                .padding(.horizontal, 10).frame(height: Plan.titleHeight, alignment: .bottomLeading)
                         } else if sectionIndex > 0 {
-                            Divider().padding(.horizontal, 10).padding(.vertical, 6).opacity(0.6)
+                            Divider().padding(.horizontal, 10).frame(height: Plan.dividerHeight).opacity(0.6)
                         }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: columns), spacing: 2) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Plan.gridGap), count: columns), spacing: Plan.gridGap) {
                             ForEach(Array(section.items.enumerated()), id: \.offset) { itemIndex, item in
                                 let index = offsets[sectionIndex] + itemIndex
-                                GridCell(item: item)
-                                    .modifier(Selectable(model: model, index: index, radius: 12))
+                                GridCell(item: item, height: Plan.cellHeight(columns))
+                                    .modifier(Selectable(model: model, index: index))
                                     .id(index)
                             }
                         }
-                        // Where each section's cells are, for the pointer.
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frame in
-                            geometry.frames[sectionIndex] = frame
-                        }
                     }
                 }
-                .padding(10)
-                .coordinateSpace(.named(Self.space))
+                .padding(Plan.gridInset)
+                .background(alignment: .topLeading) { Chosen(model: model, radius: 12) }
             }
             .scrollIndicators(.never)
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
                 model.scrollOffset = offset
+                if model.wheeled { pointer.tell() }
             }
-            .background(PointerMoves { point in
-                if let index = cell(at: CGPoint(x: point.x, y: point.y + model.scrollOffset)) { model.hover(index) }
-            })
+            .background(PointerMoves(spot: pointer) { model.hover(at: $0, scrolled: model.wheeled) })
             .background { Follow(model: model, proxy: proxy, position: $position) }
             .onChange(of: model.query) { position.scrollTo(y: 0) }
             .onChange(of: model.filter) { position.scrollTo(y: 0) }
@@ -473,12 +441,12 @@ private struct ResultGrid: View {
 }
 
 private struct GridCell: View {
-    let item: Item
+    let item: Item, height: CGFloat
 
     var body: some View {
         Group {
             if case .emoji(let emoji) = item.icon {
-                Text(emoji).font(.system(size: 34)).frame(height: 58)  // aza: an emoji is a picture here
+                Text(emoji).font(.system(size: 34)).frame(height: height)  // aza: an emoji is a picture here
             } else {
                 // An app: its icon with its name under it.
                 VStack(spacing: 6) {
@@ -487,7 +455,7 @@ private struct GridCell: View {
                 }
                 .padding(.vertical, 8)
                 .padding(.horizontal, 4)
-                .frame(height: 96)
+                .frame(height: height)
             }
         }
         .frame(maxWidth: .infinity)

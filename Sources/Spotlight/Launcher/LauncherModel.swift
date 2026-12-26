@@ -43,6 +43,11 @@ import SwiftUI
     /// The height of what is listed under the field, worked out once per
     /// set of results.
     private(set) var contentHeight: CGFloat = 0
+    /// Where every entry is in the list or grid, worked out with the results: what the pointer is on and where the highlight
+    /// goes both come from this, so they can't disagree.
+    private(set) var plan = Plan()
+    /// The wheel or trackpad scrolled last, not a key: what comes under the pointer is chosen.
+    @ObservationIgnored var wheeled = false
     /// How far the list is scrolled, as the list reports it. Not observed:
     /// it changes every frame of a scroll and nothing redraws for it.
     @ObservationIgnored var scrollOffset: CGFloat = 0
@@ -216,7 +221,7 @@ import SwiftUI
         if screen.isSettled(for: query, results) { isSettled = true }
         if levels.last?.id != shownLevel {
             // Another screen's results don't belong here; the panel keeps its size for those to come.
-            if isNote { (items, sections, isWaiting) = ([], [], true) } else { showHeld() }
+            if isNote { (items, sections, plan, isWaiting) = ([], [], Plan(), true) } else { showHeld() }
         }
         if held != nil {
             Task { [weak self] in
@@ -261,6 +266,7 @@ import SwiftUI
         items = flat
         contentHeight = Self.height(of: filtered, layout: layout)
         sections = filtered
+        plan = Plan(filtered, layout)
         isWaiting = false
         shownLevel = levels.last?.id
         if selection != index {
@@ -370,12 +376,15 @@ import SwiftUI
         if let action = items[index].primary { run(action, on: items[index]) }
     }
 
-    /// The pointer moved onto a row: it is selected, as in macOS's own lists.
-    func hover(_ index: Int) {
+    /// The pointer is at a point of what is seen of the list: the entry there is selected, as in macOS's own lists.
+    /// `scrolled`: it stayed put and the list moved under it.
+    func hover(at point: CGPoint, scrolled: Bool = false) {
         let location = NSEvent.mouseLocation
-        guard location != pointer else { return }
+        guard scrolled || location != pointer else { return }
         pointer = location
-        guard items.indices.contains(index), selection != index, !isRecordingShortcut else { return }
+        // Results held back for a moment come first: shown later, they'd take the highlight back to the first row.
+        showHeld()
+        guard let index = plan.entry(at: CGPoint(x: point.x, y: point.y + scrollOffset)), items.indices.contains(index), selection != index, !isRecordingShortcut else { return }
         selectionFromPointer = true
         moved = true
         selection = index
@@ -386,6 +395,7 @@ import SwiftUI
     /// Handles a key pressed in the launcher. Returns false to let it reach
     /// the search field.
     func handle(_ event: NSEvent) -> Bool {
+        wheeled = false
         let key = Int(event.keyCode)
         let flags = event.modifierFlags.intersection(Shortcut.modifierMask)
         let pressed = Shortcut(key: event.keyCode, flags)
@@ -517,6 +527,59 @@ import SwiftUI
         warm()
     }
 
+}
+
+/// Where each entry is, from the top left of what scrolls.
+struct Plan {
+    /// Row after row, each from the left.
+    private(set) var frames: [CGRect] = []
+    private var isGrid = false
+
+    static let gridInset: CGFloat = 10, gridGap: CGFloat = 2, gridSpacing: CGFloat = 4, titleHeight: CGFloat = 24, dividerHeight: CGFloat = 13
+    static func cellHeight(_ columns: Int) -> CGFloat { columns > 8 ? 58 : 96 }
+
+    init() {}
+
+    init(_ sections: [ResultSection], _ layout: ScreenLayout) {
+        frames.reserveCapacity(sections.reduce(0) { $0 + $1.items.count })
+        if case .grid(let columns) = layout {
+            isGrid = true
+            let height = Self.cellHeight(columns), width = (LauncherView.width - 2 * Self.gridInset - Self.gridGap * CGFloat(columns - 1)) / CGFloat(columns)
+            var top = Self.gridInset
+            for (n, section) in sections.enumerated() {
+                if section.title != nil { top += Self.titleHeight + Self.gridSpacing } else if n > 0 { top += Self.dividerHeight + Self.gridSpacing }
+                for i in section.items.indices {
+                    frames.append(CGRect(x: Self.gridInset + CGFloat(i % columns) * (width + Self.gridGap), y: top + CGFloat(i / columns) * (height + Self.gridGap), width: width, height: height))
+                }
+                let rows = CGFloat((section.items.count + columns - 1) / columns)
+                top += rows * height + max(rows - 1, 0) * Self.gridGap + Self.gridSpacing
+            }
+            return
+        }
+        let width: CGFloat = switch layout { case .split: 340; case .sidebar: LauncherView.width - LauncherView.sidebar - 1; default: LauncherView.width }
+        var top: CGFloat = 6
+        for section in sections {
+            if section.title != nil { top += LauncherModel.headerHeight }
+            for item in section.items {
+                let height = item.height
+                frames.append(CGRect(x: 8, y: top, width: width - 16, height: height))
+                top += height
+            }
+        }
+    }
+
+    /// The entry at a point; none between two or over a title.
+    func entry(at point: CGPoint) -> Int? {
+        var low = 0, high = frames.count
+        // The last that begins above the point, in its row the one furthest left of it.
+        while low < high { let mid = (low + high) / 2; if frames[mid].minY <= point.y { low = mid + 1 } else { high = mid } }
+        var at = low - 1
+        guard at >= 0, point.y < frames[at].maxY else { return nil }
+        guard isGrid else { return at }
+        let row = frames[at].minY
+        while at >= 0, frames[at].minY == row { if frames[at].minX <= point.x { return point.x < frames[at].maxX ? at : nil }; at -= 1 }
+        return nil
+    }
 }
 
 extension ScreenLayout {

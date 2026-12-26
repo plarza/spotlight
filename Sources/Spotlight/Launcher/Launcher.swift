@@ -59,6 +59,7 @@ final class Launcher: Feature {
         // Light and dark have icons of their own: drawn as it changes, not as the launcher next opens.
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { _ in Icons.refresh() }
         EmojiCatalog.warm()
+        Memory.giveBack(after: 16)
         Rates.shared.refreshIfNeeded()
         _ = panel  // Built now: the first render of a SwiftUI panel is slow.
         model.onClose = { [weak self] in self?.close() }
@@ -135,6 +136,7 @@ final class Launcher: Feature {
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
         model.closed()
+        Memory.giveBack()
     }
 
     private func fit() {
@@ -210,8 +212,9 @@ final class Launcher: Feature {
 
     private func installMonitor() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
+            if event.type == .scrollWheel { self.model.wheeled = true; return event }
             if self.editKey(event) { return nil }
             return self.model.handle(event) ? nil : event
         }
@@ -272,4 +275,17 @@ final class LauncherPanel: NSPanel {
 /// a capture. Focus follows mouse leaves the keyboard alone meanwhile.
 enum Overlay {
     static var isPresenting = false
+}
+
+/// Memory made ready and used once stays with the app until macOS is short of it. This hands it back while nothing happens.
+enum Memory {
+    private static var task: Task<Void, Never>?
+    static func giveBack(after seconds: Double = 2) {
+        task?.cancel()
+        task = Task {
+            guard (try? await Task.sleep(for: .seconds(seconds), tolerance: .seconds(1))) != nil, !Overlay.isPresenting else { return }
+            await free()
+        }
+    }
+    @concurrent private static func free() async { malloc_zone_pressure_relief(nil, 0) }
 }

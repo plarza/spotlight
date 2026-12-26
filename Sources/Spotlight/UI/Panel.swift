@@ -34,40 +34,39 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Tells a view where the pointer moved over it (from its top left), and nothing else: clicks and scrolls go through.
-/// Once a frame at most, however fast the mouse reports, and always for where it came to rest.
+/// Tells a view where the pointer is over it (from its top left) the moment it moves, and that it left. Nothing else: clicks
+/// and scrolls go through.
 struct PointerMoves: NSViewRepresentable {
+    /// Asks where the pointer is without its having moved: what is under it did.
+    final class Spot { fileprivate(set) weak var view: Tracker?; func tell() { view?.tell() } }
+
+    var spot: Spot?
+    var left: () -> Void = {}
     let moved: (CGPoint) -> Void
 
-    func makeNSView(context: Context) -> Tracker { Tracker() }
+    func makeNSView(context: Context) -> Tracker { let view = Tracker(); spot?.view = view; return view }
 
-    func updateNSView(_ view: Tracker, context: Context) { view.moved = moved }
+    func updateNSView(_ view: Tracker, context: Context) { (view.moved, view.left) = (moved, left); spot?.view = view }
 
     final class Tracker: NSView {
-        var moved: (CGPoint) -> Void = { _ in }
-        private var last = 0.0
-        private var due = false
+        var moved: (CGPoint) -> Void = { _ in }, left: () -> Void = {}
+        private var area: NSTrackingArea?
         override var isFlipped: Bool { true }
 
         override func updateTrackingAreas() {
-            trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+            super.updateTrackingAreas()
+            // It follows the view by itself: made anew at every change, movements in between would be missed.
+            guard area == nil else { return }
+            let new = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+            addTrackingArea(new); area = new
         }
 
-        override func mouseMoved(with event: NSEvent) {
-            guard !due else { return }
-            let wait = last + 1.0 / 128 - event.timestamp
-            guard wait > 0 else { return tell() }
-            due = true
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(wait))
-                self?.tell()
-            }
-        }
+        override func mouseMoved(with event: NSEvent) { tell() }
+        override func mouseEntered(with event: NSEvent) { tell() }
+        override func mouseExited(with event: NSEvent) { left() }
 
-        private func tell() {
-            due = false
-            last = ProcessInfo.processInfo.systemUptime
+        /// Where it is now, not where the event says it was.
+        func tell() {
             guard let window, window.isVisible else { return }
             let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
             if bounds.contains(point) { moved(point) }
