@@ -289,36 +289,44 @@ actor Recall {
     }
 
     private func round() async {
-        isPoked = true; await quick()
+        isPoked = true; Task { await quick() }
         // Looking at every document's date takes a moment: four times an hour. What changes meanwhile tells of itself.
         if FileIndex.shared.isSearchable, Date.now.timeIntervalSince(filesAt) > 1024 { filesAt = .now; files = await Self.due([.file, .code, .picture], FileIndex.shared.documents()) }
         left = files.count; isReady = true
-        // The beginning of every text, so all can be found; then documents whole, pictures, which take longer, and code whole.
+        // The beginning of every text, so all can be found; then pictures, documents whole and code whole.
         let isMuch = files.count > 64
         if isMuch { guard await learn(files.filter { !$0.hasStart && !$0.thing.source.isSeen }.map(\.thing), beginning: true, much: false) else { return } }
-        for source in [Recall.Source.file, .picture, .code] { guard await learn(files.filter { $0.thing.source == source }.map(\.thing), beginning: false, much: isMuch) else { return } }
+        // A picture isn't found at all before it is looked at: some thousands of them come before the rest of long documents.
+        let pictures = files.filter { $0.thing.source.isSeen }.map(\.thing)
+        func whole(_ source: Recall.Source) -> [Recall.Thing] { files.filter { $0.thing.source == source }.map(\.thing) }
+        guard await learn(Array(pictures.prefix(8192)), beginning: false, much: isMuch), await learn(whole(.file), beginning: false, much: isMuch),
+              await learn(Array(pictures.dropFirst(8192)), beginning: false, much: isMuch) else { return }
+        _ = await learn(whole(.code), beginning: false, much: isMuch)
     }
 
-    /// The few new things there are at a time: clips, what was said, stays, files just saved.
-    /// Also in the middle of a long read, between two lots of it.
+    /// What is new: clips, what was said, stays, files just saved, 64 at a time, beside a long read and never in its place:
+    /// where something writes files all day, everything else still has its turn.
     private func quick() async {
         guard !isQuick, SpeechModels.shared[Embedder.model] == .there else { return }
         isQuick = true
         defer { isQuick = false }
-        while isPoked {
+        while isPoked, work != nil {
             isPoked = false
-            let changed = fresh; fresh = []
+            // What he saves himself before code, which tools write by the hundred.
+            let own = fresh.filter { FileIndex.source($0) != .code }, changed = Set((own.isEmpty ? fresh : own).prefix(64))
+            fresh.subtract(changed)
             var due = await Self.due([.clip, .shot], Self.clips()) + Self.due([.said], Self.said())
             if Pref.rewind.value { due += await Self.due([.rewind], Rewind.shared.stays()) }
-            var all = due.map(\.thing)
+            var all = due.prefix(64).map(\.thing)
             if !changed.isEmpty { all += await FileIndex.changed(changed) }
-            if all.count > 64 { _ = await learn(all, beginning: true, much: false, isQuick: true) }
-            if !all.isEmpty { _ = await learn(all, beginning: false, much: false, isQuick: true) }
+            let isMore = due.count > 64 || !fresh.isEmpty
+            if !all.isEmpty { guard await learn(all, beginning: false, much: isMore && own.isEmpty, isQuick: !isMore || !own.isEmpty && all.count <= 8, isNew: true) else { return } }
+            if isMore { isPoked = true }
         }
     }
 
     /// Reads things and keeps what they're about, some at a time, the next being read from the disk meanwhile. False if stopped.
-    private func learn(_ things: [Recall.Thing], beginning: Bool, much: Bool, isQuick: Bool = false) async -> Bool {
+    private func learn(_ things: [Recall.Thing], beginning: Bool, much: Bool, isQuick: Bool = false, isNew: Bool = false) async -> Bool {
         let lot = things.first?.source.isSeen == true ? 8 : beginning ? 64 : 8
         var next = Task { await Self.read(things.prefix(lot), beginning) }, at = 0
         while at < things.count {
@@ -342,7 +350,7 @@ actor Recall {
             })
             spent.keeping += .now - from
             at += lot
-            if !isQuick {
+            if !isNew {
                 // What was read whole is done with; of the others the beginning is known.
                 let whole = Set(made.filter(\.isWhole).map(\.thing.key)), some = Set(made.map(\.thing.key))
                 files = files.compactMap { whole.contains($0.thing.key) ? nil : some.contains($0.thing.key) ? ($0.thing, true) : $0 }
@@ -434,16 +442,17 @@ extension FileIndex {
         }
     }
 
-    /// Files the index says have changed, but pictures only if they have: it tells of all beside one that did.
+    /// Files the index says have changed, those of them that have: it tells of all beside one that did.
     @concurrent nonisolated static func changed(_ paths: Set<String>) async -> [Recall.Thing] {
-        let known = paths.contains { source($0) == .picture } ? await Recall.shared.known(.picture) : [:]
-        let far = far
+        var known: [Recall.Source: [String: String]] = [:]
+        for source in Set(paths.compactMap(source)) { known[source] = await Recall.shared.known(source) }
+        let far = far, all = known
         return paths.compactMap { path in
             var info = stat()
             guard let source = source(path), source != .picture || Embedder.sight.isThere, !far.contains(where: path.hasPrefix), lstat(path, &info) == 0 else { return nil }
             let made = thing(path, source, info.st_mtimespec.tv_sec / 60)
             // An old one beside it comes with the listing, if it's among those kept.
-            return source == .picture && (known[path] == made.stamp || Date.now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 86400) ? nil : made
+            return all[source]?[path] == made.stamp || Date.now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 86400 ? nil : made
         }
     }
 
