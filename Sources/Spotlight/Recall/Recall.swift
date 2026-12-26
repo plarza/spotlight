@@ -303,7 +303,7 @@ actor Recall {
 
     /// Reads things and keeps what they're about, some at a time, the next being read from the disk meanwhile. False if stopped.
     private func learn(_ things: [Recall.Thing], beginning: Bool, much: Bool, isQuick: Bool = false) async -> Bool {
-        let lot = things.first?.source == .picture ? 2 : beginning ? 64 : 8
+        let lot = things.first?.source == .picture ? 8 : beginning ? 64 : 8
         var next = Task { await Self.read(things.prefix(lot), beginning) }, at = 0
         while at < things.count {
             var from = ContinuousClock.now
@@ -411,21 +411,34 @@ extension FileIndex {
 /// What is in a picture, in words: what macOS sees in it and the text it can read there.
 actor Seeing {
     static let shared = Seeing()
-    private var last: Task<String?, Never>?
+    private var last: Task<Void, Never>?
 
-    /// One at a time: Vision holds on to its thread, and with many at once none is left for it to end on.
-    func words(_ path: String) async -> String? {
-        let before = last, now = Task { _ = await before?.value; return await Self.look(path) }
-        last = now
+    /// Many may be asked for at once. They are opened side by side, but looked at one at a time: Vision holds on to its thread,
+    /// and with many at once none is left for it to end on.
+    @concurrent nonisolated func words(_ path: String) async -> String? {
+        guard let image = autoreleasepool(invoking: { Self.open(path) }) else { return nil }
+        return await look(image)
+    }
+
+    private func look(_ image: CGImage) async -> String? {
+        let before = last, now = Task { await before?.value; return await Self.look(image) }
+        last = Task { _ = await now.value }
         return await now.value
     }
 
-    @concurrent private nonisolated static func look(_ path: String) async -> String? {
-        let url = URL(fileURLWithPath: path) as CFURL
+    /// Small: a large one is opened at a half or a quarter of its size, which is much quicker.
+    private nonisolated static func open(_ path: String) -> CGImage? {
         // An icon says nothing.
-        guard let source = CGImageSourceCreateWithURL(url, nil), let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = about[kCGImagePropertyPixelWidth] as? Int, let height = about[kCGImagePropertyPixelHeight] as? Int, min(width, height) >= 128,
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1536] as CFDictionary) else { return nil }
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = about[kCGImagePropertyPixelWidth] as? Int, let height = about[kCGImagePropertyPixelHeight] as? Int, min(width, height) >= 128 else { return nil }
+        // A photograph is known by what is in it, a screenshot by what it says: that takes more of it.
+        let isPhoto = (about[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFMake] != nil
+        let small = max(width, height) > 4096 ? 4 : max(width, height) > 2048 ? 2 : 1
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceSubsampleFactor: small,
+                                                               kCGImageSourceThumbnailMaxPixelSize: isPhoto ? 1024 : 1536, kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+
+    @concurrent private nonisolated static func look(_ image: CGImage) async -> String? {
         let seen = (try? await ClassifyImageRequest().perform(on: image)) ?? []
         var reading = RecognizeTextRequest()
         reading.recognitionLevel = .fast; reading.usesLanguageCorrection = false
@@ -433,5 +446,20 @@ actor Seeing {
         let things = seen.filter { $0.confidence > 0.25 }.sorted { $0.confidence > $1.confidence }.prefix(8).map { $0.identifier.replacingOccurrences(of: "_", with: " ") }
         let words = [things.isEmpty ? nil : "A picture of " + things.joined(separator: ", ") + ".", lines.isEmpty ? nil : lines.joined(separator: " ")].compactMap(\.self)
         return words.isEmpty ? nil : words.joined(separator: "\n")
+    }
+
+    /// How long opening and looking take, for checks: one at a time, then as the app does.
+    @concurrent nonisolated static func time(_ paths: [String]) async -> String {
+        let clock = ContinuousClock()
+        var opening = Duration.zero, looking = Duration.zero, some = 0
+        for path in paths.prefix(16) {
+            var from = clock.now
+            let image = autoreleasepool { open(path) }
+            opening += clock.now - from; from = clock.now
+            if let image { if await look(image) != nil { some += 1 }; looking += clock.now - from }
+        }
+        let from = clock.now
+        await withTaskGroup(of: Void.self) { group in for path in paths.dropFirst(16) { group.addTask { _ = await shared.words(path) } } }
+        return "\(some) of 16 say something; opening \(opening / 16), looking \(looking / 16); together \((clock.now - from) / max(1, paths.count - 16)) each"
     }
 }

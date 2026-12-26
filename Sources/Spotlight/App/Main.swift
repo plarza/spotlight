@@ -62,7 +62,11 @@ enum Main {
         // `--recall Tests/recall-things.tsv Tests/recall.tsv`: how often the thing meant comes first.
         if let index = CommandLine.arguments.firstIndex(of: "--recall"), !Store.isInstalled, CommandLine.arguments.count > index + 2 {
             _ = NSApplication.shared
-            if CommandLine.arguments[index + 1] == "scale" { CLI.loadCatalogs(); RecallCheck.scale(Array(CommandLine.arguments[(index + 2)...])) } else if CommandLine.arguments[index + 1] == "whole" { CLI.loadCatalogs(); RecallCheck.whole(URL(fileURLWithPath: CommandLine.arguments[index + 2])) } else { RecallCheck.run(CommandLine.arguments[index + 1], CommandLine.arguments[index + 2]) }
+            if CommandLine.arguments[index + 1] == "pictures" {
+                // `--recall pictures <list>`: how long the pictures named in a file take.
+                let all = ((try? String(contentsOfFile: CommandLine.arguments[index + 2], encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+                print(CLI.wait { await Seeing.time(all) })
+            } else if CommandLine.arguments[index + 1] == "scale" { CLI.loadCatalogs(); RecallCheck.scale(Array(CommandLine.arguments[(index + 2)...])) } else if CommandLine.arguments[index + 1] == "whole" { CLI.loadCatalogs(); RecallCheck.whole(URL(fileURLWithPath: CommandLine.arguments[index + 2])) } else { RecallCheck.run(CommandLine.arguments[index + 1], CommandLine.arguments[index + 2]) }
             Embedder.shared.close()
             exit(0)
         }
