@@ -273,14 +273,11 @@ actor Recall {
         isPoked = true; await quick()
         // Looking at every document's date takes a moment: four times an hour. What changes meanwhile tells of itself.
         if FileIndex.shared.isSearchable, Date.now.timeIntervalSince(filesAt) > 1024 { filesAt = .now; files = await Self.due([.file, .code, .picture], FileIndex.shared.documents()) }
-        let starts = files.filter { !$0.hasStart || $0.thing.source == .picture }.map(\.thing)
         left = files.count; isReady = true
-        if files.count > 64 {
-            // Every text's beginning first; a picture is only looked at once, and that takes longer.
-            guard await learn(starts.filter { $0.source != .picture }, beginning: true, much: false), await learn(starts.filter { $0.source == .picture }, beginning: true, much: starts.count > 1024) else { return }
-        }
-        let rest = files.map(\.thing)
-        guard await learn(rest, beginning: false, much: rest.count > 64) else { return }
+        // The beginning of every text, so all can be found; then documents whole, pictures, which take longer, and code whole.
+        let isMuch = files.count > 64
+        if isMuch { guard await learn(files.filter { !$0.hasStart && $0.thing.source != .picture }.map(\.thing), beginning: true, much: false) else { return } }
+        for source in [Recall.Source.file, .picture, .code] { guard await learn(files.filter { $0.thing.source == source }.map(\.thing), beginning: false, much: isMuch) else { return } }
     }
 
     /// The few new things there are at a time: clips, what was said, stays, files just saved.
