@@ -39,7 +39,7 @@ final class Dictation: Feature {
             let version = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
             guard Pref.store.string(forKey: "dictation.warm") != version else { return }
             _ = await Speech.shared.read([Float](repeating: 0, count: 32_000), words: [])
-            await Speech.shared.rest()
+            await Speech.shared.free()
             Pref.store.set(version, forKey: "dictation.warm")
         }
     }

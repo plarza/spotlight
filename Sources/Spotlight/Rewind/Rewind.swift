@@ -43,9 +43,9 @@ actor Rewind {
                 let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
                 // Away for a minute: nothing on screen is being looked at.
                 if idle < 64 { await look() } else if idle > 256 { film?.rest(); seen.removeAll() }
-                // Never more than a sixteenth of the time, and less still on a battery that is being saved.
+                // Never more than a sixteenth of the time (but the first look, which waits for macOS to make the reader ready), and less still on a battery that is being saved.
                 let took = ContinuousClock.now - from, least = Duration.seconds(ProcessInfo.processInfo.isLowPowerModeEnabled ? 8 : 2)
-                try? await Task.sleep(for: max(least, took * 16), tolerance: .milliseconds(512))
+                try? await Task.sleep(for: min(max(least, took * 16), .seconds(16)), tolerance: .milliseconds(512))
             }
         }
     }
