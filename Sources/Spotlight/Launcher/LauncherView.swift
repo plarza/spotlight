@@ -101,6 +101,8 @@ struct LauncherView: View {
                 Divider().opacity(0.5)
                 ResultList(model: model).frame(maxWidth: .infinity)
             }
+        case .editor:
+            if let snippet = model.screen as? SnippetScreen { SnippetEditor(model: model, screen: snippet) }
         case .grid(let columns):
             ResultGrid(model: model, columns: columns)
         case .document:
@@ -232,7 +234,7 @@ private struct Chip: View {
 private struct Sidebar: View {
     var model: LauncherModel
     @State private var over: Int?
-    private static let row: CGFloat = 27, inset: CGFloat = 8
+    private static let row: CGFloat = 23, inset: CGFloat = 8
 
     var body: some View {
         let filters = model.screen?.filters ?? [], chosen = model.query.isEmpty ? model.filter ?? filters.first : nil
@@ -240,7 +242,7 @@ private struct Sidebar: View {
             ForEach(Array(filters.enumerated()), id: \.element) { n, filter in
                 Button { model.choose(filter: filter) } label: {
                     HStack(spacing: 8) {
-                        IconView(icon: model.screen?.icon(of: filter) ?? .none, size: 20)
+                        IconView(icon: model.screen?.icon(of: filter) ?? .none, size: 18)
                         Text(filter).type(.body).lineLimit(1)
                     }
                     .padding(.horizontal, 8)
@@ -323,6 +325,7 @@ private struct ResultList: View {
                 if model.wheeled { pointer.tell() }
             }
             .background(PointerMoves(spot: pointer) { model.hover(at: $0, scrolled: model.wheeled) })
+            .onAppear { model.locate = { [pointer] in pointer.tell() } }
             .background { Follow(model: model, proxy: proxy, position: $position) }
             // New results start at the top.
             .onChange(of: model.query) { position.scrollTo(y: 0) }
@@ -433,6 +436,7 @@ private struct ResultGrid: View {
                 if model.wheeled { pointer.tell() }
             }
             .background(PointerMoves(spot: pointer) { model.hover(at: $0, scrolled: model.wheeled) })
+            .onAppear { model.locate = { [pointer] in pointer.tell() } }
             .background { Follow(model: model, proxy: proxy, position: $position) }
             .onChange(of: model.query) { position.scrollTo(y: 0) }
             .onChange(of: model.filter) { position.scrollTo(y: 0) }

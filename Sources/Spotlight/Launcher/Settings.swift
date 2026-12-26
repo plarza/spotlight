@@ -94,7 +94,7 @@ extension Shortcut {
 
 /// The groups of the settings page, in its order.
 enum SettingsSection: String, CaseIterable {
-    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji"
+    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji", snippets = "Snippets"
     case switcher = "Window switcher", windows = "Windows", layout = "Window layout", dock = "Dock", spaces = "Spaces"
     case mouse = "Mouse", capture = "Capture", awake = "Keep awake", shortcuts = "Shortcuts", permissions = "Permissions"
     case general = "General"
@@ -109,6 +109,7 @@ enum SettingsSection: String, CaseIterable {
         case .files: ("doc.text.magnifyingglass", .systemBlue)
         case .tools: ("function", .systemOrange)
         case .emoji: ("face.smiling", .systemYellow)
+        case .snippets: ("text.quote", .systemPink)
         case .switcher: ("square.on.square", .systemIndigo)
         case .windows: ("macwindow", .systemIndigo)
         case .layout: ("rectangle.split.2x1", .systemIndigo)
@@ -152,6 +153,10 @@ enum Settings {
             .choice("Search the web with", symbol: "globe", Pref.launcherSearchEngine.binding, SearchEngine.allCases.map(\.rawValue), style: .menu) { SearchEngine(rawValue: $0)?.site.name ?? $0 }
                 .detail("Where “Search the web” goes").words("google", "duckduckgo", "kagi", "engine")
         }
+        flag("menus", "Menu commands", "Those of the app in front, found by typing and pressed for you", "filemenu.and.selection", .launcher, Pref.menus, "menu bar")
+        keys("launcher.menus", .launcher)
+        flag("selection", "Use the selection", "Opens on the text selected in any app", "text.cursor", .launcher, Pref.selection, "selected", "translate")
+        keys("launcher.selection", .launcher)
         flag("launcher.uninstaller", "Uninstaller", "“uninstall zoom” removes an app with its leftovers", "trash", .launcher, Pref.uninstaller)
         add("launcher.aliases", .launcher, screen: { AliasesScreen() }) {
             let memory = LauncherMemory.shared, names = memory.state.aliases
@@ -223,6 +228,11 @@ enum Settings {
             .choice("Skin tone", symbol: "hand.raised", Pref.emojiSkinTone.binding, Array(0..<6), style: .menu) { ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"][$0] }
                 .detail("For emoji that take one")
         }
+
+        flag("snippets", "Snippets", "A short name typed in any app becomes the text", "text.quote", .snippets, Pref.snippets, "expand", "abbreviation")
+        add("snippets.all", .snippets, screen: { SnippetsScreen() }) { .status("Your snippets", symbol: "list.bullet", Snippets.shared.all.isEmpty ? "None" : "\(Snippets.shared.all.count)").detail("Add, change and remove them") }
+        keys("snippets.open", .snippets)
+        keys("snippets.new", .snippets)
 
         flag("switcher", "Window switcher", "Every window on every Space, most recent first", "square.on.square", .switcher, Pref.switcher, "alt tab", "cmd tab", "app switcher")
         list.append(shortcut(key: Pref.shortcutKey(AppSwitcher.commandID), id: "switcher.keys", title: "Window switcher shortcut", detail: "Hold the modifier, press the key to move",

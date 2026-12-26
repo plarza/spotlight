@@ -30,6 +30,18 @@ enum Main {
             exit(0)
         }
         if let index = CommandLine.arguments.firstIndex(of: "--emoji") { EmojiTool.run(Array(CommandLine.arguments[(index + 1)...])); exit(0) }
+        // `--menus <bundle identifier> <words> …`: what is found in the menus of a running app, read and never pressed.
+        if let index = CommandLine.arguments.firstIndex(of: "--menus"), CommandLine.arguments.count > index + 1 {
+            _ = NSApplication.shared
+            let from = CACurrentMediaTime()
+            let count = CLI.wait { await Menus.shared.look(at: CommandLine.arguments[index + 1]) }
+            print("\(count) commands in \(Int((CACurrentMediaTime() - from) * 1000)) ms, trusted \(AXIsProcessTrusted())")
+            for words in CommandLine.arguments[(index + 2)...] {
+                let at = CACurrentMediaTime(), found = Menus.shared.find(words, limit: 4)
+                print("\(words) [\(String(format: "%.1f", (CACurrentMediaTime() - at) * 1000)) ms]: " + found.map { "\($0.subtitle) ▸ \($0.title) \($0.accessory)" }.joined(separator: " | "))
+            }
+            exit(0)
+        }
         if CommandLine.arguments.contains("--check-page") { _ = NSApplication.shared; exit(PageCheck.run()) }
         if CommandLine.arguments.contains("--check-cards") {
             _ = NSApplication.shared

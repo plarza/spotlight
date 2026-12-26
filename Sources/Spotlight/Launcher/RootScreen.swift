@@ -72,6 +72,11 @@ final class RootScreen: Screen {
             entries.append(Entry(id: "command:" + command.id, names: names.map(Fuzzy.Name.init),
                                  keywords: command.keywords.map(Fuzzy.Name.init)) { Items.command(command) })
         }
+        if Pref.snippets.value {
+            for snippet in Snippets.shared.all {
+                entries.append(Entry(id: "snippet:" + snippet.id.uuidString, names: [snippet.name, snippet.keyword].filter { !$0.isEmpty }.map(Fuzzy.Name.init)) { Snippets.item(snippet) })
+            }
+        }
         self.entries = entries
     }
 
@@ -196,8 +201,9 @@ final class RootScreen: Screen {
         if !answers.isEmpty { sections.append(ResultSection(title: nil, items: answers)) }
         if !intents.isEmpty { sections.append(ResultSection(title: answers.isEmpty ? nil : "Suggestions", items: intents)) }
         sections.append(ResultSection(title: answers.isEmpty && intents.isEmpty ? nil : "Results", items: matches))
+        if Pref.menus.value, query.count > 1, let app = Menus.shared.app { sections.append(ResultSection(title: app.name + " menus", items: Menus.shared.find(query, limit: 4))) }
         sections += extra
-        let fallbacks = self.fallbacks(query, definedWord: definedWord, hasMatches: !matches.isEmpty)
+        let fallbacks = self.fallbacks(query, definedWord: definedWord, hasMatches: sections.contains { !$0.items.isEmpty })
         sections.append(ResultSection(title: "Use “\(query.count > 30 ? query.prefix(30) + "…" : query)” with…", items: fallbacks))
 
         // Files, from the index: first when asked for, else before the fallbacks.

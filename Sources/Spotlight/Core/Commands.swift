@@ -38,6 +38,7 @@ enum Commands {
         commands += SpaceSwitcher.commands
         commands += Capture.commands
         commands += KeepAwake.commands
+        commands += Snippets.commands
         commands += AppCommands.commands
         return commands
     }()

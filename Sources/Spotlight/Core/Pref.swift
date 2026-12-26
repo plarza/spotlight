@@ -50,6 +50,9 @@ nonisolated enum Pref {
                                                     "__pycache__", "target", "venv", "site-packages", "bower_components", ".gradle"])
     static let filesInLauncher = Key("files.inLauncher", true)
     static let uninstaller = Key("uninstaller.enabled", true)
+    static let menus = Key("menus.enabled", true)
+    static let selection = Key("selection.enabled", true)
+    static let snippets = Key("snippets.enabled", true)
 
     // Spaces
     static let spaces = Key("spaces.enabled", true)
@@ -97,7 +100,7 @@ nonisolated enum Pref {
     static let all: [any Registered] = [
         launcher, launcherShowRecent, launcherSearchEngine, launcherAppScopes, clipboard, clipboardLimit, clipboardDays, clipboardIgnoredApps,
         clipboardRecognizeText, calculator, calculatorRates, dictionary, emoji, emojiSkinTone, files, filesScopes, filesIgnored,
-        filesInLauncher, uninstaller, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
+        filesInLauncher, uninstaller, menus, selection, snippets, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
         quitOnClose, quitOnCloseExceptions, windowManagement, windowGap, greenButton, focusFollowsMouse, focusFollowsMouseDelay,
         focusFollowsMouseRaise, scroll, scrollVertical, scrollHorizontal, mouseAcceleration, screenshot, screenshotQuality,
         captureText, colorPicker, colorFormat, keepAwakeDisplay, blockMusic, showMenuBarIcon,

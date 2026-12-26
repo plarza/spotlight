@@ -69,6 +69,8 @@ struct Item: Identifiable {
     var toggle: Bool?
     /// Extra text a preview pane shows.
     var preview: Preview?
+    /// What it is in another app's hands, dragged there.
+    var drag: Drag?
 
     var primary: LauncherAction? { actions.first }
     var height: CGFloat { rich.map(RichRows.height) ?? LauncherModel.rowHeight }
@@ -146,6 +148,8 @@ enum ScreenLayout: Equatable {
     case list
     /// A list with a preview of the selection beside it.
     case split
+    /// A form of its own under the field.
+    case editor
     /// The filters down the left side, by name and picture, and a list beside them.
     case sidebar
     case grid(columns: Int)

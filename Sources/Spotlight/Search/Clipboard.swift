@@ -96,7 +96,11 @@ import UniformTypeIdentifiers
         "Pasteboard generator type", "com.apple.is-remote-clipboard",
     ]
 
+    /// While Spotlight itself uses the clipboard to read a selection: what passes over it then isn't a copy.
+    var isPaused = false { didSet { if !isPaused { lastChange = Paste.board.changeCount } } }
+
     func poll() {
+        guard !isPaused else { return }
         let pasteboard = Paste.board
         let count = pasteboard.changeCount
         guard count != lastChange else { return }

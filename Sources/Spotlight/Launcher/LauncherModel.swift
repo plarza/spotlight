@@ -333,7 +333,7 @@ import SwiftUI
             // App icons with names: as many rows as there are, up to the most.
             let rows = sections.reduce(0) { $0 + ($1.items.count + columns - 1) / columns }
             return min(CGFloat(rows) * 100 + CGFloat(sections.count) * 12 + 16, maxContent)
-        case .split, .document, .grid:
+        case .split, .document, .grid, .editor:
             return maxContent
         // It has no chips over it: their room is its own.
         case .sidebar:
@@ -376,6 +376,17 @@ import SwiftUI
         if let action = items[index].primary { run(action, on: items[index]) }
     }
 
+    /// Asks the list where the pointer is; set by the one on screen.
+    @ObservationIgnored var locate: () -> Void = {}
+    @ObservationIgnored private var pointed: Int?
+
+    /// The entry pressed on, selected if it wasn't; nil beside the list.
+    func pressed() -> Item? {
+        pointed = nil; wheeled = true
+        locate()
+        return pointed.flatMap { items.indices.contains($0) ? items[$0] : nil }
+    }
+
     /// The pointer is at a point of what is seen of the list: the entry there is selected, as in macOS's own lists.
     /// `scrolled`: it stayed put and the list moved under it.
     func hover(at point: CGPoint, scrolled: Bool = false) {
@@ -384,7 +395,9 @@ import SwiftUI
         pointer = location
         // Results held back for a moment come first: shown later, they'd take the highlight back to the first row.
         showHeld()
-        guard let index = plan.entry(at: CGPoint(x: point.x, y: point.y + scrollOffset)), items.indices.contains(index), selection != index, !isRecordingShortcut else { return }
+        guard let index = plan.entry(at: CGPoint(x: point.x, y: point.y + scrollOffset)), items.indices.contains(index), !isRecordingShortcut else { return }
+        pointed = index
+        guard selection != index else { return }
         selectionFromPointer = true
         moved = true
         selection = index

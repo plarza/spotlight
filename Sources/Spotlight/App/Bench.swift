@@ -293,6 +293,7 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
                     let words = query.dropFirst().split(separator: " ", maxSplits: 1).map(String.init), typed = words.count > 1 ? words[1] : ""
                     let screens: [String: () -> Screen] = ["files": { FilesScreen(query: typed) }, "clipboard": { ClipboardScreen(query: typed) }, "emoji": { EmojiScreen(query: typed) },
                                                            "apps": { AppsScreen() }, "actions": { ActionsScreen() }, "settings": { SettingsScreen() },
+                                                           "selection": { SelectionScreen(typed) }, "snippets": { SnippetsScreen() }, "snippet": { SnippetScreen(Snippet(name: "Address", keyword: ";addr", text: "12 Example Street\nSydney NSW 2000")) },
                                                            "section": { SettingsScreen(SettingsSection(rawValue: typed)!) }]
                     model.reset(to: [RootScreen.shared, screens[words[0]]!()])
                     model.search(select: .first)

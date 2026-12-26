@@ -37,8 +37,10 @@ enum Items {
         if running != nil { details.append("Running") }
         if let alias = memory.alias(app.id) { details.append("“\(alias)”") }
         let shortcut = AppShortcuts.shortcut(for: app.path)?.description ?? ""
-        return Item(id: app.id, title: app.name, subtitle: details.joined(separator: " · "), icon: .file(app.path),
-                    accessory: shortcut, actions: actions)
+        var item = Item(id: app.id, title: app.name, subtitle: details.joined(separator: " · "), icon: .file(app.path),
+                        accessory: shortcut, actions: actions)
+        item.drag = .files([url])
+        return item
     }
 
     private static func restart(_ app: NSRunningApplication, _ url: URL) {
@@ -221,7 +223,7 @@ enum Items {
     // MARK: Answers
 
     static func calculation(_ result: Calculator.Result) -> Item {
-        Item(id: "answer:calc", title: result.value,
+        var item = Item(id: "answer:calc", title: result.value,
              icon: .file(result.label == "Time zone" ? Apps.clock : result.label == "Date" ? Apps.calendar : Apps.calculator),
              actions: result.isPending ? [] : [
                 LauncherAction("Copy answer", symbol: "doc.on.doc") { Paste.copy(result.value); return .close },
@@ -229,16 +231,20 @@ enum Items {
                 LauncherAction("Paste answer", symbol: "doc.on.clipboard", key: .command(kVK_Return, .shift)) { Paste.text(result.value); return .close },
              ], learns: false, rich: Answer(value: result.value, detail: result.question, label: result.label, unit: result.unit, note: result.note,
                                                 icon: result.label == "Time zone" ? Apps.clock : result.label == "Date" ? Apps.calendar : Apps.calculator))
+        if !result.isPending { item.drag = .text(result.value) }
+        return item
     }
 
     static func color(_ color: ColorValue) -> Item {
         let values = [color.hex, color.rgb, color.hsl]
-        return Item(id: "answer:color", title: color.hex, actions: [
+        var item = Item(id: "answer:color", title: color.hex, actions: [
             LauncherAction("Copy HEX", symbol: "number") { Paste.copy(color.hex); return .close },
             LauncherAction("Copy RGB", symbol: "paintpalette", key: .command(kVK_Return)) { Paste.copy(color.rgb); return .close },
             LauncherAction("Copy HSL", symbol: "paintpalette", key: .command(kVK_Return, .shift)) { Paste.copy(color.hsl); return .close },
         ], learns: false, rich: Answer(value: color.hex, detail: values.dropFirst().joined(separator: "   ·   "), label: "Colour", color: color.color),
            preview: .color(color.color, values))
+        item.drag = .text(color.hex)
+        return item
     }
 
     /// `close`: a word spelled much like what was typed. A line each, since there may be six.
@@ -254,7 +260,7 @@ enum Items {
 
     static func emoji(_ emoji: EmojiCatalog.Emoji) -> Item {
         let character = emoji.preferred
-        return Item(id: "emoji:" + emoji.character, title: emoji.name.capitalizedFirst, icon: .emoji(character), accessory: "",
+        var item = Item(id: "emoji:" + emoji.character, title: emoji.name.capitalizedFirst, icon: .emoji(character), accessory: "",
                     actions: [
                         LauncherAction("Paste emoji", symbol: "face.smiling") {
                             EmojiCatalog.Usage.shared.used(emoji.character)
@@ -268,6 +274,8 @@ enum Items {
                         },
                         LauncherAction("Copy name", symbol: "textformat", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(emoji.name); return .close },
                     ], learns: false)
+        item.drag = .text(character)
+        return item
     }
 
     /// Today, asked for once a minute: rows by the thousand ask.
@@ -355,6 +363,11 @@ enum Items {
         var item = Item(id: "clip:" + clip.id.uuidString, title: clip.title, subtitle: subtitle, icon: icon,
                     actions: actions, learns: false, preview: preview)
         item.isProse = clip.kind == .text
+        item.drag = switch clip.kind {
+        case .image: history.imageURL(clip).map { .files([$0]) }
+        case .files: clip.files.map { .files($0.map(URL.init(fileURLWithPath:))) }
+        default: history.fullText(clip).map(Drag.text)
+        }
         return item
     }
 
@@ -393,8 +406,10 @@ enum Items {
         if let modified { details.append(when(modified)) }
         let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "avif", "tiff", "pdf"]
         let icon: ItemIcon = pictures.contains(url.pathExtension.lowercased()) ? .thumbnail(url) : .file(path)
-        return Item(id: id, title: url.lastPathComponent, subtitle: details.joined(separator: " · "), icon: icon, actions: actions,
-                    learns: false, preview: .file(url))
+        var item = Item(id: id, title: url.lastPathComponent, subtitle: details.joined(separator: " · "), icon: icon, actions: actions,
+                        learns: false, preview: .file(url))
+        item.drag = .files([url])
+        return item
     }
 
     static func line(_ hit: FileIndex.Line, typed: String) -> Item {

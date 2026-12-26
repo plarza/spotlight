@@ -13,6 +13,7 @@ final class Launcher: Feature {
     let model = LauncherModel()
     private lazy var panel = LauncherPanel(model: model)
     private var monitor: Any?
+    private lazy var drag = DragOut(panel: panel, model: model)
     private var resignObserver: NSObjectProtocol?
 
     static let commands: [Command] = [
@@ -29,6 +30,11 @@ final class Launcher: Feature {
         Command(id: "launcher.files", title: "Search files", group: "Launcher", symbol: "doc.text.magnifyingglass",
                 keywords: ["find", "file", "folder", "documents"], setting: Pref.files, needsAccessibility: false,
                 run: { shared.open(FilesScreen()) }),
+        Command(id: "launcher.selection", title: "Use the selection", group: "Launcher", symbol: "text.cursor",
+                keywords: ["selected text", "translate", "convert", "look up"], defaultShortcut: Shortcut(key: UInt16(kVK_Space), [.command, .shift]),
+                setting: Pref.selection, run: { SelectionScreen.open() }),
+        Command(id: "launcher.menus", title: "Search menu commands", group: "Launcher", symbol: "filemenu.and.selection",
+                keywords: ["menu bar", "commands", "menu items"], setting: Pref.menus, run: { shared.open(MenuScreen()) }),
         Command(id: "launcher.apps", title: "All applications", group: "Launcher", symbol: "square.grid.3x3",
                 keywords: ["launchpad", "apps", "grid"], needsAccessibility: false, run: { shared.open(AppsScreen()) }),
         Command(id: "launcher.actions", title: "All actions", group: "Launcher", symbol: "square.stack.3d.up",
@@ -113,6 +119,7 @@ final class Launcher: Feature {
 
     private func show() {
         RootScreen.shared.prepare()
+        Menus.shared.opening()
         FileIndex.shared.opening()
         LoginItem.shared.refresh()
         Icons.refresh()
@@ -212,15 +219,18 @@ final class Launcher: Feature {
 
     private func installMonitor() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
             if event.type == .scrollWheel { self.model.wheeled = true; return event }
+            if event.type != .keyDown { return self.drag.heard(event) ? nil : event }
+            // A form's own fields have their own keys: only the way out is the launcher's.
+            if self.model.layout == .editor, !self.panel.isInField { return event.keyCode == UInt16(kVK_Escape) ? { self.model.pop(); return nil }() : event }
             if self.editKey(event) { return nil }
             return self.model.handle(event) ? nil : event
         }
         // A click anywhere else closes it, as macOS's Spotlight does.
         resignObserver = NotificationCenter.default.observe(NSWindow.didResignKeyNotification, object: panel) { [weak self] _ in
-            guard let self, !self.model.isRecordingShortcut, NSApp.modalWindow == nil else { return }
+            guard let self, !self.model.isRecordingShortcut, !self.drag.isDragging, NSApp.modalWindow == nil else { return }
             self.close()
         }
     }
@@ -269,6 +279,8 @@ final class LauncherPanel: NSPanel {
     }
 
     func focusField() { field.focus(in: self) }
+    /// Whether the search field has the keyboard, not a field of the screen's own.
+    var isInField: Bool { (firstResponder as? NSText).map { $0 === field.field.currentEditor() } ?? true }
 }
 
 /// Anything of Spotlight's that is up and in use: the launcher, the switcher,
