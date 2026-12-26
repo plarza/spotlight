@@ -34,6 +34,10 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | Search tool | What it does |
 | --- | --- |
 | Clipboard history (⌃⌘V) | Text, links, colors, pictures and files you copy, searchable, pictures (and copied picture files, such as screenshots) by the words in them, with the selected clip in full beside the list. By day, with pins first. Passwords are never kept. |
+| Menu commands | Every menu command of the app in front, by name or by what you want done (`make text bigger` is Zoom In), pressed for you, with its shortcut shown. |
+| The selection (⇧⌘Space) | Opens on the text selected in any app: amounts, sizes and times worked out, another language translated, words defined, places, dates, numbers and links to act on, the answer put in its place. |
+| Snippets | A short name typed in any app becomes the text, with the date, the time and the clipboard filled in. |
+| Dragging | A file, clip, picture, emoji or answer can be dragged from its row into any app. |
 | Emoji (⌃⌘Space) | Every emoji macOS draws, by what you would say when you mean it (`huh`, `sus`, `this is fine`), by name and keyword, and by meaning, so `flabbergasted` finds what `shocked` does. Slips in spelling are forgiven. Skin tones, and what you use most first. |
 | File search | A private index of your files, by name and by the text inside them, with the line it is on. It is right the moment a file changes, and does nothing while none does. ~/Library and the dot folders in your home folder, which change all day, never wake the app. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A disk that is unplugged keeps its place and is read again when it is back. Needs Full Disk Access. |
 | Dictionary | A word set as a dictionary sets it: how it is said, its senses, examples and translations. ↩ opens every dictionary you have on. |
@@ -59,6 +63,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | --- | --- |
 | Area screenshot (⇧⌘S) | Saved as WebP in the macOS screenshot folder and copied. |
 | Capture text (⇧⌘2) | Drag over text anywhere on screen; it is read on the Mac and copied. |
+| Dictation (hold 🌐) | Talk, let go, and the words are at the cursor. Tapped twice it listens without being held; Esc drops it. Read on this Mac by Parakeet; nothing is sent or kept. Leaves out um and uh, and learns the names you give it. English. |
 | Pick color | An eyedropper; the color is copied as HEX, RGB or HSL. |
 | Keep awake | Until off, for a while, or until a time; the menu bar icon becomes a cup. |
 | Invert mouse scrolling | Reverses the mouse wheel; the trackpad is left alone. |

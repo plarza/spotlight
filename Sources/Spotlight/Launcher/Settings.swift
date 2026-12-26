@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import AzaSystem
 import Carbon.HIToolbox
 import ServiceManagement
@@ -94,7 +95,7 @@ extension Shortcut {
 
 /// The groups of the settings page, in its order.
 enum SettingsSection: String, CaseIterable {
-    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji", snippets = "Snippets"
+    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji", snippets = "Snippets", dictation = "Dictation"
     case switcher = "Window switcher", windows = "Windows", layout = "Window layout", dock = "Dock", spaces = "Spaces"
     case mouse = "Mouse", capture = "Capture", awake = "Keep awake", shortcuts = "Shortcuts", permissions = "Permissions"
     case general = "General"
@@ -110,6 +111,7 @@ enum SettingsSection: String, CaseIterable {
         case .tools: ("function", .systemOrange)
         case .emoji: ("face.smiling", .systemYellow)
         case .snippets: ("text.quote", .systemPink)
+        case .dictation: ("mic", .systemRed)
         case .switcher: ("square.on.square", .systemIndigo)
         case .windows: ("macwindow", .systemIndigo)
         case .layout: ("rectangle.split.2x1", .systemIndigo)
@@ -234,6 +236,23 @@ enum Settings {
         keys("snippets.open", .snippets)
         keys("snippets.new", .snippets)
 
+        flag("dictation", "Dictation", "On this Mac only; nothing you say is sent or kept", "mic", .dictation, Pref.dictation, "voice", "speech", "talk")
+        add("dictation.key", .dictation) {
+            .choice("Hold to talk", symbol: "keyboard", Pref.dictationKey.binding, Dictation.Key.allCases.map(\.rawValue), style: .menu) { Dictation.Key(rawValue: $0)?.name ?? $0 }.detail("Tap it twice to talk without holding")
+        }
+        add("dictation.model", .dictation) {
+            .action("Speech model", symbol: "waveform", value: SpeechModel.shared.words) { SpeechModel.shared.fetch() }.detail("Parakeet, English. Fetched once, 731 MB")
+        }
+        add("dictation.microphone", .dictation) {
+            let all = Microphone.all
+            return .choice("Microphone", symbol: "mic.badge.plus", Pref.dictationMicrophone.binding, [""] + all.map(\.uid), style: .menu) { uid in all.first { $0.uid == uid }?.name ?? "As in macOS" }.detail("The one macOS uses, unless another is chosen")
+        }
+        flag("dictation.tidy", "Tidy up", "Leaves out um, uh and words said twice", "scissors", .dictation, Pref.dictationTidy)
+        add("dictation.words", .dictation, screen: { StringListScreen(Pref.dictationWords, title: "Words it should know", placeholder: "A name it spells wrong") }) {
+            .list("Words it should know", Pref.dictationWords.binding).symbol("character.book.closed").detail("Names it would spell another way")
+        }
+        keys("dictation.again", .dictation)
+
         flag("switcher", "Window switcher", "Every window on every Space, most recent first", "square.on.square", .switcher, Pref.switcher, "alt tab", "cmd tab", "app switcher")
         list.append(shortcut(key: Pref.shortcutKey(AppSwitcher.commandID), id: "switcher.keys", title: "Window switcher shortcut", detail: "Hold the modifier, press the key to move",
                              symbol: "command", standard: AppSwitcher.defaultShortcut, .switcher))
@@ -295,6 +314,7 @@ enum Settings {
                    { Permissions.shared.accessibility }, { Permissions.shared.requestAccessibility() })
         permission("permission.screen", "Screen recording", "Window previews, screenshots, capture text", "rectangle.dashed.badge.record",
                    { Permissions.shared.screenRecording }, { if !Permissions.shared.screenRecording { Permissions.shared.requestScreenRecording() } })
+        permission("permission.microphone", "Microphone", "Dictation", "mic", { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }, { Permissions.shared.requestMicrophone() })
         permission("permission.disk", "Full disk access", "File search", "externaldrive", { Permissions.hasFullDiskAccess }, { Permissions.shared.requestFullDiskAccess() })
         add("permission.relaunch", .permissions, after: .close) {
             .action("Relaunch Spotlight", symbol: "arrow.clockwise") { Permissions.relaunch() }.detail("Screen recording takes effect after a relaunch")

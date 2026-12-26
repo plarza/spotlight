@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 
 /// The two macOS permissions Spotlight relies on. Accessibility covers nearly
 /// everything; Screen Recording is for window previews and screenshots.
@@ -50,6 +51,10 @@ import ApplicationServices
     }
 
     func requestFullDiskAccess() { open("Privacy_AllFiles") }
+
+    func requestMicrophone() {
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in } } else { open("Privacy_Microphone") }
+    }
 
     func requestScreenRecording() {
         if !CGRequestScreenCaptureAccess() { open("Privacy_ScreenCapture") }

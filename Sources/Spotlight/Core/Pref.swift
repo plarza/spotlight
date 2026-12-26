@@ -54,6 +54,13 @@ nonisolated enum Pref {
     static let selection = Key("selection.enabled", true)
     static let snippets = Key("snippets.enabled", true)
 
+    // Dictation
+    static let dictation = Key("dictation.enabled", true)
+    static let dictationKey = Key("dictation.key", "fn")
+    static let dictationMicrophone = Key("dictation.microphone", "")
+    static let dictationTidy = Key("dictation.tidy", true)
+    static let dictationWords = Key("dictation.words", [String]())
+
     // Spaces
     static let spaces = Key("spaces.enabled", true)
     static let spacesSwipe = Key("spaces.swipe", true)
@@ -100,7 +107,7 @@ nonisolated enum Pref {
     static let all: [any Registered] = [
         launcher, launcherShowRecent, launcherSearchEngine, launcherAppScopes, clipboard, clipboardLimit, clipboardDays, clipboardIgnoredApps,
         clipboardRecognizeText, calculator, calculatorRates, dictionary, emoji, emojiSkinTone, files, filesScopes, filesIgnored,
-        filesInLauncher, uninstaller, menus, selection, snippets, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
+        filesInLauncher, uninstaller, menus, selection, snippets, dictation, dictationKey, dictationMicrophone, dictationTidy, dictationWords, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
         quitOnClose, quitOnCloseExceptions, windowManagement, windowGap, greenButton, focusFollowsMouse, focusFollowsMouseDelay,
         focusFollowsMouseRaise, scroll, scrollVertical, scrollHorizontal, mouseAcceleration, screenshot, screenshotQuality,
         captureText, colorPicker, colorFormat, keepAwakeDisplay, blockMusic, showMenuBarIcon,

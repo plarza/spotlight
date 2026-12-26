@@ -39,6 +39,7 @@ enum Commands {
         commands += Capture.commands
         commands += KeepAwake.commands
         commands += Snippets.commands
+        commands += Dictation.commands
         commands += AppCommands.commands
         return commands
     }()

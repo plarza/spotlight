@@ -1,0 +1,22 @@
+# What people say, and what menus call it: a line's phrases, a colon, names a command may have. Search/Menus.swift
+make it bigger, bigger, larger, enlarge, text bigger, magnify: zoom in, bigger, increase
+make it smaller, smaller, tiny, shrink: zoom out, smaller, decrease
+normal size, reset zoom, 100%: actual size
+refresh, reload, update page: reload, refresh
+incognito, private, secret mode: private window, incognito
+undo that, go back, take it back: undo
+do it again: redo, repeat
+settings, preferences, options, config: settings, preferences
+delete history, clear cookies, forget what i did, clear cache: clear browsing data, clear history
+stop the sound, silence, quiet, mute this: mute
+save as pdf, make a pdf, export pdf: export as pdf, save as pdf, print
+send this, send to someone: share, email
+dark mode, night mode, light mode: appearance, theme
+full screen, whole screen, maximise: full screen, zoom
+see code, inspect: developer tools, view source, inspect element
+hidden files, dotfiles: hidden files
+reopen, bring back tab, undo close tab: reopen closed tab
+spell check, typos: spelling and grammar, check spelling
+copy without formatting, paste plain, paste as text: paste and match style, paste special
+turn, turn around: rotate, flip
+fewer distractions, focus: reader, hide toolbar, hide sidebar

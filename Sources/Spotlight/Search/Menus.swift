@@ -14,7 +14,19 @@ import Carbon.HIToolbox
         let shortcut: String
         let element: AXUIElement
         let name: Fuzzy.Name, whole: Fuzzy.Name
+        /// What its title, and the way to it, mean.
+        let means: [Meaning.Vector]
     }
+
+    /// What people say, and what menus call it.
+    private nonisolated struct Said: Sendable { let phrases: [Meaning.Vector], names: [String] }
+    private nonisolated static let said: [Said] = {
+        guard let url = Bundle.main.url(forResource: "menu-said", withExtension: "txt"), let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").filter { !$0.hasPrefix("#") }.compactMap { line in
+            let halves = line.components(separatedBy: ": ")
+            return halves.count == 2 ? Said(phrases: halves[0].components(separatedBy: ", ").compactMap { Meaning.shared.vector($0) }, names: halves[1].components(separatedBy: ", ")) : nil
+        }
+    }()
 
     struct App { let pid: pid_t, name: String, path: String }
 
@@ -69,7 +81,8 @@ import Carbon.HIToolbox
             if children.isEmpty {
                 guard !title.isEmpty, path.count > 0, values[1] as? Bool ?? true else { return }
                 let keys = shortcut(values[3] as? String, values[4] as? Int, values[5] as? Int)
-                found.append(Entry(title: title, path: path, shortcut: keys, element: element, name: Fuzzy.Name(title), whole: Fuzzy.Name((path + [title]).joined(separator: " "))))
+                found.append(Entry(title: title, path: path, shortcut: keys, element: element, name: Fuzzy.Name(title), whole: Fuzzy.Name((path + [title]).joined(separator: " ")),
+                                   means: [title, (path + [title]).joined(separator: " ")].compactMap { Meaning.shared.vector($0) }))
                 return
             }
             // A menu between an item and its entries has no name of its own.
@@ -107,12 +120,19 @@ import Carbon.HIToolbox
             if score >= 0.55 { scored.append((entry, score)) }
         }
         if scored.count < limit, text.count > 3, let meant = Meaning.shared.vector(text) {
+            // What he says and what the menu calls it.
+            let line = Self.said.map { ($0, $0.phrases.map { Meaning.near(meant, $0) }.max() ?? 0) }.max { $0.1 < $1.1 }
+            let names = line.flatMap { $0.1 > 0.6 ? $0.0.names.map { Fuzzy.Query($0) } : nil } ?? []
             let there = Set(scored.map { $0.0.whole.text })
+            var near: [(Entry, Double)] = []
             for entry in entries where !there.contains(entry.whole.text) {
-                guard let own = Meaning.shared.vector(entry.title) else { continue }
-                let near = Meaning.near(meant, own)
-                if near > 0.5 { scored.append((entry, 0.5 * near)) }
+                var score = entry.means.map { Meaning.near(meant, $0) }.max() ?? 0
+                for name in names { let s = Fuzzy.score(name, entry.name); if s > 0.6 { score = max(score, 0.7 * s) } }
+                if score > 0.33 { near.append((entry, score)) }
             }
+            // Only what is about as near as the nearest.
+            let best = near.map(\.1).max() ?? 0
+            scored += near.filter { $0.1 > best * 0.625 }.map { ($0.0, 0.5 * $0.1) }
         }
         return scored.sorted { $0.1 > $1.1 }.prefix(limit).map { Self.item($0.0, app) }
     }

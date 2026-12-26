@@ -15,13 +15,15 @@ let package = Package(
         // Declarations for the window-server, accessibility and HID calls that
         // the public SDK leaves out.
         .systemLibrary(name: "Private", path: "Sources/Private"),
+        // Speech to text: transcribe.cpp, which ./deps.sh builds.
+        .systemLibrary(name: "Transcribe", path: "Sources/Transcribe"),
         // The file index: no AppKit in it, so it can be tested and measured without an app.
         .target(name: "CFiles", path: "Sources/CFiles", cSettings: [.unsafeFlags(["-O3"])]),
         .target(name: "Files", dependencies: ["CFiles"], path: "Sources/Files"),
         .executableTarget(name: "files-lab", dependencies: ["Files"], path: "Lab/files"),
         .executableTarget(
             name: "Spotlight",
-            dependencies: ["Private", "Files", .product(name: "libwebp", package: "libwebp-Xcode"), .product(name: "AzaSystem", package: "ui")],
+            dependencies: ["Private", "Transcribe", "Files", .product(name: "libwebp", package: "libwebp-Xcode"), .product(name: "AzaSystem", package: "ui")],
             path: "Sources/Spotlight",
             swiftSettings: [
                 // Panels, menus and settings: the main actor, unless marked.
@@ -34,6 +36,11 @@ let package = Package(
             ],
             linkerSettings: [
                 .unsafeFlags(["-F", "/System/Library/PrivateFrameworks"]),
+                .unsafeFlags(["-L", Context.packageDirectory + "/.deps/transcribe/lib"]),
+                .linkedLibrary("c++"),
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+                .linkedFramework("Accelerate"),
                 .linkedFramework("SkyLight"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("IOKit"),

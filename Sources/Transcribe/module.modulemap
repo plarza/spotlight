@@ -1,0 +1,5 @@
+module Transcribe [system] {
+    header "Transcribe.h"
+    link "transcribe"
+    export *
+}

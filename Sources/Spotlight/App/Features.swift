@@ -22,7 +22,7 @@ final class Features {
     static let shared = Features()
 
     let all: [Feature] = [
-        Launcher.shared, ClipboardHistory.shared, FileIndex.shared, Snippets.shared,
+        Launcher.shared, ClipboardHistory.shared, FileIndex.shared, Snippets.shared, Dictation.shared,
         SpaceSwitcher.shared, AppSwitcher.shared, DockPreview.shared, DockClicks.shared, QuitOnClose.shared,
         GreenButton.shared, FocusFollowsMouse.shared, ScrollInverter.shared, MouseAcceleration.shared, MusicGuard.shared,
     ]

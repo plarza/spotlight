@@ -107,3 +107,9 @@ people type, and the emoji they mean, best first. Run the second script after
 changing it, or nothing is found by meaning. `Lab/quiet.sh . --emoji
 Tests/emoji.tsv Tests/emoji-unseen.tsv` says how often the right one comes
 first; no line of the second file stands in `emoji-said.txt`, and none may.
+
+Dictation reads with transcribe.cpp, a C++ engine on the graphics chip, which
+`deps.sh` builds once at the commit in `deps.lock`; `Sources/Transcribe` is its
+C interface. `Lab/quiet.sh . --dictate <sound file>` reads a file and says how
+long it took. `Resources/meaning.words`, made by `Scripts/gen-meaning.py`, tells
+how near two texts are in meaning; `Resources/menu-said.txt` is written by hand.
