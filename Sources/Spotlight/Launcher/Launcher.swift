@@ -70,7 +70,7 @@ final class Launcher: Feature {
     /// Spotlight's settings: all of them, or one section's.
     func openSettings(_ section: SettingsSection? = nil) {
         setUp()
-        let screen: Screen = section.map { SettingsSectionScreen(section: $0) } ?? SettingsScreen()
+        let screen = SettingsScreen(section)
         if panel.isVisible { return model.push(screen) }
         // Esc goes back to the search.
         model.reset(to: [RootScreen.shared, screen])

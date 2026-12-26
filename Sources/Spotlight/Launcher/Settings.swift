@@ -364,7 +364,7 @@ enum Settings {
         }).symbol(symbol).detail(detail)
     }
 
-    fileprivate static func count(_ n: Int, _ noun: String) -> String { n == 0 ? "None" : "\(n) \(noun)\(n == 1 ? "" : "s")" }
+    private static func count(_ n: Int, _ noun: String) -> String { n == 0 ? "None" : "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
     private static var indexStatus: String {
         switch FileIndex.shared.shown {
@@ -422,7 +422,12 @@ enum Settings {
                 break
             }
         }
-        if inSearch { item.actions.append(LauncherAction("Show in Settings", symbol: "gearshape", key: .command(kVK_ANSI_Comma)) { .push(SettingsSectionScreen(section: entry.section)) }) }
+        if inSearch { item.actions.append(LauncherAction("Show in Settings", symbol: "gearshape", key: .command(kVK_ANSI_Comma)) {
+            let model = Launcher.shared.model
+            guard model.screen is SettingsScreen else { return .push(SettingsScreen(entry.section)) }
+            model.choose(filter: entry.section.rawValue)
+            return .stay
+        }) }
         return item
     }
 
@@ -431,60 +436,45 @@ enum Settings {
         let settings = bySection[section] ?? [], state = state(section)
         let summary = ([state] + settings.dropFirst(state == nil ? 0 : 1).prefix(state == nil ? 3 : 2).map { $0.make().name }).compactMap { $0 }
         return Item(id: "settings:" + section.rawValue, title: section.rawValue, subtitle: state == nil ? summary.joined(separator: ", ") : summary[0] + " · " + summary.dropFirst().joined(separator: ", "),
-                    icon: section.icon, actions: [LauncherAction("Open", symbol: "chevron.right") { .push(SettingsSectionScreen(section: section)) }], learns: false)
+                    icon: section.icon, actions: [LauncherAction("Open", symbol: "chevron.right") { .push(SettingsScreen(section)) }], learns: false)
     }
 }
 
 // MARK: Screens
 
-/// Every setting under its section's name, or those matching what is typed. The chips are the sections.
+/// The sections down the left, the chosen one's settings beside them; what is typed is searched for in all of them.
 final class SettingsScreen: Screen {
     let title = "Settings"
     let placeholder = "Search Settings"
     let symbol = "gearshape"
-    let filters = ["All"] + SettingsSection.allCases.map(\.rawValue)
+    let layout = ScreenLayout.sidebar
+    let filters = SettingsSection.allCases.map(\.rawValue)
+    let initialFilter: String?
+
+    init(_ section: SettingsSection? = nil) { initialFilter = section?.rawValue }
+
+    func icon(of filter: String) -> ItemIcon { SettingsSection(rawValue: filter)?.icon ?? .none }
 
     func results(for query: String, filter: String?) -> [ResultSection] {
-        let section = filter.flatMap(SettingsSection.init)
-        if Fuzzy.Query(query).isEmpty { return section.map(Settings.listed) ?? SettingsSection.allCases.flatMap { Settings.listed($0, whole: false) } }
-        return [ResultSection(title: nil, items: Settings.found(query, in: section).map { Settings.item($0, inSearch: section == nil) })]
-    }
-}
-
-final class SettingsSectionScreen: Screen {
-    let section: SettingsSection
-    var title: String { section.rawValue }
-    var symbol: String { section.look.symbol }
-
-    init(section: SettingsSection) { self.section = section }
-
-    func results(for query: String, filter: String?) -> [ResultSection] {
-        if Fuzzy.Query(query).isEmpty { return Settings.listed(section) }
-        return [ResultSection(title: nil, items: Settings.found(query, in: section).map { Settings.item($0) })]
+        if Fuzzy.Query(query).isEmpty { return Settings.listed(filter.flatMap(SettingsSection.init) ?? .launcher) }
+        return [ResultSection(title: nil, items: Settings.found(query).map { Settings.item($0, inSearch: true) })]
     }
 }
 
 extension Settings {
-    static func found(_ query: String, in section: SettingsSection?) -> [SettingEntry] {
+    static func found(_ query: String) -> [SettingEntry] {
         let typed = Fuzzy.Query(query)
-        return (section.map { bySection[$0] ?? [] } ?? all).map { entry -> (SettingEntry, Double) in
+        return all.map { entry -> (SettingEntry, Double) in
             let setting = entry.make()
             let names = [setting.name, entry.section.rawValue + " " + setting.name, setting.line ?? ""] + setting.searchWords
             return (entry, names.map { Fuzzy.score(typed, Fuzzy.Name($0)) }.max() ?? 0)
         }.filter { $0.1 > 0.3 }.sorted { $0.1 > $1.1 }.map(\.0)
     }
 
-    static func listed(_ section: SettingsSection) -> [ResultSection] { listed(section, whole: true) }
-
-    /// A section's settings. Not `whole`: thirty shortcuts among the others are one row that opens the section.
-    static func listed(_ section: SettingsSection, whole: Bool) -> [ResultSection] {
+    /// A section's settings, its many shortcuts under a name of their own.
+    static func listed(_ section: SettingsSection) -> [ResultSection] {
         let entries = bySection[section] ?? [], apart = entries.filter { $0.page != nil }
-        let own = entries.filter { $0.page == nil }.map { item($0) }
-        guard let page = apart.first?.page else { return [ResultSection(title: section.rawValue, items: own)] }
-        if whole { return [ResultSection(title: section.rawValue, items: own), ResultSection(title: page, items: apart.map { item($0) })] }
-        let row = Item(id: "settings.page:" + page, title: page, subtitle: count(apart.count, "shortcut"), icon: .tile("command", .systemGray),
-                       actions: [LauncherAction("Open", symbol: "chevron.right") { .push(SettingsSectionScreen(section: section)) }], learns: false)
-        return [ResultSection(title: section.rawValue, items: own + [row])]
+        return [ResultSection(title: nil, items: entries.filter { $0.page == nil }.map { item($0) })] + (apart.isEmpty ? [] : [ResultSection(title: apart[0].page, items: apart.map { item($0) })])
     }
 }
 

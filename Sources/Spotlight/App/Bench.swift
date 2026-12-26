@@ -105,7 +105,7 @@ enum Bench {
             report("search.\(name).total_ms", times.reduce(0, +))
         }
         screen("settings", { SettingsScreen() }, ["", "g", "gap", "focus", "shortcut", "clipboard"])
-        screen("settings.sections", { SettingsSectionScreen(section: .launcher) }, [""])
+        screen("settings.sections", { SettingsScreen(.launcher) }, [""])
         screen("clipboard", { ClipboardScreen() }, ["", "a", "http", "the"])
         screen("emoji", { EmojiScreen() }, ["", "heart", "happy", "quirky", "fire"])
         screen("apps", { AppsScreen() }, ["", "s", "code"])
@@ -286,7 +286,7 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
                     let words = query.dropFirst().split(separator: " ", maxSplits: 1).map(String.init), typed = words.count > 1 ? words[1] : ""
                     let screens: [String: () -> Screen] = ["files": { FilesScreen(query: typed) }, "clipboard": { ClipboardScreen(query: typed) }, "emoji": { EmojiScreen(query: typed) },
                                                            "apps": { AppsScreen() }, "actions": { ActionsScreen() }, "settings": { SettingsScreen() },
-                                                           "section": { SettingsSectionScreen(section: SettingsSection(rawValue: typed)!) }]
+                                                           "section": { SettingsScreen(SettingsSection(rawValue: typed)!) }]
                     model.reset(to: [RootScreen.shared, screens[words[0]]!()])
                     model.search(select: .first)
                     CLI.wait(upTo: 8) { model.pending == nil }

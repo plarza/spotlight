@@ -28,7 +28,7 @@ struct LauncherView: View {
                 // The list has its full size at once and the panel opens over it, so a row chosen is never scrolled for a
                 // height that is still on its way.
                 // The chips are in it too: outside, their coming and going moved its edge over the first row.
-                let filters = model.screen?.filters ?? [], height = model.contentHeight + (filters.isEmpty ? 0 : LauncherModel.chipsHeight)
+                let filters = model.layout == .sidebar ? [] : model.screen?.filters ?? [], height = model.contentHeight + (filters.isEmpty ? 0 : LauncherModel.chipsHeight)
                 VStack(spacing: 0) {
                     if !filters.isEmpty { Chips(model: model, filters: filters) }
                     VStack(spacing: 0) { content.id(model.level?.id) }.frame(height: model.contentHeight, alignment: .top)
@@ -93,6 +93,12 @@ struct LauncherView: View {
                 ResultList(model: model).frame(width: 340)
                 Divider().opacity(0.5)
                 ChosenPreview(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case .sidebar:
+            HStack(spacing: 0) {
+                Sidebar(model: model).frame(width: 184)
+                Divider().opacity(0.5)
+                ResultList(model: model).frame(maxWidth: .infinity)
             }
         case .grid(let columns):
             VStack(spacing: 0) {
@@ -213,6 +219,33 @@ private struct Chips: View {
         .onChange(of: model.filter) { move(.quick) { list.scrollTo(model.filter ?? filters.first, anchor: .center) } }
         }
         .frame(height: LauncherModel.chipsHeight)
+    }
+}
+
+/// The screen's filters down its left side; while something is searched for none is marked, for all are searched.
+private struct Sidebar: View {
+    var model: LauncherModel
+
+    var body: some View {
+        let filters = model.screen?.filters ?? [], chosen = model.query.isEmpty ? model.filter ?? filters.first : nil
+        VStack(spacing: 0) {
+            ForEach(filters, id: \.self) { filter in
+                Button { model.choose(filter: filter) } label: {
+                    HStack(spacing: 8) {
+                        IconView(icon: model.screen?.icon(of: filter) ?? .none, size: 20)
+                        Text(filter).type(.body).lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 27, maxHeight: 27, alignment: .leading)
+                    .background { if filter == chosen { Highlight(radius: Corner.small).opacity(0.625) } }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(filter == chosen ? .isSelected : [])
+            }
+        }
+        .padding(8)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 

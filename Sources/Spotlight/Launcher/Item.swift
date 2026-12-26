@@ -103,6 +103,10 @@ protocol Screen: AnyObject {
     /// The chips under the search field that narrow the results; the first
     /// is "everything".
     var filters: [String] { get }
+    /// The one it opens with, if not the first.
+    var initialFilter: String? { get }
+    /// A filter's picture, in a sidebar.
+    func icon(of filter: String) -> ItemIcon
     /// Results right away, narrowed by one of `filters` (nil for all). What
     /// they read is observed: when it changes, the launcher searches again.
     func results(for query: String, filter: String?) -> [ResultSection]
@@ -128,6 +132,8 @@ extension Screen {
     var layout: ScreenLayout { .list }
     var symbol: String { "magnifyingglass" }
     var filters: [String] { [] }
+    var initialFilter: String? { nil }
+    func icon(of filter: String) -> ItemIcon { .none }
     func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? { nil }
     func isSettled(for query: String, _ results: [ResultSection]) -> Bool { false }
     var initialQuery: String { "" }
@@ -140,6 +146,8 @@ enum ScreenLayout: Equatable {
     case list
     /// A list with a preview of the selection beside it.
     case split
+    /// The filters down the left side, by name and picture, and a list beside them.
+    case sidebar
     case grid(columns: Int)
     /// One long text: a definition.
     case document

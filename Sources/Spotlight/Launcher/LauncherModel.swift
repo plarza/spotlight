@@ -85,7 +85,7 @@ import SwiftUI
     func reset(to screens: [Screen]) {
         levels.forEach { $0.screen.dismissed() }
         levels = screens.map(makeLevel)
-        filter = nil
+        filter = screens.last?.initialFilter
         expanded = false
         scrollOffset = 0
         setQuery(screens.last?.initialQuery ?? "", search: false)
@@ -94,7 +94,7 @@ import SwiftUI
     func push(_ screen: Screen) {
         saveLevel()
         levels.append(makeLevel(screen))
-        filter = nil
+        filter = screen.initialFilter
         scrollOffset = 0
         setQuery(screen.initialQuery, search: false)
         search(select: screen.initialSelection.map { .id($0, fallback: 0) } ?? .first)
@@ -329,6 +329,9 @@ import SwiftUI
             return min(CGFloat(rows) * 100 + CGFloat(sections.count) * 12 + 16, maxContent)
         case .split, .document, .grid:
             return maxContent
+        // It has no chips over it: their room is its own.
+        case .sidebar:
+            return maxContent + chipsHeight
         }
     }
 
@@ -471,7 +474,11 @@ import SwiftUI
             choose(filter: filters[next])
             return true
         }
-        // ⌘1 … ⌘9: favorites, from the root.
+        // ⌘1 … ⌘9: the first nine of a sidebar; favorites, from the root.
+        if flags == .command, layout == .sidebar, let digit = Self.digits.firstIndex(of: key), let filters = screen?.filters, filters.indices.contains(digit) {
+            choose(filter: filters[digit])
+            return true
+        }
         if flags == .command, let digit = Self.digits.firstIndex(of: key), levels.count == 1 {
             let favorites = sections.first { $0.title == "Favourites" }?.items ?? []
             if favorites.indices.contains(digit), let action = favorites[digit].primary { run(action, on: favorites[digit]) }
@@ -482,6 +489,8 @@ import SwiftUI
 
     /// A chip under the field was chosen.
     func choose(filter chosen: String) {
+        // Beside a sidebar a search goes through all of it: choosing from it ends the search.
+        if layout == .sidebar, !query.isEmpty { setQuery("", search: false) }
         filter = chosen == screen?.filters.first ? nil : chosen
         scrollOffset = 0
         search(select: .first)
