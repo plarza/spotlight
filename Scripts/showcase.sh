@@ -1,25 +1,23 @@
 #!/bin/bash
-# docs/showcase.webp: the launcher on four searches, drawn into files by a test copy of the
-# built app (./build.sh first), laid out two by two with shadows.
+# The README's pictures, docs/*.webp: the launcher and the dictation pill on invented things, drawn into files by a test
+# copy of the app (build it first), on a ground of their own.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-shots=$(mktemp -d)
+shots=$(mktemp -d); trap 'rm -rf "$shots"' EXIT
 Lab/quiet.sh . --bench --showcase "$shots" > /dev/null
 for f in "$shots"/*.png; do
-  magick "$f" -trim +repage \( +clone -background black -shadow 35x24+0+20 \) +swap \
-    -background none -layers merge +repage "$f"
+  magick "$f" -trim +repage \( +clone -background black -shadow 40x28+0+16 \) +swap -background none -layers merge +repage "$f"
 done
-# Two columns, the right one a little lower, a gap of 64 px between panels.
-read -r w h < <(magick identify -format '%w %h\n' "$shots/1-money.png" | head -1)
-pad=48  # the shadow's margin on each side
-x=$((w - 2 * pad + 64)); y=$((h - 2 * pad + 64)); drop=$((h / 4))
-magick -size $((x + w))x$((y + h + drop)) xc:none \
-  "$shots/1-money.png" -geometry +0+0 -composite \
-  "$shots/3-time.png" -geometry +$x+$drop -composite \
-  "$shots/2-define.png" -geometry +0+$y -composite \
-  "$shots/4-color.png" -geometry +$x+$((y + drop)) -composite \
-  -trim +repage "$shots/sheet.png"
-mkdir -p docs
-cwebp -quiet -q 85 -alpha_q 100 -m 6 "$shots/sheet.png" -o docs/showcase.webp
-rm -rf "$shots"
-echo docs/showcase.webp
+# ground <name> <width> <height> <picture> <x> <y> …: pictures laid on a soft gradient, their middles x and y from its middle.
+ground() {
+  local name=$1 w=$2 h=$3; shift 3
+  local on=(); while [ $# -gt 0 ]; do on+=("$shots/$1.png" -gravity center -geometry "$(printf '%+d%+d' "$2" "$3")" -composite); shift 3; done
+  magick -size "${w}x${h}" -define gradient:angle=135 gradient:'#5b7c99-#c08a7d' "${on[@]}" "$shots/$name.sheet.png"
+  cwebp -quiet -q 86 -m 6 "$shots/$name.sheet.png" -o "docs/$name.webp"
+}
+ground answers 3000 1500 translate -730 -330 money 730 -330 define -730 320 color 730 320
+ground clipboard 1760 1400 clipboard 0 0
+ground emoji 1760 1400 emoji 0 0
+ground dictation 1760 760 pill 0 0
+ground models 3000 1400 models -730 0 history 730 0
+ls docs/*.webp

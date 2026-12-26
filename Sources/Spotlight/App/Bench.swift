@@ -261,21 +261,37 @@ enum Bench {
         panel.orderOut(nil)
     }
 
-    /// The README's pictures: searches that show what the launcher reads,
-    /// none of them touching your clipboard, files or history.
+    /// The README's pictures, on invented things: no app, file, clip or setting of whoever makes them is in them.
     private static func showcase(into folder: URL) {
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        // As on a new Mac: its own browser, no menus of what is in front.
+        Items.Apps.isPlain = true
+        LauncherView.isPicture = true
+        Pref.menus.value = false; Pref.dictationModel.value = SpeechModel.standard
+        CLI.wait { await Translator.learn() }
         let (model, panel, shot) = offscreen(into: folder)
-        model.reset(to: [RootScreen.shared])
-        for (name, query) in [("1-money", "100 usd in yen * 10"), ("2-define", "define serendipity"),
-                              ("3-time", "3pm london in tokyo"), ("4-color", "#ff5733"), ("5-units", "5 ft 11 in in cm")] {
+        // Exchange rates and the translator take a moment the first time.
+        for query in ["1 usd in yen", "hello in finnish"] { model.reset(to: [RootScreen.shared]); model.setQuery(query); CLI.wait(upTo: 8) { model.pending == nil } }
+        for (name, query) in [("translate", "this is a dog in finnish"), ("money", "100 usd in yen * 10"), ("define", "define serendipity"), ("color", "#ff5733")] {
+            model.reset(to: [RootScreen.shared])
             model.setQuery(query)
             CLI.wait(upTo: 8) { model.pending == nil }
             // What came later on the first row, selected, as when it was there at once.
             model.search(select: .first)
             CLI.wait(upTo: 8) { model.pending == nil }
+            // The panel is still opening.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.75))
             shot(name)
         }
+        let history = Transcripts.shared
+        history.clear(); Pref.dictationKeep.value = 256
+        for (text, app) in [("The kettle had boiled twice before anyone noticed.", "Pages"), ("Pick up milk, eggs and the good bread on the way home.", "Reminders"), ("Can you move the meeting to Thursday at 3 and tell Priya that the new build is ready? I also need 12 copies of the lease.", "Mail")] { history.add(text, [Float](repeating: 0, count: 90_000 + text.count * 600), app: app) }
+        for (name, screen) in [("clipboard", SampleClips() as Screen), ("emoji", EmojiScreen(query: "huh")), ("models", ModelsScreen()), ("history", TranscriptsScreen())] {
+            model.reset(to: [RootScreen.shared, screen]); model.search(select: .first); CLI.wait(upTo: 8) { model.pending == nil }; RunLoop.main.run(until: Date().addingTimeInterval(0.75)); shot(name)
+        }
+        history.clear()
         panel.orderOut(nil)
+        try? DictationCheck.still("Can you move the meeting to Thursday at 3 and tell Priya that the new build is ready")?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("pill.png"))
     }
 
     /// The design review's pictures: searches, settings and an invented clipboard, in the look asked for (`--look dark`).
@@ -549,8 +565,8 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
 
     /// Clipboard history's screen with things nobody copied.
     private final class SampleClips: Screen {
-        let title = "Clipboard History", symbol = "doc.on.clipboard", layout = ScreenLayout.split
-        let filters = ["All", "Text", "Links", "Images", "Files", "Colors"]
+        let title = "Clipboard", symbol = "doc.on.clipboard", layout = ScreenLayout.split
+        let filters = ["All", "Text", "Links", "Images", "Colours", "Files"]
         func results(for query: String, filter: String?) -> [ResultSection] {
             func clip(_ text: String, _ from: String, _ symbol: String, _ color: NSColor) -> Item {
                 Item(id: text, title: text.split(separator: "\n").first.map(String.init) ?? text, subtitle: from, icon: .tile(symbol, color),

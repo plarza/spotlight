@@ -247,8 +247,11 @@ enum QueryTool {
     static func run(_ queries: [String]) {
         _ = NSApplication.shared
         CLI.loadCatalogs()
+        CLI.wait { await Translator.learn() }
         let model = LauncherModel()
         for query in queries {
+            let from = CACurrentMediaTime()
+            defer { if model.items.first?.rich is TranslationRow { print("    \(Int((CACurrentMediaTime() - from) * 1000)) ms") } }
             print("» \(query)")
             model.reset(to: [RootScreen.shared])
             model.setQuery(query)

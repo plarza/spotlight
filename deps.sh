@@ -1,6 +1,6 @@
 #!/bin/sh
-# Puts what deps.lock names into .deps/ (ignored): the speech engine, built, and AzaUI unpacked, for it isn't published yet, and azalab-1 gets only
-# this folder. Usage: ./deps.sh [latest]
+# Puts what deps.lock names into .deps/ (ignored): the speech engine, built, and AzaUI, from the copy beside this one or from GitHub.
+# Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
 [ "${1:-}" != latest ] || { echo "ui $(git -C ~/aza/ui rev-parse rebuild)"; grep '^transcribe ' deps.lock; } > .deps/lock.new
@@ -22,5 +22,7 @@ fi
 rev=$(sed -n 's/^ui //p' deps.lock)
 [ "$(cat .deps/ui/.rev 2>/dev/null || true)" != "$rev" ] || exit 0
 rm -rf .deps/ui; mkdir -p .deps/ui
-git -C ~/aza/ui archive "$rev" | tar -xm -C .deps/ui
+ui=${AZA_UI:-$HOME/aza/ui}
+if git -C "$ui" cat-file -e "$rev" 2>/dev/null; then git -C "$ui" archive "$rev" | tar -xm -C .deps/ui
+else curl -fsSL "https://github.com/plarza/ui/archive/$rev.tar.gz" | tar -xzm --strip-components 1 -C .deps/ui; fi
 echo "$rev" > .deps/ui/.rev

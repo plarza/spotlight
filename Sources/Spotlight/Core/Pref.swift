@@ -42,6 +42,7 @@ nonisolated enum Pref {
     static let calculator = Key("calculator.enabled", true)
     static let calculatorRates = Key("calculator.rates", true)
     static let dictionary = Key("dictionary.enabled", true)
+    static let translate = Key("translate.enabled", true)
     static let emoji = Key("emoji.enabled", true)
     static let emojiSkinTone = Key("emoji.skinTone", 0)
     static let files = Key("files.enabled", true)
@@ -121,7 +122,7 @@ nonisolated enum Pref {
     /// backup, and watched for changes.
     static let all: [any Registered] = [
         launcher, launcherShowRecent, launcherSearchEngine, launcherAppScopes, clipboard, clipboardLimit, clipboardDays, clipboardIgnoredApps,
-        clipboardRecognizeText, calculator, calculatorRates, dictionary, emoji, emojiSkinTone, files, filesScopes, filesIgnored,
+        clipboardRecognizeText, calculator, calculatorRates, dictionary, translate, emoji, emojiSkinTone, files, filesScopes, filesIgnored,
         filesInLauncher, uninstaller, menus, selection, snippets, dictation, dictationKey, dictationMicrophone, dictationModel, dictationLanguage, dictationKeep, dictationDays, dictationSound, dictationTidy, dictationWords, rewind, rewindRoom, rewindIgnored, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
         quitOnClose, quitOnCloseExceptions, windowManagement, windowGap, greenButton, focusFollowsMouse, focusFollowsMouseDelay,
         focusFollowsMouseRaise, scroll, scrollVertical, scrollHorizontal, mouseAcceleration, screenshot, screenshotQuality,

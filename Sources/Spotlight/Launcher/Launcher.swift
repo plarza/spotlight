@@ -42,6 +42,8 @@ final class Launcher: Feature {
         Command(id: "launcher.define", title: "Define word", group: "Launcher", symbol: "character.book.closed",
                 keywords: ["dictionary", "meaning", "definition", "thesaurus"], setting: Pref.dictionary, needsAccessibility: false,
                 run: { shared.open(query: "define ") }),
+        Command(id: "launcher.translate", title: "Translate", group: "Launcher", symbol: "character.bubble",
+                keywords: ["translation", "language"], setting: Pref.translate, needsAccessibility: false, run: { shared.open(query: "translate ") }),
         Command(id: "launcher.uninstall", title: "Uninstall app", group: "Launcher", symbol: "trash",
                 keywords: ["remove", "delete app", "cleaner", "appcleaner"], setting: Pref.uninstaller, needsAccessibility: false,
                 run: { shared.open(query: "uninstall ") }),
@@ -64,6 +66,7 @@ final class Launcher: Feature {
         if Pref.dictionary.value { Task(priority: .utility) { await Definitions.look(up: ["word"], suggesting: nil) } }
         // Light and dark have icons of their own: drawn as it changes, not as the launcher next opens.
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { _ in Icons.refresh() }
+        if Pref.translate.value { Task(priority: .utility) { await Translator.learn() } }
         EmojiCatalog.warm()
         Memory.giveBack(after: 16)
         Rates.shared.refreshIfNeeded()

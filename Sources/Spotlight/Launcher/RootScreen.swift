@@ -100,6 +100,13 @@ final class RootScreen: Screen {
         let clips = Pref.clipboard.value ? Intents.stripped(query, prefixes: Self.clipPrefixes, suffixes: []) : nil
         let unknown = words.filter { Definitions.known($0) == nil }
         let faces = Pref.emoji.value ? Intents.stripped(query, prefixes: [":", "emoji ", "emojis "], suffixes: [" emoji"]).flatMap(\.nonEmpty) : nil
+        if Pref.translate.value { Translator.wake(for: query) }
+        if let wish = Pref.translate.value ? Translator.wish(query) : nil {
+            // Not for every letter of what follows "finnish for".
+            guard (try? await Task.sleep(for: .milliseconds(64))) != nil, let made = await Translator.answer(wish), !Task.isCancelled else { return nil }
+            translated = (wish, made)
+            return sections(query)
+        }
         guard !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
         async let emoji = faces == nil ? nil : EmojiCatalog.search(faces!, limit: 8)
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
@@ -125,9 +132,13 @@ final class RootScreen: Screen {
     func isSettled(for raw: String, _ results: [ResultSection]) -> Bool {
         let query = raw.trimmed
         if Pref.dictionary.value, let word = Definitions.intent(query), Definitions.known(word) == nil { return false }
+        if Pref.translate.value, let wish = Translator.wish(query) { return Translator.known(wish) != nil }
         if filesWanted(query)?.first == true { return false }
         return results.lazy.flatMap(\.items).first.map { !$0.id.hasPrefix("fallback:") } ?? false
     }
+
+    /// The last thing translated, also where it couldn't be.
+    private var translated: (wish: Translator.Wish, answer: Translator.Answer)?
 
     private static let clipPrefixes = ["clip ", "clipboard ", "copied ", "pasteboard ", "paste "]
 
@@ -161,6 +172,9 @@ final class RootScreen: Screen {
         // Answers worked out from the text.
         if Pref.calculator.value, let result = Calculator.evaluate(query) { answers.append(Items.calculation(result)) }
         if let color = ColorValue.parse(query) { answers.append(Items.color(color)) }
+        if Pref.translate.value, let wish = Translator.wish(query) {
+            answers.append(Items.translation(wish, Translator.known(wish) ?? (translated?.wish == wish ? translated?.answer : nil)))
+        }
         var definedWord: String?
         if Pref.dictionary.value, let word = Definitions.intent(query) {
             definedWord = word

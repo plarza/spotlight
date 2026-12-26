@@ -33,6 +33,19 @@ enum DictationCheck {
         }
     }
 
+    /// The pill in the middle of a sentence.
+    static func still(_ text: String) -> NSBitmapImageRep? {
+        let microphone = Microphone(), pill = Pill(), panel = OverlayPanel { PillView(model: pill.model) }
+        panel.setFrame(NSRect(origin: Unseen.origin, size: Pill.size), display: false)
+        Unseen.open(panel)
+        microphone.pretend((0..<32_000).map { n in let t = Float(n) / 16_000; return sin(t * 900) * abs(sin(t * 9) * sin(t * 2.3)) * 0.4 }[...])
+        pill.model.microphone = microphone; pill.model.isShown = true
+        for _ in 0..<2 { pill.model.words.hear(text + ".") }
+        for _ in 0..<48 { RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 64)); panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush() }
+        defer { panel.orderOut(nil) }
+        return Unseen.picture(of: panel)
+    }
+
     /// Each model fetched, chosen, given a file to read, and deleted again, through what the launcher's buttons do.
     static func models(_ ids: [String], _ path: String) {
         guard let samples = CLI.wait({ await Transcripts.samples(URL(fileURLWithPath: path)) }) else { return }

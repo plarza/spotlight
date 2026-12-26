@@ -212,11 +212,14 @@ enum Items {
         /// The browser links open in. Asked once a minute at most: asking
         /// Launch Services every keystroke adds up.
         static var browser: String {
+            if isPlain { return "/System/Cryptexes/App/System/Applications/Safari.app" }
             if let cached = cachedBrowser, Date().timeIntervalSince(cached.at) < 60 { return cached.path }
             let path = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://apple.com")!)?.path ?? "/Applications/Safari.app"
             cachedBrowser = (path, Date())
             return path
         }
+        /// Safari in place of the browser chosen, for the README's pictures.
+        static var isPlain = false
         private static var cachedBrowser: (path: String, at: Date)?
     }
 
@@ -255,6 +258,28 @@ enum Items {
             LauncherAction("Copy definition", symbol: "doc.on.doc", key: .command(kVK_Return)) { Paste.copy(page.plain); return .close },
             LauncherAction("Open in Dictionary", symbol: "book", key: .command(kVK_ANSI_D)) { Definitions.openInDictionary(page.word); return .close },
         ], learns: false, rich: close ? nil : DefinitionRow(page: page), preview: .definition(page))
+    }
+
+    /// `answer`: nil while it is being translated.
+    static func translation(_ wish: Translator.Wish, _ answer: Translator.Answer?) -> Item {
+        let id = "answer:translate"
+        switch answer {
+        case .text(let text, let from):
+            var item = Item(id: id, title: text, actions: [
+                LauncherAction("Copy translation", symbol: "doc.on.doc") { Paste.copy(text); return .close },
+                LauncherAction("Paste translation", symbol: "doc.on.clipboard", key: .command(kVK_Return)) { Paste.text(text); return .close },
+                LauncherAction("Say it", symbol: "speaker.wave.2", key: .command(kVK_ANSI_S)) { Voice.say(text, in: wish.to); return .stay },
+                LauncherAction("Copy original", symbol: "text.quote", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(wish.text); return .close },
+            ], learns: false, rich: TranslationRow(text: text, asked: wish.text, from: from, to: wish.to))
+            item.drag = .text(text)
+            return item
+        case .missing:
+            return Item(id: id, title: "\(Translator.name(wish.to)) isn’t downloaded", subtitle: "Add it under Translation Languages in System Settings", icon: .tile("character.bubble", .systemBlue), actions: [LauncherAction("Open Language & Region", symbol: "gearshape") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension")!); return .close
+            }], learns: false)
+        case .failed: return note("Couldn’t translate “\(wish.text)”", symbol: "character.bubble")
+        case nil: return Item(id: id, title: "Translating…", actions: [], learns: false, rich: TranslationRow(text: nil, asked: wish.text, from: nil, to: wish.to))
+        }
     }
 
     // MARK: Emoji, clips and files

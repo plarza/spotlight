@@ -222,6 +222,8 @@ enum Settings {
         flag("calculator.rates", "Live exchange rates", "Updated every 6 hours", "dollarsign.arrow.circlepath", .tools, Pref.calculatorRates, "currency", "crypto")
         flag("dictionary", "Dictionary", "Type “define” and a word", "character.book.closed", .tools, Pref.dictionary)
         keys("launcher.define", .tools)
+        flag("translate", "Translation", "Type “good morning in Finnish”", "character.bubble", .tools, Pref.translate, "translate", "language")
+        keys("launcher.translate", .tools)
 
         flag("emoji", "Emoji and symbols", "", "face.smiling", .emoji, Pref.emoji)
         keys("launcher.emoji", .emoji)

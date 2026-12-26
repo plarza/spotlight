@@ -1,7 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 import NaturalLanguage
-import Translation
 
 /// What can be said of, and done with, the text selected in the app in front. Typing makes it an ordinary search.
 final class SelectionScreen: Screen {
@@ -9,7 +8,7 @@ final class SelectionScreen: Screen {
     let symbol = "text.cursor"
     let text: String
     var placeholder: String { let line = text.split(whereSeparator: \.isNewline).joined(separator: " "); return "“" + (line.count > 40 ? line.prefix(40) + "…" : line) + "”" }
-    private var translated: (text: String, language: String)?
+    private var translated: Translator.Answer?
     private var defined = false
 
     init(_ text: String) { self.text = text }
@@ -40,12 +39,9 @@ final class SelectionScreen: Screen {
             }
         }
         if short, let color = ColorValue.parse(text) { answers.append(Items.color(color)) }
-        if let translated {
-            var item = Item(id: "selection:translated", title: translated.text, subtitle: "From \(translated.language)", icon: .tile("character.bubble", .systemBlue), actions: [
-                LauncherAction("Copy", symbol: "doc.on.doc") { Paste.copy(translated.text); return .close },
-                replace(with: translated.text),
-            ], learns: false)
-            item.isProse = true; item.drag = .text(translated.text)
+        if let translated, case .text(let made, _) = translated {
+            var item = Items.translation(Translator.Wish(text: text.split(whereSeparator: \.isNewline).joined(separator: " "), to: Translator.own), translated)
+            item.actions.insert(replace(with: made), at: 1)
             answers.append(item)
         }
         if Pref.dictionary.value, text.count < 40, text.split(separator: " ").count <= 3, case let page?? = Definitions.known(text) { answers.append(Items.definition(page)) }
@@ -76,7 +72,7 @@ final class SelectionScreen: Screen {
             guard !Task.isCancelled else { return nil }
             partly(results(for: query, filter: filter))
         }
-        if translated == nil, let (made, language) = await Self.translate(text) { translated = (made, language) }
+        if translated == nil, Pref.translate.value, Self.isForeign(text) { translated = await Translator.answer(Translator.Wish(text: text, to: Translator.own)) }
         return Task.isCancelled ? nil : results(for: query, filter: filter)
     }
 
@@ -149,17 +145,12 @@ final class SelectionScreen: Screen {
         NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: Items.Apps.calendar), configuration: NSWorkspace.OpenConfiguration())
     }
 
-    /// Into his language, on this Mac, if it is in another and macOS has both.
-    private nonisolated static func translate(_ text: String) async -> (String, String)? {
-        guard text.count >= 3 else { return nil }
+    /// Plainly in another language than this Mac's.
+    private static func isForeign(_ text: String) -> Bool {
+        guard text.count >= 3 else { return false }
         let guess = NLLanguageRecognizer()
         guess.processString(String(text.prefix(1024)))
-        guard let (from, sure) = guess.languageHypotheses(withMaximum: 1).first, sure > 0.75, let own = Locale.preferredLanguages.first.map({ Locale.Language(identifier: $0) }),
-              from.rawValue.prefix(2) != (own.languageCode?.identifier ?? "en").prefix(2) else { return nil }
-        let source = Locale.Language(identifier: from.rawValue)
-        guard await LanguageAvailability().status(from: source, to: own) == .installed else { return nil }
-        let session = TranslationSession(installedSource: source, target: own)
-        guard let made = try? await session.translate(String(text.prefix(2048))) else { return nil }
-        return (made.targetText, Locale.current.localizedString(forLanguageCode: from.rawValue) ?? from.rawValue)
+        guard let (from, sure) = guess.languageHypotheses(withMaximum: 1).first, sure > 0.75 else { return false }
+        return from.rawValue.prefix(2) != Translator.own.prefix(2)
     }
 }

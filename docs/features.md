@@ -15,6 +15,7 @@ what you type for what it means before matching names:
 | `days until christmas`, `today + 3 weeks`, `friday 5pm`, `1700000000` | dates and timestamps |
 | `100 usd to yen * 10`, `(christmas - today) in weeks`, `3pm london in tokyo + 2h`, `0xff in binary * 2` | any of these chained: every answer is a value the next operation takes, and what follows a conversion works on what it gave |
 | `define serendipity`, `ephemeral meaning`, `define serindipity` | the definition, spelling forgiven |
+| `good morning in finnish`, `translate ich bin müde`, `how do you say thank you in swedish` | the translation, made on the Mac |
 | `#ff5733`, `rgb(10, 20, 30)` | the color in every notation |
 | `quit safari`, `force quit zoom`, `restart finder`, `uninstall spotify` | the app, acted on |
 | `quit slack, zoom and discord`, `quit all except safari`, `hide others` | several apps at once |
@@ -28,7 +29,7 @@ what you type for what it means before matching names:
 What you pick for what you type is learned and ranked higher next time,
 though never above an exact name. The pointer selects what it moves onto;
 ⌘↑ and ⌘↓ go to the first and last. Esc goes back a screen to where you
-left it. ⌘K lists every action for the selection, ⇧⌘A sets an alias, ⇧⌘K a
+left it. A right click on a result, or ⌘K, lists its actions, ⇧⌘A sets an alias, ⇧⌘K a
 global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an entry.
 
 | Search tool | What it does |
@@ -64,7 +65,9 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | Area screenshot (⇧⌘S) | Saved as WebP in the macOS screenshot folder and copied. |
 | Capture text (⇧⌘2) | Drag over text anywhere on screen; it is read on the Mac and copied. |
 | Rewind | Off until you turn it on. Everything that was in the window in front, searched by what it said or what it was about, shown as it looked with the words marked, and ↩ opens the page or file again. It looks every other second while you work and reads only what changed. It stays on this Mac, in the room you give it (8 GB unless you change it): the oldest pictures go first, the words stay longest. Never password managers, password fields or private windows, nor the apps you name. Forgetting writes over the pictures. |
-| Dictation (hold 🌐) | Talk, let go, and the words are at the cursor. Tapped twice it listens without being held; Esc drops it. Read on this Mac by Parakeet; nothing is sent or kept. Leaves out um and uh, and learns the names you give it. English. |
+| Dictation (hold 🌐) | Talk, let go, and the words are at the cursor. Tapped twice it listens without being held; Esc drops it. It all happens on the Mac. Leaves out um and uh in English, and learns the names you give it. |
+| Speech models | Parakeet Unified English to start with, and 84 others to download and switch between: Whisper, Cohere Transcribe, Qwen3-ASR, Voxtral, Canary and more. |
+| Transcription history | What you dictated, searchable, kept up to the number or age you set. The recordings are kept only if you ask for it, to play back or to read again with another model. |
 | Pick color | An eyedropper; the color is copied as HEX, RGB or HSL. |
 | Keep awake | Until off, for a while, or until a time; the menu bar icon becomes a cup. |
 | Invert mouse scrolling | Reverses the mouse wheel; the trackpad is left alone. |

@@ -9,6 +9,8 @@ struct LauncherView: View {
 
     @Environment(\.colorScheme) private var scheme
 
+    /// Set for the README's pictures.
+    static var isPicture = false
     static let width: CGFloat = 680
     static let sidebar: CGFloat = 184
     static let radius: CGFloat = LauncherModel.fieldHeight / 2
@@ -45,7 +47,7 @@ struct LauncherView: View {
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         // Glass alone lets a busy wallpaper through to the small text and the highlight.
         .background(Color(white: scheme == .dark ? 0.26 : 0.93).opacity(0.55), in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))  // aza: glass over any wallpaper, measured for the panel
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+        .modifier(PanelGlass())
         .padding(LauncherModel.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -116,6 +118,14 @@ struct LauncherView: View {
     }
 }
 
+/// The panel's glass. Drawn into a picture there is none, and what lies on it would come out black: a plain ground stands in.
+private struct PanelGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: LauncherView.radius, style: .continuous)
+        if LauncherView.isPicture { content.background(Color(white: 0.15), in: shape) } else { content.glassEffect(.regular, in: shape) }  // aza: the README's pictures are dark
+    }
+}
+
 /// The height of what is under the field, on its way from one to another.
 private struct PanelHeight: ViewModifier, Animatable {
     var height: CGFloat
@@ -130,9 +140,13 @@ private struct ActionsButton: View {
 
     var body: some View {
         if model.showsResults, (model.selected?.actions.count ?? 0) > 1 {
-            Button("Actions", systemImage: "ellipsis") { model.showActions() }
-                .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.extraLarge)
-                .help("Actions (⌘K)")
+            if LauncherView.isPicture {
+                Image(systemName: "ellipsis").frame(width: 28, height: 28).background(Color.primary.opacity(0.125), in: .circle)
+            } else {
+                Button("Actions", systemImage: "ellipsis") { model.showActions() }
+                    .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.extraLarge)
+                    .help("Actions (⌘K)")
+            }
         }
     }
 }
