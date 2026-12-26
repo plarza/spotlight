@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 [ "${1:-}" != latest ] || mv .deps/lock.new deps.lock
 # The speech engine, built once at its commit into one library: C++, on the graphics chip.
 speech=$(sed -n 's/^transcribe //p' deps.lock)
-# transcribe.patch is our faster decoder: the stored 8-bit weights as they are, on the fast cores.
+# transcribe.patch is our faster engine: the words from the stored 8-bit weights on the fast cores, and the sound on better-fitting graphics kernels.
 built="$speech $(shasum -a 256 < transcribe.patch | cut -c1-16)"
 if [ "$(cat .deps/transcribe/.rev 2>/dev/null || true)" != "$built" ] || [ ! -f Resources/default.metallib ]; then
   rm -rf .deps/transcribe .deps/transcribe.src; git clone -q --filter=blob:none https://github.com/anomalyco/transcribe.cpp .deps/transcribe.src
