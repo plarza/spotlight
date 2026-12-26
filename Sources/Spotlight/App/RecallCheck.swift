@@ -47,10 +47,12 @@ enum RecallCheck {
         (Pref.files.value, Pref.recall.value, Pref.clipboard.value, Pref.rewind.value) = (true, true, false, false)
         FileIndex.shared.open(Scope(folders: [place.path] + folders, ignored: Pref.filesIgnored.value), in: index)
         CLI.wait(upTo: 20) { FileIndex.shared.isSearchable }
-        let all = CLI.wait { await FileIndex.shared.documents() }
-        print("\(all.count) files: " + Recall.Source.allCases.map { one in "\(one) \(all.count { $0.source == one })" }.joined(separator: ", "))
+        let listing = CACurrentMediaTime(), all = CLI.wait { await FileIndex.shared.documents() }
+        print("listed in \(Int((CACurrentMediaTime() - listing) * 1000)) ms: \(all.count) files: " + Recall.Source.allCases.map { one in "\(one) \(all.count { $0.source == one })" }.joined(separator: ", "))
         let from = CACurrentMediaTime()
         func since(_ at: Double) -> String { String(format: "%.1f s", CACurrentMediaTime() - at) }
+        // `only`: how long the listing takes, on more files than can be read here.
+        if folders.last == "only" { return }
         RecallFeature.shared.start()
         var times: [Double] = []
         CLI.wait(upTo: 24) {

@@ -235,19 +235,25 @@ public final class FilesIndex: Sendable {
         shared.read { names, _ in (0..<UInt32(names.total)).filter { names.flag($0) & Files.Names.gone == 0 }.map { names.path($0) } }
     }
 
-    /// The files whose names end like this, with when they changed; not those in folders made by tools.
-    public func files(ending: Set<String>) -> [(path: String, modified: Date)] {
-        let roots = scope.folders.map { ($0 as NSString).expandingTildeInPath }, longest = ending.map(\.utf8.count).max() ?? 0
-        return shared.read { names, _ in
-            (0..<UInt32(names.total)).compactMap { n in
-                guard names.flag(n) & Files.Names.gone == 0 else { return nil }
-                let name = names.name(n)
-                guard let dot = name.lastIndex(of: 46), dot > 0, name.count - dot - 1 <= longest, ending.contains(String(decoding: name[(dot + 1)...], as: UTF8.self).lowercased()) else { return nil }
-                let path = names.path(n), root = roots.first { path.hasPrefix($0 + "/") }?.utf8.count ?? 0
-                guard !path.utf8.dropFirst(root).split(separator: 47).dropLast().contains(where: { TextKinds.made.contains(String(decoding: $0, as: UTF8.self)) }) else { return nil }
-                return (path, Date(timeIntervalSince1970: Double(names.time(n)) * 60))
+    /// The files whose names end in one of these, for each lot of endings, with when they changed; not those in folders
+    /// made by tools. Goes through all the names, but on a copy, so no search waits for it, and works a folder's path out once.
+    public func files(ending lots: [Set<String>]) -> [[(path: String, modified: Date)]] {
+        let roots = scope.folders.map { ($0 as NSString).expandingTildeInPath }, names = shared.read { names, _ in names }
+        var wanted: [UInt64: Int] = [:], folders: [UInt32: String?] = [:], out = [[(path: String, modified: Date)]](repeating: [], count: lots.count)
+        for (n, lot) in lots.enumerated() { for ending in lot { wanted[Files.Names.ending(ending)] = n } }
+        wanted[0] = nil
+        for n in 0..<UInt32(names.total) {
+            guard names.flag(n) & (Files.Names.gone | Files.Names.folder) == 0, let lot = wanted[names.ending(n)] else { continue }
+            let parent = names.parent(n)
+            guard parent != Files.Names.none else { continue }
+            if folders[parent] == nil {
+                let path = names.path(names.folders[Int(parent)].entry), root = roots.first { path == $0 || path.hasPrefix($0 + "/") }?.utf8.count ?? 0
+                folders[parent] = .some(path.utf8.dropFirst(root).split(separator: 47).contains { TextKinds.made.contains(String(decoding: $0, as: UTF8.self)) } ? nil : path)
             }
+            guard let folder = folders[parent]! else { continue }
+            out[lot].append((folder + "/" + String(decoding: names.name(n), as: UTF8.self), Date(timeIntervalSince1970: Double(names.time(n)) * 60)))
         }
+        return out
     }
 
     // MARK: Reading the disk (on `work`)

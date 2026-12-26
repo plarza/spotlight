@@ -378,8 +378,8 @@ extension FileIndex {
 
     /// Documents, then code, then pictures, the newest of each first.
     func documents() async -> [Recall.Thing] {
-        async let a = paths(Self.prose), b = paths(FilesIndex.pictures), c = paths(Self.code)
-        return await Self.things([(.file, a), (.code, c), (.picture, b)])
+        let found = await paths([Self.prose, Self.code, FilesIndex.pictures])
+        return await Self.things([(.file, found[0]), (.code, found[1]), (.picture, found[2])])
     }
     @concurrent private nonisolated static func things(_ all: [(Recall.Source, [(path: String, modified: Date)])]) async -> [Recall.Thing] {
         all.flatMap { source, files in files.sorted { $0.modified > $1.modified }.prefix(1 << 16).map { thing($0.path, source, Int($0.modified.timeIntervalSince1970) / 60) } }

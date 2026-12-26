@@ -84,6 +84,26 @@ struct Names {
         return Array(UnsafeBufferPointer(start: map.text + Int(map.starts[Int(i)]), count: Int(map.starts[Int(i) + 1] - map.starts[Int(i)]) - 1))
     }
 
+    /// What stands after the last dot of a name, in small letters, in one number; 0 if there is nothing or more than eight.
+    func ending(_ i: UInt32) -> UInt64 {
+        func pack(_ name: UnsafeBufferPointer<UInt8>) -> UInt64 {
+            var out: UInt64 = 0, n = name.count - 1, shift: UInt64 = 0
+            while n > 0, shift <= 64 {
+                let c = name[n]
+                if c == 46 { return out }
+                if shift == 64 { return 0 }
+                out |= UInt64(c >= 65 && c <= 90 ? c + 32 : c) << shift; shift += 8; n -= 1
+            }
+            return 0
+        }
+        let n = saved
+        guard Int(i) < n else { return name(i).withUnsafeBufferPointer(pack) }
+        let map = map!
+        if map.flags[Int(i)] & Self.foreign != 0, let own = map.foreign(i) { return pack(own) }
+        return pack(UnsafeBufferPointer(start: map.text + Int(map.starts[Int(i)]), count: Int(map.starts[Int(i) + 1] - map.starts[Int(i)]) - 1))
+    }
+    static func ending(_ text: String) -> UInt64 { text.utf8.count > 8 ? 0 : text.utf8.reduce(0) { $0 << 8 | UInt64($1) } }
+
     /// Compares an entry's written name with bytes, as the folder is sorted.
     private func compare(_ i: UInt32, _ name: UnsafeBufferPointer<UInt8>) -> Int32 {
         func order(_ own: UnsafeBufferPointer<UInt8>) -> Int32 {
