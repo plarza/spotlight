@@ -61,19 +61,20 @@ final class Launcher: Feature {
         EmojiCatalog.warm()
         Rates.shared.refreshIfNeeded()
         _ = panel  // Built now: the first render of a SwiftUI panel is slow.
-        // The settings too, once the launch itself is over.
-        Task { try? await Task.sleep(for: .seconds(4)); SettingsPanel.ready() }
         model.onClose = { [weak self] in self?.close() }
         model.onResize = { [weak self] in self?.fit() }
         model.onShowActions = { [weak self] in self?.showActionsMenu() }
     }
     private var isSetUp = false
 
-    /// Spotlight's settings page: all of it, or at one section.
+    /// Spotlight's settings: all of them, or one section's.
     func openSettings(_ section: SettingsSection? = nil) {
         setUp()
-        close()
-        SettingsPanel.show(section)
+        let screen: Screen = section.map { SettingsSectionScreen(section: $0) } ?? SettingsScreen()
+        if panel.isVisible { return model.push(screen) }
+        // Esc goes back to the search.
+        model.reset(to: [RootScreen.shared, screen])
+        show()
     }
 
     func stop() { close() }

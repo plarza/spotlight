@@ -63,5 +63,5 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | Keep awake | Until off, for a while, or until a time; the menu bar icon becomes a cup. |
 | Invert mouse scrolling | Reverses the mouse wheel; the trackpad is left alone. |
 | Disable mouse acceleration | For mice only. |
-| Settings (⌘,) | A window the size and in the place of the launcher, by keyboard alone if you like: type to search, ↑ ↓ from row to row, ↩ or Space does what a click does, ← → change a value or go into a page and back, ⇥ the next group, ⌘1–9 one of the first nine (hold ⌘ to see them), ⌘⌫ takes a shortcut away, Esc goes back and then closes. |
+| Settings (⌘,) | A screen of the launcher like any other: every setting by section, ⇥ for the next section, type to search, ↩ to change it, Esc to go back. |
 | Settings backup | Every setting, shortcut, alias and favorite in one file. |

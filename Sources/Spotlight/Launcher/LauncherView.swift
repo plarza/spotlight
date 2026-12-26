@@ -188,6 +188,7 @@ private struct Chips: View {
     let filters: [String]
 
     var body: some View {
+        ScrollViewReader { list in
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(filters, id: \.self) { filter in
@@ -208,6 +209,9 @@ private struct Chips: View {
             .padding(.horizontal, 16)
         }
         .scrollIndicators(.never)
+        // ⇥ goes on past the edge: the chosen one is always seen.
+        .onChange(of: model.filter) { move(.quick) { list.scrollTo(model.filter ?? filters.first, anchor: .center) } }
+        }
         .frame(height: LauncherModel.chipsHeight)
     }
 }

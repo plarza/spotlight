@@ -456,7 +456,7 @@ import SwiftUI
             pop()
             return true
         case kVK_ANSI_Comma where flags == .command:
-            Launcher.shared.openSettings()
+            if !(screen is SettingsScreen) { push(SettingsScreen()) }
             return true
         case kVK_ANSI_W where flags == .command:
             onClose()

@@ -44,10 +44,6 @@ enum Bench {
             }
             return
         }
-        if let flag = CommandLine.arguments.firstIndex(of: "--settings-page") {
-            return settingsPage(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
-        }
-        if CommandLine.arguments.contains("--settings-lag") { settingsLag(); exit(0) }
         if let flag = CommandLine.arguments.firstIndex(of: "--motion") {
             motion(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
@@ -426,95 +422,6 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
         }
         report("footprint_mb", footprintMB())
         panel.orderOut(nil)
-    }
-
-    /// The settings page drawn into files, its window never shown: a window with a title could be moved onto a display.
-    private static func settingsPage(into folder: URL) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        CLI.wait { await Icons.prepare(["/System/Applications/Calculator.app"]) }
-        let window = SettingsPanel.make()
-        func shot(_ name: String, _ path: [String] = [], width: CGFloat = SettingsPanel.size.width, dark: Bool = false) {
-            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            window.setContentSize(NSSize(width: width, height: SettingsPanel.size.height))
-            SettingsPanel.place.path = path
-            RunLoop.main.run(until: Date().addingTimeInterval(1))
-            guard let rep = Unseen.picture(of: window) else { return }
-            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
-        }
-        shot("top"); shot("dock", ["Dock"]); shot("clipboard", ["Clipboard"], dark: true); shot("shortcuts", ["Window layout", "Layout shortcuts"]); shot("never", ["Clipboard", "Never keep from"]); shot("scopes", ["File search", "Search in"]); shot("aliases", ["Launcher", "Aliases"]); shot("narrow", width: 512); shot("wide", width: 896)
-    }
-
-    /// What the settings page holds the main thread for: opening, each step of a scroll, a switch, a page, a search.
-    /// In the processor's time, not the clock's: the same on a busy Mac.
-    private static func settingsLag() {
-        func time(_ work: () -> Void) -> Double {
-            let from = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            work()
-            return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - from) / 1e6
-        }
-        CLI.loadCatalogs()
-        report("settings.groups_ms", median((0..<16).map { _ in time { _ = Settings.groups } }))
-        var window: NSWindow!
-        func settle(_ seconds: Double = 0.5) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
-        func frame() { RunLoop.main.run(mode: .default, before: Date()); window.contentView?.layoutSubtreeIfNeeded(); window.displayIfNeeded(); CATransaction.flush() }
-        report("settings.open.first_ms", time { window = SettingsPanel.make(); Unseen.open(window); frame() })
-        settle(1)
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            let view = window.standardWindowButton(button)
-            print("NOTE | button \(button.rawValue) \(view.map { "\($0.convert($0.bounds, to: nil)) hidden \($0.isHiddenOrHasHiddenAncestor)" } ?? "none") in \(window.frame.size), \(view.flatMap { v in window.contentView?.superview?.hitTest(v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)) } === view ? "on top" : "COVERED")")
-        }
-        /// What a frame costs while something moves. Off every display nothing paces the frames: they follow one another
-        /// without a pause, so what a movement takes in all says nothing, and what each of its frames takes does.
-        func moving(_ name: String, _ work: () -> Void) {
-            var frames = 0
-            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in frames += 1 }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-            let took = time { work(); settle(1) }
-            CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-            report("settings.\(name).each_frame_ms", took / Double(max(frames, 1))); report("settings.\(name).frames", Double(frames))
-        }
-        func scrollers(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollers) }
-        guard let list = scrollers(window.contentView!).max(by: { $0.frame.width < $1.frame.width }) else { return print("NOTE | nothing scrolls") }
-        var steps: [Double] = []
-        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
-        for n in 0..<256 {
-            steps.append(time { list.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(n % 128) * 24)); list.reflectScrolledClipView(list.contentView); frame() })
-        }
-        report("settings.scroll.median_ms", median(steps)); report("settings.scroll.p95_ms", percentile(steps, 0.95)); report("settings.scroll.worst_ms", steps.max()!)
-        // Within one group: nothing beside the page moves.
-        steps = (0..<128).map { n in time { list.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(n % 16) * 8)); list.reflectScrolledClipView(list.contentView); frame() } }
-        report("settings.scroll.within_ms", median(steps))
-        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
-        settle()
-        var flips: [Double] = []
-        for _ in 0..<8 { flips.append(time { Pref.launcherShowRecent.value.toggle(); frame(); settle(0.5) }) }
-        report("settings.switch.until_still_ms", median(flips))
-        for (name, path) in [("section", ["Dock"]), ("page", ["Window layout", "Layout shortcuts"]), ("section.back", ["Launcher"])] {
-            moving(name) { SettingsPanel.place.path = path; frame() }
-        }
-        func press(_ key: Int, _ flags: NSEvent.ModifierFlags = [], _ letters: String = "") {
-            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                             characters: letters, charactersIgnoringModifiers: letters, isARepeat: false, keyCode: UInt16(key)).map(NSApp.sendEvent)
-        }
-        report("settings.key.group.at_once_ms", time { press(kVK_ANSI_9, .command, "9"); frame() })
-        moving("key.group") {}
-        press(kVK_ANSI_1, .command, "1"); settle(1)
-        var downs: [Double] = []
-        for _ in 0..<32 { downs.append(time { press(kVK_DownArrow); frame() }) }
-        report("settings.key.down.median_ms", median(downs)); report("settings.key.down.worst_ms", downs.max()!)
-        press(kVK_ANSI_1, .command, "1"); settle(1); for _ in 0..<6 { press(kVK_DownArrow) }; settle()
-        report("settings.key.into_page.at_once_ms", time { press(kVK_RightArrow); frame() })
-        moving("key.into_page") {}
-        report("settings.key.back.at_once_ms", time { press(kVK_LeftArrow); frame() })
-        moving("key.back") {}
-        var still: [Double] = [], ticks: [Double] = []
-        for _ in 0..<64 { still.append(time { frame() }) }
-        report("settings.frame.still_ms", median(still))
-        // Every file made or deleted on the Mac changes the index's count: one row of the page says it.
-        for n in 0..<64 { ticks.append(time { FileIndex.shared.pretend(100_000 + n); frame() }) }
-        report("settings.frame.file_changed_ms", median(ticks))
-        report("settings.idle_second_ms", time { settle(1) })
-        window.orderOut(nil)
     }
 
     /// Pictures of every frame of what moves, off every display, and what jumped: `<folder>/<name>/000.png`…

@@ -64,9 +64,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Dock.recover()
         MouseAcceleration.recover()
 
-        // Spotlight's own shortcuts would otherwise fire instead of being recorded.
-        KeyShortcut.recording = { Hotkeys.shared.isPaused = $0 }
-
         // Elements an app hands back (its windows, their buttons) do not
         // inherit the app element's timeout: without this, one question to a
         // busy app can hold Spotlight up for the system's default of six seconds.

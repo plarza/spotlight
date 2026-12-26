@@ -24,7 +24,17 @@ import PDFKit
         }
     }
 
-    private(set) var state = State.off
+    private(set) var state = State.off { didSet { show() } }
+    /// `state` for a list on screen: `state` changes with every file made or deleted on the Mac, this once a second.
+    private(set) var shown = State.off
+    @ObservationIgnored private var showing: Task<Void, Never>?
+
+    private func show() {
+        guard showing == nil, shown != state else { return }
+        shown = state
+        showing = Task { [weak self] in try? await Task.sleep(for: .seconds(1)); self?.showing = nil; self?.show() }
+    }
+
     /// Whether there are names to search, also while they are read again. Apart from `state`, which changes with every
     /// file: a search open on screen isn't done again for that.
     private(set) var isSearchable = false
@@ -35,9 +45,6 @@ import PDFKit
     @ObservationIgnored private var scope: Scope?
 
     private static var wanted: Scope { Scope(folders: Pref.filesScopes.value, ignored: Pref.filesIgnored.value) }
-
-    /// For a test copy: the count of files as it changes while others are made and deleted.
-    func pretend(_ files: Int) { if !Store.isInstalled { state = .ready(files) } }
 
     func start() {
         guard Permissions.hasFullDiskAccess else {

@@ -5,7 +5,7 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One of Spotlight's settings: what AzaUI's page shows, and what the launcher adds to find and change it there too.
+/// One of Spotlight's settings, and what the launcher needs to find and change it.
 struct SettingEntry: Identifiable {
     let id: String
     let section: SettingsSection
@@ -18,16 +18,12 @@ struct SettingEntry: Identifiable {
     var after: Outcome = .refresh
     /// The key a shortcut had.
     var standard: Shortcut?
-    /// The page to put it on inside its section: "Shortcuts", so thirty of them don't stand between two others.
+    /// The screen it is on inside its section: "Layout shortcuts", so thirty of them don't stand between two others.
     var page: String?
     /// As it is now.
     let make: () -> Setting
-    /// AzaUI's page has it already: only for the launcher.
-    var isOnPage = true
-    /// Drawn by Spotlight on the page.
-    var drawn: (() -> Setting)?
-
-    var onPage: Setting { (drawn ?? make)() }
+    /// What its button says once it has asked first: for what can't be brought back.
+    var asks: (title: String, yes: String)?
 }
 
 /// Tells views that a setting changed, wherever it was changed: only those that show that one.
@@ -205,7 +201,7 @@ enum Settings {
         add("files.scopes", .files, screen: { FolderListScreen(Pref.filesScopes, title: "Search in") }) {
             .list("Search in", Pref.filesScopes.binding, prompt: "Add a folder", about: { path in
                 .init(name: path, picture: Image(nsImage: Icons.ready(path.expandingTilde) ?? NSWorkspace.shared.icon(for: .folder)))
-            }, pick: { await SettingsPanel.pick(folders: true).map(\.path.abbreviatingTilde) }).symbol("folder").detail("Folders the index covers")
+            }).symbol("folder").detail("Folders the index covers")
         }
         add("files.ignored", .files, screen: { StringListScreen(Pref.filesIgnored, title: "Skip", placeholder: "A folder name or ~/path") }) {
             .list("Skip", Pref.filesIgnored.binding, prompt: "A folder’s name or ~/path", clean: { $0.trimmed.nonEmpty })
@@ -279,16 +275,11 @@ enum Settings {
         flag("awake.display", "Keep the display on too", "Not just the Mac", "sun.max", .awake, Pref.keepAwakeDisplay)
 
         add("shortcuts", .shortcuts, screen: { ShortcutsScreen() }) {
-            var groups: [String] = []
-            for command in Commands.all where !groups.contains(command.group) { groups.append(command.group) }
-            return .page("All shortcuts", symbol: "command", value: count(Commands.all.filter { $0.shortcut != nil }.count, "shortcut")) {
-                groups.map { group in SettingGroup(group) { Commands.all.filter { $0.group == group }.compactMap { shortcut($0.id, .shortcuts)?.onPage.id("all." + $0.id) } } }
-            }.detail("Every command and its key")
+            .status("All shortcuts", symbol: "command", count(Commands.all.filter { $0.shortcut != nil }.count, "shortcut")).detail("Every command and its key")
         }
 
-        func standing(_ allowed: () -> Bool) -> String { _ = SettingsPanel.place.openings; return allowed() ? "Allowed" : "Not allowed" }
         func permission(_ id: String, _ title: String, _ detail: String, _ symbol: String, _ allowed: @escaping () -> Bool, _ ask: @escaping () -> Void) {
-            add(id, .permissions, after: .close) { .action(title, symbol: symbol, value: standing(allowed)) { ask() }.detail(detail) }
+            add(id, .permissions, after: .close) { .action(title, symbol: symbol, value: allowed() ? "Allowed" : "Not allowed") { ask() }.detail(detail) }
         }
         permission("permission.accessibility", "Accessibility", "Window features, pasting, replacing macOS shortcuts", "accessibility",
                    { Permissions.shared.accessibility }, { Permissions.shared.requestAccessibility() })
@@ -318,23 +309,13 @@ enum Settings {
             }.detail("Every setting, shortcut and alias, to a file in Downloads").words("backup", "save")
         }
         add("backup.import", .storage, screen: { ImportScreen() }) {
-            .action("Import settings", symbol: "square.and.arrow.down") {
-                guard let url = await SettingsPanel.pick(types: [.json]).first else { return }
-                if let wrong = Backup.importFile(url).problem { throw Problem(wrong) }
-            }.detail("From an exported file").words("backup", "restore")
+            .action("Import settings", symbol: "square.and.arrow.down") {}.detail("From an exported file").words("backup", "restore")
         }
         add("quit", .about, after: .close) { .action("Quit Spotlight", symbol: "power") { NSApp.terminate(nil) }.detail("Everything it holds is handed back") }
         add("version", .about) { .status("Version", symbol: "info.circle", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–").detail("Spotlight").words("about", "build", "update") }
-        list[list.count - 1].isOnPage = false
-        // A list has no name of its own among other rows: each stands behind one that says what it is.
-        for n in list.indices where ["launcher.aliases", "launcher.hidden", "clipboard.ignored", "files.scopes", "files.ignored", "quitOnClose.exceptions"].contains(list[n].id) {
-            let make = list[n].make
-            list[n].drawn = {
-                let setting = make()
-                return .page(setting.name, symbol: setting.symbolName, value: setting.valueText == "0" ? "None" : setting.valueText) {
-                    SettingGroup(note: setting.line) { setting; if setting.valueText == "0" { Setting.status("None yet") } }
-                }.detail(setting.line)
-            }
+        for n in list.indices {
+            if list[n].id == "launcher.reset" { list[n].asks = ("Forget what the launcher learned?", "Forget") }
+            if list[n].id == "clipboard.clear" { list[n].asks = ("Clear clipboard history? Pinned items stay", "Clear") }
         }
         return list
     }
@@ -380,40 +361,18 @@ enum Settings {
         .list(title, key.binding, prompt: "Add an app", about: { id in
             let app = AppListScreen.app(id)
             return .init(name: app.name, detail: app.path == nil ? "Not on this Mac" : nil, picture: app.path.flatMap(Icons.ready).map(Image.init(nsImage:)))
-        }, pick: { await SettingsPanel.pick(types: [.application], in: "/Applications").compactMap { Bundle(url: $0)?.bundleIdentifier } }).symbol(symbol).detail(detail)
+        }).symbol(symbol).detail(detail)
     }
 
-    private static func count(_ n: Int, _ noun: String) -> String { n == 0 ? "None" : "\(n) \(noun)\(n == 1 ? "" : "s")" }
+    fileprivate static func count(_ n: Int, _ noun: String) -> String { n == 0 ? "None" : "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
     private static var indexStatus: String {
-        switch FileIndex.shared.state {
+        switch FileIndex.shared.shown {
         case .off: "Off"
         case .needsAccess: "Needs full disk access"
         case .building(let n): n > 0 ? "\(n.formatted()) so far" : "Starting"
         case .ready(let n): "\(n.formatted()) files"
         }
-    }
-
-    // MARK: The page
-
-    /// The groups AzaUI's page shows, as they are now.
-    static var groups: [SettingGroup] {
-        SettingsSection.allCases.filter { $0 != .storage && $0 != .about }.compactMap { section in
-            guard let entries = bySection[section] else { return nil }
-            return SettingGroup(section.rawValue, symbol: section.look.symbol, value: state(section)) { rows(entries) }
-        }
-    }
-
-    /// The rows of a section; those of a page of their own behind one row, where the first of them stood.
-    static func rows(_ entries: [SettingEntry]) -> [Setting] {
-        var out: [Setting] = [], pages: Set<String> = []
-        for entry in entries where entry.isOnPage {
-            guard let page = entry.page else { out.append(entry.onPage); continue }
-            guard pages.insert(page).inserted else { continue }
-            let inside = entries.filter { $0.page == page }
-            out.append(.page(page, symbol: "command", value: "\(inside.count)") { SettingGroup { inside.map(\.onPage) } })
-        }
-        return out
     }
 
     /// On or off, for a section that is a feature.
@@ -448,19 +407,22 @@ enum Settings {
                     item.actions.append(LauncherAction("Restore \(standard.description)", symbol: "arrow.uturn.backward") { keys.wrappedValue = standard.keys; return .refresh })
                 }
             case .action(_, let run):
-                item.actions = [LauncherAction(setting.name, symbol: setting.symbolName ?? "arrow.right") {
+                let go: () -> Outcome = {
                     Task {
                         do { try await run(); if let says = entry.says { Toast.show(says, symbol: setting.symbolName) } } catch { Toast.show(error.localizedDescription, symbol: "exclamationmark.triangle") }
                         Launcher.shared.model.search()
                     }
                     return entry.after
+                }
+                item.actions = [LauncherAction(setting.name, symbol: setting.symbolName ?? "arrow.right") {
+                    guard let asks = entry.asks else { return go() }
+                    return .push(AskScreen(title: asks.title, yes: asks.yes, symbol: setting.symbolName ?? "questionmark") { _ = go() })
                 }]
             case .page:
                 break
             }
         }
-        // The page itself, where this setting stands.
-        item.actions.append(LauncherAction("Show in Settings", symbol: "gearshape", key: .command(kVK_ANSI_Comma)) { SettingsPanel.show(entry.section); return .close })
+        if inSearch { item.actions.append(LauncherAction("Show in Settings", symbol: "gearshape", key: .command(kVK_ANSI_Comma)) { .push(SettingsSectionScreen(section: entry.section)) }) }
         return item
     }
 
@@ -475,21 +437,17 @@ enum Settings {
 
 // MARK: Screens
 
-/// The settings: their sections, or every setting matching what is typed.
+/// Every setting under its section's name, or those matching what is typed. The chips are the sections.
 final class SettingsScreen: Screen {
     let title = "Settings"
     let placeholder = "Search Settings"
     let symbol = "gearshape"
+    let filters = ["All"] + SettingsSection.allCases.map(\.rawValue)
 
     func results(for query: String, filter: String?) -> [ResultSection] {
-        let typed = Fuzzy.Query(query)
-        guard !typed.isEmpty else { return [ResultSection(title: nil, items: SettingsSection.allCases.map(Settings.sectionItem))] }
-        let found = Settings.all.map { entry -> (SettingEntry, Double) in
-            let setting = entry.make()
-            let names = [setting.name, entry.section.rawValue + " " + setting.name, setting.line ?? ""] + setting.searchWords
-            return (entry, names.map { Fuzzy.score(typed, Fuzzy.Name($0)) }.max() ?? 0)
-        }.filter { $0.1 > 0.3 }.sorted { $0.1 > $1.1 }
-        return [ResultSection(title: nil, items: found.map { Settings.item($0.0, inSearch: true) })]
+        let section = filter.flatMap(SettingsSection.init)
+        if Fuzzy.Query(query).isEmpty { return section.map(Settings.listed) ?? SettingsSection.allCases.flatMap { Settings.listed($0, whole: false) } }
+        return [ResultSection(title: nil, items: Settings.found(query, in: section).map { Settings.item($0, inSearch: section == nil) })]
     }
 }
 
@@ -501,13 +459,48 @@ final class SettingsSectionScreen: Screen {
     init(section: SettingsSection) { self.section = section }
 
     func results(for query: String, filter: String?) -> [ResultSection] {
+        if Fuzzy.Query(query).isEmpty { return Settings.listed(section) }
+        return [ResultSection(title: nil, items: Settings.found(query, in: section).map { Settings.item($0) })]
+    }
+}
+
+extension Settings {
+    static func found(_ query: String, in section: SettingsSection?) -> [SettingEntry] {
         let typed = Fuzzy.Query(query)
-        let settings = (Settings.bySection[section] ?? [])
-            .filter { entry in
-                let setting = entry.make()
-                return typed.isEmpty || Fuzzy.score(typed, Fuzzy.Name(([setting.name] + setting.searchWords).joined(separator: " "))) > 0
-            }
-        return [ResultSection(title: nil, items: settings.map { Settings.item($0) })]
+        return (section.map { bySection[$0] ?? [] } ?? all).map { entry -> (SettingEntry, Double) in
+            let setting = entry.make()
+            let names = [setting.name, entry.section.rawValue + " " + setting.name, setting.line ?? ""] + setting.searchWords
+            return (entry, names.map { Fuzzy.score(typed, Fuzzy.Name($0)) }.max() ?? 0)
+        }.filter { $0.1 > 0.3 }.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    static func listed(_ section: SettingsSection) -> [ResultSection] { listed(section, whole: true) }
+
+    /// A section's settings. Not `whole`: thirty shortcuts among the others are one row that opens the section.
+    static func listed(_ section: SettingsSection, whole: Bool) -> [ResultSection] {
+        let entries = bySection[section] ?? [], apart = entries.filter { $0.page != nil }
+        let own = entries.filter { $0.page == nil }.map { item($0) }
+        guard let page = apart.first?.page else { return [ResultSection(title: section.rawValue, items: own)] }
+        if whole { return [ResultSection(title: section.rawValue, items: own), ResultSection(title: page, items: apart.map { item($0) })] }
+        let row = Item(id: "settings.page:" + page, title: page, subtitle: count(apart.count, "shortcut"), icon: .tile("command", .systemGray),
+                       actions: [LauncherAction("Open", symbol: "chevron.right") { .push(SettingsSectionScreen(section: section)) }], learns: false)
+        return [ResultSection(title: section.rawValue, items: own + [row])]
+    }
+}
+
+/// Asked before what can't be brought back.
+final class AskScreen: Screen {
+    let title: String, symbol: String
+    private let yes: String, run: () -> Void
+
+    init(title: String, yes: String, symbol: String, run: @escaping () -> Void) { self.title = title; self.yes = yes; self.symbol = symbol; self.run = run }
+
+    func results(for query: String, filter: String?) -> [ResultSection] {
+        let run = run
+        return [ResultSection(title: title, items: [
+            Item(id: "ask:no", title: "Cancel", icon: .symbol("arrow.uturn.backward"), actions: [LauncherAction("Cancel", symbol: "arrow.uturn.backward") { Launcher.shared.model.pop(); return .stay }], learns: false),
+            Item(id: "ask:yes", title: yes, icon: .symbol(symbol), actions: [LauncherAction(yes, symbol: symbol, destructive: true) { run(); Launcher.shared.model.pop(); return .stay }], learns: false),
+        ])]
     }
 }
 
