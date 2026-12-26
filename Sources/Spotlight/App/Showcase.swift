@@ -46,10 +46,11 @@ enum Showcase {
     }
 
     /// Looked at by Rewind as if they had been worked in this morning.
-    static func remember() {
+    static func remember(ago: TimeInterval? = nil) {
         Pref.rewind.value = true
         CLI.wait { await Rewind.shared.forgetAll() }
         var time = Calendar.current.startOfDay(for: .now).addingTimeInterval(-86400 + 9.5 * 3600)
+        if let ago { time = .now.addingTimeInterval(-ago) }
         for (n, one) in Made.allCases.enumerated() {
             guard let whole = one.picture else { continue }
             let small = whole.fitted(to: 1200), place = one.place

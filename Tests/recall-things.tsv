@@ -1,0 +1,90 @@
+h1	Harbourview Hotel check-in. Your room is 412. Network: HV-Guest, password: tidepool88. Breakfast from 7.
+h2	Booking confirmed: Hotel Miramar, two nights, 14–16 March, free cancellation until 10 March
+h3	Router settings page. Home network name BlueKettle, WPA3, channel 36
+w1	The plumber said the boiler pressure should stay between 1 and 1.5 bar, call him on 0412 555 010 if it drops again
+w2	Invoice 2291 from Tap & Pipe Co for replacing the kitchen mixer, $340 due 28 Feb
+w3	Leak under the bathroom sink, put a bucket there until Thursday
+f1	Lease agreement. The tenant shall give the landlord 28 days notice in writing before vacating the premises.
+f2	Bond lodgement receipt, reference BL-77120, $2,480 held by the rental authority
+f3	Moving checklist: redirect post, cancel internet, book van, clean oven, hand back keys
+c1	Lemon tart: 4 eggs, 200 g sugar, 150 ml cream, zest of 3 lemons, bake at 160 for 35 minutes
+c2	Slow bread. Mix 500 g flour with 350 g water in the evening, fold four times, bake in a heavy pot
+c3	Chickpea curry from Mum: fry onions until brown, two tins of chickpeas, coconut milk, simmer
+c4	Shopping: milk, eggs, washing powder, birthday candles, AA batteries
+c5	The roast needs to rest twenty minutes under foil before carving
+m1	Blood test results: iron slightly low, vitamin D normal, repeat in three months
+m2	Amoxicillin 500 mg three times a day for seven days, finish the course
+m3	Dentist quoted $1,250 for the crown on the upper left molar, insurance covers 60 percent
+m4	Physio exercises for the shoulder: wall slides, band pulls, ten of each, twice daily
+m5	Allergic to penicillin? Ask the doctor before taking anything new
+p1	const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms) } }
+p2	git rebase --onto main feature~3 feature
+p3	Error: listen EADDRINUSE: address already in use :::3000
+p4	Postgres is slow because the orders table has no index on customer_id, sequential scan of 4 million rows
+p5	ffmpeg -i input.mov -vf scale=1280:-2 -c:v libx264 -crf 23 output.mp4
+p6	The API key rotates every 90 days, next one on 1 April, tell the platform team
+p7	Swift actors serialise access to their state, but every await is a point where something else can run
+p8	Kubernetes pod restarting: out of memory, raised the limit from 512Mi to 1Gi
+t1	Jetstar JQ25 Sydney to Osaka, departs 11:20, arrives 19:55, seat 14A
+t2	Osaka in spring: cherry blossom usually peaks in the first week of April, book early
+t3	Train from the airport to Rossio takes about twenty minutes, buy the green card first
+t4	Passport expires 9 September, needs six months validity for Japan
+t5	Travel insurance policy number TI-5540913, emergency line is open day and night
+t6	Tram 28 is packed by ten, go before breakfast
+t7	Hire car: pick up at the station, full to full fuel, excess is 900 euros
+k1	Priya's birthday is 22 August, she likes ceramics and hates surprises
+k2	Tom's new address: 8 Orchard Lane, Fernhill, gate code 4471
+k3	Wedding guest list: cousins from Perth still have not replied, table seating due Friday
+k4	Mum wants to be called on Sundays after lunch, never before eleven
+k5	Neighbour's cat Biscuit needs feeding 3–9 January, key is under the blue pot
+k6	Choir rehearsal moves to the small hall while the roof is repaired
+k7	Bring the ladder on Sunday, we are taking down the old shelves
+b1	Quarterly numbers: revenue up 8 percent, churn down to 2.1, hiring paused until June
+b2	Meeting notes: we agreed to delay the launch by two weeks because the payment provider is not ready
+b3	Can you move the meeting to Thursday at 3 and tell Priya that the new build is ready
+b4	Performance review: strong on delivery, should delegate more and speak up earlier when blocked
+b5	Expense policy: meals up to $60 a day, receipts needed above $25, taxis only after nine in the evening
+b6	Interview with the designer candidate, great portfolio, vague about why she left her last job
+b7	Slide 7 needs the updated chart, the old one still shows last year's figures
+b8	The client wants the logo bigger and the blue less blue
+b9	Legal says we cannot store the scans of identity documents for more than thirty days
+b10	Salary discussion: asked for 12 percent, they offered 7 and an extra week of leave
+e1	The octopus has three hearts and its blood is blue because it carries oxygen with copper
+e2	Why bread goes stale: the starch crystallises again as it cools, freezing slows it, the fridge speeds it up
+e3	Photosynthesis turns carbon dioxide and water into sugar, using light caught by chlorophyll
+e4	The Hanseatic League was a trading network of towns around the Baltic, at its height in the 14th century
+e5	Black holes evaporate very slowly through Hawking radiation, the smaller the faster
+e6	How noise cancelling headphones work: a microphone hears the outside sound and the speaker plays its opposite
+e7	Compound interest: money left alone at 7 percent doubles in about ten years
+e8	Stoics thought we suffer less from events than from our opinions about them
+g1	Tomatoes: pinch out the side shoots, feed weekly once the first fruit sets, watch for blight in wet weather
+g2	Plant garlic in autumn, pointy end up, harvest when the lower leaves turn brown
+g3	The lawnmower will not start: clean the spark plug, check for old petrol
+g4	Fiddle leaf fig is dropping leaves, probably draughts or too much water
+l1	Mortgage pre-approval up to 640 thousand, valid ninety days, rate 5.9 fixed for three years
+l2	Tax return: claim the home office, 67 cents an hour, keep the log of hours
+l3	Car registration is due 30 June, plate CKW 41R, needs an inspection first
+l4	Superannuation: consolidate the two old accounts before the end of the financial year
+l5	Parking fine 88 dollars, can be disputed within 28 days if the sign was hidden
+l6	Electricity plan ends in May, compare before it rolls over to the default rate
+s1	Marathon training week 9: long run 28 km, easy pace, practise eating on the move
+s2	Knee hurts after hills, swap one run a week for cycling until it settles
+s3	Gym membership can only be cancelled in person, bring the card
+s4	Sleep was better without screens after ten, keep doing that
+a1	Paint colour for the hallway is Dusty Clay, two coats, matt, leftover tin in the shed
+a2	Sofa is 214 cm wide, the lift door is 90, measure the stairs too
+a3	Washing machine error E18 means the drain filter is blocked
+a4	Warranty for the dishwasher runs out in November, serial number DW-220981
+a5	The good light is in the front room before ten, take the photos then
+r1	Book club picked The Left Hand of Darkness, first six chapters by the 19th
+r2	Library: three books due back on Tuesday, one can be renewed
+r3	Film recommendations from Sam: Playtime, Paris Texas, Yi Yi
+r4	Podcast about the history of the shipping container, surprisingly gripping
+r5	Guitar chords for the chorus: G, D, E minor, C, capo on the second fret
+q1	Ticket reference 7QX92L, gates open at 18:30, bags larger than A4 are not allowed in
+q2	Parcel left with the pharmacy on the corner, collect before Saturday with ID
+q3	Return the jacket within 30 days, keep the tags on, refund goes back to the card
+q4	Two factor recovery codes are printed and in the filing cabinet, second drawer
+q5	The projector needs the small HDMI adapter, it is in the drawer with the tape
+q6	Voicemail from the school: early finish on Friday, pick up at 1:15
+q7	Donation receipt, 50 dollars to the lifeboats, tax deductible

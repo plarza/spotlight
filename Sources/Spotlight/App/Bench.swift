@@ -303,6 +303,14 @@ enum Bench {
         try? DictationCheck.still("Can you move the meeting to Thursday at 3 and tell Priya that the new build is ready")?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("pill.png"))
     }
 
+    /// Screens as they are, drawn into files.
+    static func pictures(_ folder: URL, _ screens: [(String, Screen)]) {
+        NSApp.appearance = NSAppearance(named: .darkAqua); LauncherView.isPicture = true
+        let (model, panel, shot) = offscreen(into: folder)
+        for (name, screen) in screens { model.reset(to: [RootScreen.shared, screen]); model.search(select: .first); CLI.wait(upTo: 8) { model.pending == nil }; RunLoop.main.run(until: Date().addingTimeInterval(0.75)); shot(name) }
+        panel.orderOut(nil)
+    }
+
     /// The design review's pictures: searches, settings and an invented clipboard, in the look asked for (`--look dark`).
     private static func review(into folder: URL) {
         if let flag = CommandLine.arguments.firstIndex(of: "--look") { NSApp.appearance = NSAppearance(named: CommandLine.arguments[flag + 1] == "dark" ? .darkAqua : .aqua) }

@@ -1,0 +1,5 @@
+module Llama [system] {
+    header "Llama.h"
+    link "llama"
+    export *
+}

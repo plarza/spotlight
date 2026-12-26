@@ -115,7 +115,9 @@ final class RootScreen: Screen {
             guard !Task.isCancelled else { return nil }
             clashes = (plan, titles)
         }
-        guard clashes?.titles.isEmpty == false || !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
+        // Two words or more may be a thing half remembered: what it's about is looked for, after what goes by name.
+        let isIdea = Pref.recall.value && words.isEmpty && query.count > 5 && query.contains(" ") && !query.hasPrefix("/") && !query.hasPrefix("~") && clips == nil && faces == nil && SpeechModels.shared[Embedder.model] == .there
+        guard isIdea || clashes?.titles.isEmpty == false || !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
         async let emoji = faces == nil ? nil : EmojiCatalog.search(faces!, limit: 8)
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
         async let found = clips == nil ? nil : ClipboardHistory.shared.search(clips!)
@@ -133,7 +135,15 @@ final class RootScreen: Screen {
         _ = await defined
         let clipped = await found, smiles = await emoji
         guard !Task.isCancelled else { return nil }
-        return sections(query, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) }, emoji: smiles.map { (faces!, $0) })
+        func whole(_ related: [Item]) -> [ResultSection] { sections(query, related: related, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) }, emoji: smiles.map { (faces!, $0) }) }
+        guard isIdea else { return whole([]) }
+        let first = whole([])
+        // A sum or an event is an answer already.
+        if first.first?.items.first?.rich != nil { return first }
+        partly(first)
+        guard (try? await Task.sleep(for: .milliseconds(64))) != nil else { return nil }
+        let related = await Everything.find(query, limit: 4, sure: true, but: Set((hits ?? []).map { String($0.id.dropFirst(5)) }))
+        return Task.isCancelled ? nil : whole(related)
     }
 
     /// Files asked for and definitions go first, and anything found goes before the ways to search elsewhere.
@@ -171,7 +181,7 @@ final class RootScreen: Screen {
         return (query, 5, false)
     }
 
-    private func sections(_ query: String, files: ((text: String, limit: Int, first: Bool), [Item])? = nil,
+    private func sections(_ query: String, related: [Item] = [], files: ((text: String, limit: Int, first: Bool), [Item])? = nil,
                           clips: (String, [ClipboardHistory.Clip])? = nil,
                           emoji: (String, [EmojiCatalog.Emoji])? = nil) -> [ResultSection] {
         guard !query.isEmpty else { return empty() }
@@ -233,6 +243,7 @@ final class RootScreen: Screen {
         sections.append(ResultSection(title: answers.isEmpty && intents.isEmpty ? nil : "Results", items: matches))
         if Pref.menus.value, query.count > 1, let app = Menus.shared.app { sections.append(ResultSection(title: app.name + " menus", items: Menus.shared.find(query, limit: 4))) }
         sections += extra
+        if !related.isEmpty { sections.append(ResultSection(title: "Related", items: related)) }
         let fallbacks = self.fallbacks(query, definedWord: definedWord, hasMatches: sections.contains { !$0.items.isEmpty })
         // Only a day: more likely a search, but it can be added.
         if let plan, !plan.isPlain { sections.append(ResultSection(title: "Calendar", items: [Items.appointment(plan, clashes: [])])) }
@@ -298,7 +309,10 @@ final class RootScreen: Screen {
                               icon: .file(Items.Apps.finder), actions: [LauncherAction("Search files", symbol: "doc.text.magnifyingglass") {
                 .push(FilesScreen(query: query)) }], learns: false))
         }
-        if Pref.rewind.value, query.count > 2 {
+        if Pref.recall.value, query.count > 2 {
+            items.insert(Item(id: "fallback:everything", title: "Search everything for “\(query)”", subtitle: "Files, clipboard, Rewind and dictation", icon: .tile("sparkle.magnifyingglass", .systemPurple), actions: [LauncherAction("Search everything", symbol: "sparkle.magnifyingglass") {
+                .push(EverythingScreen(query: query)) }], learns: false), at: 1)
+        } else if Pref.rewind.value, query.count > 2 {
             items.append(Item(id: "fallback:rewind", title: "Search Rewind for “\(query)”", subtitle: "Rewind", icon: .tile("arrow.counterclockwise", .systemIndigo), actions: [LauncherAction("Rewind", symbol: "arrow.counterclockwise") {
                 .push(RewindScreen(query: query)) }], learns: false))
         }

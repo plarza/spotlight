@@ -254,6 +254,7 @@ import UniformTypeIdentifiers
     }
 
     private func deleteFiles(of clips: [Clip]) {
+        RecallFeature.shared.deleted(.clip, clips.map(\.id.uuidString))
         let still = Set(self.clips.compactMap(\.blob))
         let urls = clips.compactMap(\.blob).filter { !still.contains($0) }.map(folder.appendingPathComponent)
         Task.detached(priority: .utility) { urls.forEach { try? FileManager.default.removeItem(at: $0) } }

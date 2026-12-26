@@ -59,10 +59,11 @@ import Carbon.HIToolbox
         if playing == id { stop() }
         if let entry = all.first(where: { $0.id == id }), entry.hasSound { try? FileManager.default.removeItem(at: entry.sound) }
         all.removeAll { $0.id == id }
+        RecallFeature.shared.deleted(.said, [id.uuidString])
         save()
     }
 
-    func clear() { stop(); for entry in all where !entry.pinned { if entry.hasSound { try? FileManager.default.removeItem(at: entry.sound) } }; all.removeAll { !$0.pinned }; save() }
+    func clear() { stop(); RecallFeature.shared.deleted(.said, all.filter { !$0.pinned }.map(\.id.uuidString)); for entry in all where !entry.pinned { if entry.hasSound { try? FileManager.default.removeItem(at: entry.sound) } }; all.removeAll { !$0.pinned }; save() }
 
     func pin(_ id: UUID) { change(id) { $0.pinned.toggle() } }
 

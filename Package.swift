@@ -17,13 +17,15 @@ let package = Package(
         .systemLibrary(name: "Private", path: "Sources/Private"),
         // Speech to text: transcribe.cpp, which ./deps.sh builds.
         .systemLibrary(name: "Transcribe", path: "Sources/Transcribe"),
+        // What reads meaning: llama.cpp, from there too.
+        .systemLibrary(name: "Llama", path: "Sources/Llama"),
         // The file index: no AppKit in it, so it can be tested and measured without an app.
         .target(name: "CFiles", path: "Sources/CFiles", cSettings: [.unsafeFlags(["-O3"])]),
         .target(name: "Files", dependencies: ["CFiles"], path: "Sources/Files"),
         .executableTarget(name: "files-lab", dependencies: ["Files"], path: "Lab/files"),
         .executableTarget(
             name: "Spotlight",
-            dependencies: ["Private", "Transcribe", "Files", .product(name: "libwebp", package: "libwebp-Xcode"), .product(name: "AzaSystem", package: "ui")],
+            dependencies: ["Private", "Transcribe", "Llama", "Files", .product(name: "libwebp", package: "libwebp-Xcode"), .product(name: "AzaSystem", package: "ui")],
             path: "Sources/Spotlight",
             swiftSettings: [
                 // Panels, menus and settings: the main actor, unless marked.

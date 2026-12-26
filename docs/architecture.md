@@ -116,6 +116,12 @@ the last seconds are read again while you talk. `Lab/quiet.sh . --dictate
 would wait after the last word. `Resources/meaning.words`, made by `Scripts/gen-meaning.py`, tells
 how near two texts are in meaning; `Resources/menu-said.txt` is written by hand.
 
+Search by meaning (`Recall/`): `Embedder` runs EmbeddingGemma on llama.cpp, which `deps.sh` builds on the speech engine's
+own ggml, and says where a text lies in 256 numbers. `Recall` keeps those with the first lines of each part, and where the
+thing is; `RecallFeature` keeps it in step. `Everything` puts nearness in meaning and the very words on one scale.
+`Lab/quiet.sh . --recall $PWD/Tests/recall-things.tsv $PWD/Tests/recall.tsv` says how often the thing meant comes first
+(64 of 64; the sum of word vectors that menus still use, 47), `--recall whole <folder>` runs all of it on invented things.
+
 Events and reminders (`Agenda/`) are read by `Appointment`, which takes the times and days out of a line and keeps the
 rest as the title; `Tests/plans.tsv` is what it has to get right (`Lab/quiet.sh . --plans $PWD/Tests/plans.tsv`). They
 are kept by macOS's Calendar and Reminders, which are asked for only when the first is added.

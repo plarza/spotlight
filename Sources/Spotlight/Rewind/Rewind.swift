@@ -189,13 +189,28 @@ actor Rewind {
 
     // MARK: Asked
 
-    func find(_ text: String) -> [Visit] { guard let (archive, _) = open() else { return [] }; return text.isEmpty ? archive.recent(256) : archive.find(text, limit: 64) }
+    func find(_ text: String) async -> [Visit] {
+        guard let (archive, _) = open() else { return [] }
+        if text.isEmpty { return archive.recent(256) }
+        let near = Pref.recall.value && Embedder.model.isThere ? await Recall.shared.find(text, in: [.rewind], least: 0.4).compactMap { Int64($0.key) } : []
+        return archive.find(text, limit: 64, meant: near.isEmpty ? nil : near)
+    }
+    /// Only where the very words stood.
+    func said(_ text: String, limit: Int) -> [Visit] { open()?.0.find(text, limit: limit, exactly: true) ?? [] }
+    func visits(_ ids: [Int64]) -> [Visit] { ids.isEmpty ? [] : open()?.0.visits(ids) ?? [] }
+    /// Stays that ended a while ago, to be read for what they were about.
+    func stays() -> [Recall.Thing] {
+        guard let (archive, _) = open() else { return [] }
+        return archive.stays(before: .now.addingTimeInterval(-300), limit: 1 << 14).map { one in Recall.Thing(source: .rewind, key: "\(one.id)", stamp: "\(Int(one.stop))", title: one.title) { await Rewind.shared.words(of: one.id) } }
+    }
+    func words(of visit: Int64) -> String { open()?.0.words(of: visit) ?? "" }
     func lines(_ frame: Int64) -> [Line] { open()?.0.lines(frame) ?? [] }
     func picture(_ frame: Int64) -> CGImage? { guard let run = open()?.0.run(to: frame) else { return nil }; return Film.show(run, in: folder) }
-    func forget(_ visits: [Int64]) { guard let (archive, film) = open() else { return }; film.erase(archive.forget(visits: visits)); seen.removeAll(); archive.tidy() }
+    func forget(_ visits: [Int64]) { guard let (archive, film) = open() else { return }; Task { await Recall.shared.forget(.rewind, visits.map { "\($0)" }) }; film.erase(archive.forget(visits: visits)); seen.removeAll(); archive.tidy() }
     func forget(since date: Date) { guard let (archive, _) = open() else { return }; forget(archive.since(date)) }
     func forgetAll() {
         let was = loop != nil
+        Task { await Recall.shared.forget(.rewind, Array(await Recall.shared.known(.rewind).keys)) }
         stop()
         for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: file) }
         if was { start() }

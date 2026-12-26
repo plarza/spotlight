@@ -136,7 +136,8 @@ nonisolated final class Archive {
         return out
     }
 
-    func find(_ text: String, limit: Int) -> [Visit] {
+    /// `meant`: stays nearest in meaning, from the model where there is one; else what this archive knows of words.
+    func find(_ text: String, limit: Int, meant: [Int64]? = nil, exactly: Bool = false) -> [Visit] {
         let words = text.folded.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard !words.isEmpty else { return [] }
         var said: [Int64] = []
@@ -144,11 +145,18 @@ nonisolated final class Archive {
         let each = words.map { "\"\($0)\"*" }
         look(each.joined(separator: " AND "))
         // Not all of it stood anywhere: whatever has most of it.
-        if said.isEmpty, words.count > 1 { look(each.filter { $0.count > 5 }.joined(separator: " OR ")) }
+        if exactly { if said.isEmpty { return [] } } else if said.isEmpty, words.count > 1 { look(each.filter { $0.count > 5 }.joined(separator: " OR ")) }
         // The place in each of the two orders, not the scores: those can't be compared.
         var score: [Int64: Double] = [:]
         for (n, id) in said.enumerated() { score[id, default: 0] += 1 / Double(32 + n) }
-        for (n, id) in near(text, 128).enumerated() { score[id, default: 0] += (said.isEmpty ? 1 : 0.5) / Double(32 + n) }
+        if let meant {
+            // By stays, while the words are by looks: the look of a stay that has the words, or its last.
+            for (n, visit) in meant.enumerated() {
+                var id: Int64 = 0
+                run("SELECT max(id) FROM frames WHERE visit = ?", [.int(visit)]) { id = sqlite3_column_int64($0, 0) }
+                if id > 0 { score[id, default: 0] += 1 / Double(32 + n) }
+            }
+        } else if !exactly { for (n, id) in near(text, 128).enumerated() { score[id, default: 0] += (said.isEmpty ? 1 : 0.5) / Double(32 + n) } }
         var out: [Visit] = [], seen: Set<Int64> = []
         for (id, _) in score.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key > $1.key }) {
             run(Self.visit + "f.id FROM frames f JOIN visits v ON v.id = f.visit WHERE f.id = ?", [.int(id)]) { s in let one = Self.visit(s); if seen.insert(one.id).inserted { out.append(one) } }
@@ -184,6 +192,26 @@ nonisolated final class Archive {
         }
         var there: Set<Int64> = [], out: [Int64] = []
         for (id, _) in best.sorted(by: { $0.1 > $1.1 }) where there.insert(id).inserted { out.append(id); if out.count == limit { break } }
+        return out
+    }
+
+    /// Stays that are over, the newest first, to be read for what they were about.
+    func stays(before: Date, limit: Int) -> [(id: Int64, title: String, stop: Double)] {
+        var out: [(Int64, String, Double)] = []
+        run("SELECT id, title, stop FROM visits WHERE stop < ? ORDER BY stop DESC LIMIT ?", [.real(before.timeIntervalSince1970), .int(Int64(limit))]) { out.append((sqlite3_column_int64($0, 0), Self.text($0, 1), sqlite3_column_double($0, 2))) }
+        return out
+    }
+    /// What stood there in a stay, each line once, from up to eight looks at it.
+    func words(of visit: Int64) -> String {
+        var frames: [Int64] = [], seen: Set<String> = [], out: [String] = []
+        run("SELECT id FROM frames WHERE visit = ? ORDER BY id", [.int(visit)]) { frames.append(sqlite3_column_int64($0, 0)) }
+        let step = max(1, (frames.count + 7) / 8)
+        for n in stride(from: 0, to: frames.count, by: step) { for line in lines(frames[n]) where line.text.count > 3 && seen.insert(line.text.folded).inserted { out.append(line.text) } }
+        return out.joined(separator: "\n")
+    }
+    func visits(_ ids: [Int64]) -> [Visit] {
+        var out: [Visit] = []
+        for id in ids { run(Self.visit + "(SELECT max(id) FROM frames WHERE visit = v.id) FROM visits v WHERE v.id = ? AND EXISTS(SELECT 1 FROM frames WHERE visit = v.id)", [.int(id)]) { out.append(Self.visit($0)) } }
         return out
     }
 

@@ -44,6 +44,7 @@ final class Launcher: Feature {
                 run: { shared.open(query: "define ") }),
         Command(id: "launcher.translate", title: "Translate", group: "Launcher", symbol: "character.bubble",
                 keywords: ["translation", "language"], setting: Pref.translate, needsAccessibility: false, run: { shared.open(query: "translate ") }),
+        Command(id: "everything.open", title: "Search everything", group: "Launcher", symbol: "sparkle.magnifyingglass", keywords: ["find", "recall", "meaning", "memory", "remember"], needsAccessibility: false, run: { shared.open(EverythingScreen()) }),
         Command(id: "agenda.open", title: "Upcoming", group: "Launcher", symbol: "calendar", keywords: ["calendar", "agenda", "events", "reminders", "schedule", "today"], setting: Pref.agenda, needsAccessibility: false, run: { shared.open(AgendaScreen()) }),
         Command(id: "agenda.undo", title: "Undo last event or reminder", group: "System", symbol: "arrow.uturn.backward", keywords: ["remove", "take back"], setting: Pref.agenda, needsAccessibility: false, run: { Added.shared.undo() }),
         Command(id: "launcher.uninstall", title: "Uninstall app", group: "Launcher", symbol: "trash",

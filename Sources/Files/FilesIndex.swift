@@ -230,6 +230,21 @@ public final class FilesIndex: Sendable {
         shared.read { names, _ in (0..<UInt32(names.total)).filter { names.flag($0) & Files.Names.gone == 0 }.map { names.path($0) } }
     }
 
+    /// The files whose names end like this, with when they changed; not those in folders made by tools.
+    public func files(ending: Set<String>) -> [(path: String, modified: Date)] {
+        let roots = scope.folders.map { ($0 as NSString).expandingTildeInPath }, longest = ending.map(\.utf8.count).max() ?? 0
+        return shared.read { names, _ in
+            (0..<UInt32(names.total)).compactMap { n in
+                guard names.flag(n) & Files.Names.gone == 0 else { return nil }
+                let name = names.name(n)
+                guard let dot = name.lastIndex(of: 46), dot > 0, name.count - dot - 1 <= longest, ending.contains(String(decoding: name[(dot + 1)...], as: UTF8.self).lowercased()) else { return nil }
+                let path = names.path(n), root = roots.first { path.hasPrefix($0 + "/") }?.utf8.count ?? 0
+                guard !path.utf8.dropFirst(root).split(separator: 47).dropLast().contains(where: { TextKinds.made.contains(String(decoding: $0, as: UTF8.self)) }) else { return nil }
+                return (path, Date(timeIntervalSince1970: Double(names.time(n))))
+            }
+        }
+    }
+
     // MARK: Reading the disk (on `work`)
 
     private func walk() {

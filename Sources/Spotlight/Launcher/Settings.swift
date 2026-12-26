@@ -160,6 +160,13 @@ enum Settings {
         keys("launcher.menus", .launcher)
         flag("selection", "Look up selection", "Translate, convert or search selected text", "text.cursor", .launcher, Pref.selection, "selected", "translate")
         keys("launcher.selection", .launcher)
+        flag("recall", "Search by meaning", "Finds files, clips, Rewind and dictations by what they’re about", "sparkle.magnifyingglass", .launcher, Pref.recall, "everything", "semantic", "embedding")
+        keys("everything.open", .launcher)
+        add("recall.model", .launcher) {
+            let model = Embedder.model, state = SpeechModels.shared[model]
+            let note = switch state { case .there: RecallFeature.shared.left > 0 ? "\(RecallFeature.shared.left.formatted()) to read" : "Ready"; case .coming(let part): part.formatted(.percent.precision(.fractionLength(0))); case .checking: "Checking…"; case .missing: "Download"; case .failed(let why): why }
+            return .action("Model for meaning", symbol: "arrow.down.circle", value: note) { SpeechModels.shared.fetch(model) }.detail("\(model.name), \(model.bytes)")
+        }
         flag("launcher.uninstaller", "Uninstaller", "Type “uninstall” and an app’s name", "trash", .launcher, Pref.uninstaller)
         add("launcher.aliases", .launcher, screen: { AliasesScreen() }) {
             let memory = LauncherMemory.shared, names = memory.state.aliases

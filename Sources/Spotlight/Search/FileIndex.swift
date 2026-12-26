@@ -112,6 +112,8 @@ import PDFKit
         await index?.search(text, limit: limit, strong: strong) { Task.isCancelled } ?? []
     }
 
+    @concurrent nonisolated func paths(_ endings: Set<String>) async -> [(path: String, modified: Date)] { await index?.files(ending: endings) ?? [] }
+
     /// By what files say, off the main thread, newest first.
     @concurrent nonisolated func findText(_ text: String, limit: Int) async -> [Line] {
         await index?.lines(text, limit: limit) { Task.isCancelled } ?? []

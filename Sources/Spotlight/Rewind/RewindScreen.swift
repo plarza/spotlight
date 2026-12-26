@@ -29,9 +29,9 @@ final class RewindScreen: Screen {
             for visit in found.visits {
                 let day = Self.day(visit.end)
                 if shown.last?.title != day { shown.append(ResultSection(title: day, items: [])) }
-                shown[shown.count - 1].items.append(item(visit, ""))
+                shown[shown.count - 1].items.append(row(visit, ""))
             }
-        } else { shown = [ResultSection(title: nil, items: found.visits.map { item($0, query.trimmed) })] }
+        } else { shown = [ResultSection(title: nil, items: found.visits.map { row($0, query.trimmed) })] }
         return shown
     }
 
@@ -52,7 +52,9 @@ final class RewindScreen: Screen {
         return date.formatted(date.timeIntervalSinceNow > -6 * 86400 ? .dateTime.weekday(.wide) : .dateTime.day().month(.wide))
     }
 
-    private func item(_ visit: Visit, _ words: String) -> Item {
+    private func row(_ visit: Visit, _ words: String) -> Item { Self.item(visit, words) { [weak self] in self?.found?.visits.removeAll { $0.id == visit.id } } }
+
+    static func item(_ visit: Visit, _ words: String, deleted: @escaping () -> Void = {}) -> Item {
         let stayed = visit.end.timeIntervalSince(visit.start), url = Self.url(visit.place)
         let details = [visit.app, Items.when(visit.end), stayed >= 60 ? Duration.seconds(stayed).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 1)) : ""].filter { !$0.isEmpty }
         var actions: [LauncherAction] = []
@@ -65,8 +67,8 @@ final class RewindScreen: Screen {
             LauncherAction("Copy image", symbol: "photo", key: .command(kVK_Return, .shift)) {
                 Task { if let image = await Rewind.shared.picture(visit.frame) { Paste.board.clearContents(); Paste.board.writeObjects([NSImage(cgImage: image, size: .zero)]) } }; return .close
             },
-            LauncherAction("Delete", symbol: "trash", key: .command(kVK_Delete), destructive: true) { [weak self] in
-                self?.found?.visits.removeAll { $0.id == visit.id }
+            LauncherAction("Delete", symbol: "trash", key: .command(kVK_Delete), destructive: true) {
+                deleted()
                 Task { await Rewind.shared.forget([visit.id]) }; return .refresh
             },
             LauncherAction("Delete last hour…", symbol: "clock.badge.xmark", destructive: true) {
@@ -134,7 +136,7 @@ struct MomentPreview: View {
     }
 
     private static func hits(_ lines: [Line], _ words: String) -> [Line] {
-        let wanted = words.folded.split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 1 }.map { " " + $0 }
+        let wanted = Everything.words(words).filter { $0.count > 1 }.map { " " + $0 }
         guard !wanted.isEmpty else { return [] }
         return lines.filter { line in let text = " " + String(line.text.folded.map { $0.isLetter || $0.isNumber ? $0 : " " }); return wanted.contains { text.contains($0) } }
     }

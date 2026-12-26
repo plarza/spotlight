@@ -59,6 +59,13 @@ enum Main {
         }
         // `--plans Tests/plans.tsv`: what lines are read as, as events and reminders.
         if let index = CommandLine.arguments.firstIndex(of: "--plans"), CommandLine.arguments.count > index + 1 { exit(PlanCheck.run(CommandLine.arguments[index + 1])) }
+        // `--recall Tests/recall-things.tsv Tests/recall.tsv`: how often the thing meant comes first.
+        if let index = CommandLine.arguments.firstIndex(of: "--recall"), !Store.isInstalled, CommandLine.arguments.count > index + 2 {
+            _ = NSApplication.shared
+            if CommandLine.arguments[index + 1] == "whole" { CLI.loadCatalogs(); RecallCheck.whole(URL(fileURLWithPath: CommandLine.arguments[index + 2])) } else { RecallCheck.run(CommandLine.arguments[index + 1], CommandLine.arguments[index + 2]) }
+            Embedder.shared.close()
+            exit(0)
+        }
         // `--menus <bundle identifier> <words> …`: what is found in the menus of a running app, read and never pressed.
         if let index = CommandLine.arguments.firstIndex(of: "--menus"), CommandLine.arguments.count > index + 1 {
             _ = NSApplication.shared
@@ -154,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        defer { Embedder.shared.close() }
         Features.shared.stopAll()
         KeepAwake.shared.stop(quietly: true)
         SystemShortcuts.releaseAll()

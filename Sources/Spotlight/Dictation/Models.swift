@@ -61,7 +61,7 @@ nonisolated struct SpeechModel: Codable, Identifiable, Hashable, Sendable {
     /// Where a download broke off.
     @ObservationIgnored private var halves: [String: Data] = [:]
 
-    private init() { for model in SpeechModel.all where model.isThere { states[model.id] = .there } }
+    private init() { for model in SpeechModel.all + [Embedder.model] where model.isThere { states[model.id] = .there } }
 
     subscript(_ model: SpeechModel) -> State { states[model.id] ?? .missing }
     var isReady: Bool { SpeechModel.chosen.map { self[$0] == .there } ?? false }
@@ -154,6 +154,7 @@ nonisolated struct SpeechModel: Codable, Identifiable, Hashable, Sendable {
         let isFirst = !isReady
         states[model.id] = .there
         Toast.show("\(model.name) downloaded", symbol: "checkmark")
+        if model == Embedder.model { return RecallFeature.shared.again() }
         if isFirst || SpeechModel.chosen == model { use(model); if Pref.dictation.value { Dictation.shared.start() } }
     }
 
