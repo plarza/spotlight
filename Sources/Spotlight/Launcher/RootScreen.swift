@@ -116,7 +116,9 @@ final class RootScreen: Screen {
             clashes = (plan, titles)
         }
         // Two words or more may be a thing half remembered: what it's about is looked for, after what goes by name.
-        let isIdea = Pref.recall.value && words.isEmpty && query.count > 5 && query.contains(" ") && !query.hasPrefix("/") && !query.hasPrefix("~") && clips == nil && faces == nil && SpeechModels.shared[Embedder.model] == .there
+        // One word that names nothing here may be what a picture shows.
+        let isWord = !query.contains(" ") && query.count > 2 && query.allSatisfy(\.isLetter) && rank(query).isEmpty
+        let isIdea = Pref.recall.value && (isWord || words.isEmpty && query.count > 5 && query.contains(" ")) && !query.hasPrefix("/") && !query.hasPrefix("~") && clips == nil && faces == nil && SpeechModels.shared[Embedder.model] == .there
         guard isIdea || clashes?.titles.isEmpty == false || !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
         async let emoji = faces == nil ? nil : EmojiCatalog.search(faces!, limit: 8)
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
@@ -126,8 +128,10 @@ final class RootScreen: Screen {
             // In the launcher only strong matches, and no apps: they are above.
             // Asked for files ("file baby driver"): those that say it too.
             async let said = files.first ? FileIndex.shared.findText(files.text, limit: 8) : []
-            let named = await FileIndex.shared.find(files.text, limit: files.limit + 4, strong: !files.first)
-                .filter { files.first || !$0.path.hasSuffix(".app") }.prefix(files.limit)
+            // Those inside Linux machines and on servers after those of this Mac.
+            let far = FileIndex.far, all = await FileIndex.shared.find(files.text, limit: 64, strong: !files.first).filter { files.first || !$0.path.hasSuffix(".app") }
+            func isFar(_ hit: FileIndex.Hit) -> Bool { far.contains { hit.path.hasPrefix($0) } }
+            let named = (all.filter { !isFar($0) } + all.filter(isFar)).prefix(files.limit)
             let paths = Set(named.map(\.path))
             hits = named.map { Items.file($0.path, modified: $0.modified) }
                 + (await said).filter { !paths.contains($0.path) }.prefix(max(4, files.limit - named.count)).map { Items.line($0, typed: files.text) }
@@ -142,7 +146,7 @@ final class RootScreen: Screen {
         if first.first?.items.first?.rich != nil { return first }
         partly(first)
         guard (try? await Task.sleep(for: .milliseconds(64))) != nil else { return nil }
-        let related = await Everything.find(query, limit: 4, sure: true, but: Set((hits ?? []).map { String($0.id.dropFirst(5)) }))
+        let related = await Everything.find(query, in: isWord ? [.picture, .shot] : Set(Recall.Source.allCases), limit: 4, sure: true, but: Set((hits ?? []).map { String($0.id.dropFirst(5)) }))
         return Task.isCancelled ? nil : whole(related)
     }
 

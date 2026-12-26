@@ -462,10 +462,10 @@ import SwiftUI
                 search(select: .first)
                 return true
             }
-            move(layout.isGrid ? columns : 1)
+            step(layout.isGrid ? columns : 1, isHeld: event.isARepeat)
             return true
         case kVK_UpArrow:
-            move(layout.isGrid ? -columns : -1)
+            step(layout.isGrid ? -columns : -1, isHeld: event.isARepeat)
             return true
         case kVK_LeftArrow where layout.isGrid && flags.isEmpty, kVK_ANSI_B where control && layout.isGrid:
             move(-1)
@@ -474,10 +474,10 @@ import SwiftUI
             move(1)
             return true
         case kVK_ANSI_N where control:
-            move(layout.isGrid ? columns : 1)
+            step(layout.isGrid ? columns : 1, isHeld: event.isARepeat)
             return true
         case kVK_ANSI_P where control:
-            move(layout.isGrid ? -columns : -1)
+            step(layout.isGrid ? -columns : -1, isHeld: event.isARepeat)
             return true
         case kVK_PageDown:
             move(8)
@@ -537,6 +537,17 @@ import SwiftUI
     var columns: Int {
         if case .grid(let columns) = layout { return columns }
         return 1
+    }
+
+    /// Up from the first row is the last, and down from the last the first; a key held down stops at the end.
+    private func step(_ step: Int, isHeld: Bool) {
+        let to = selection + step
+        guard !isHeld, !items.isEmpty, !items.indices.contains(to) else { return move(step) }
+        // In a grid the same column; a last row that is short ends where it ends.
+        let columns = abs(step), last = (items.count - 1) / columns * columns
+        let isLastRow = selection >= last
+        if step > 0, !isLastRow { return move(step) }
+        move((step > 0 ? selection % columns : min(last + selection % columns, items.count - 1)) - selection)
     }
 
     private func move(_ step: Int) {

@@ -13,7 +13,7 @@ enum Everything {
     static func find(_ query: String, in wanted: Set<Recall.Source> = Set(Recall.Source.allCases), limit: Int = 48, sure: Bool = false, but known: Set<String> = []) async -> [Item] {
         let words = Self.words(query)
         guard !words.isEmpty else { return [] }
-        let wanted = wanted.filter { source in switch source { case .file, .picture: Pref.files.value; case .code: Pref.files.value && !sure; case .clip: Pref.clipboard.value; case .rewind: Pref.rewind.value; case .said: Pref.dictation.value } }
+        let wanted = wanted.filter { source in switch source { case .file, .picture: Pref.files.value; case .code: Pref.files.value && !sure; case .clip, .shot: Pref.clipboard.value; case .rewind: Pref.rewind.value; case .said: Pref.dictation.value } }
         let hasFiles = !wanted.isDisjoint(with: [.file, .code, .picture]) && FileIndex.shared.isSearchable
         async let nearby = Pref.recall.value ? Recall.shared.find(query, in: Set(wanted)) : []
         async let lines = hasFiles ? FileIndex.shared.findText(query, limit: 16) : []
@@ -36,7 +36,7 @@ enum Everything {
         func kind(_ path: String) -> Recall.Source { FileIndex.source(path) ?? .file }
         for hit in await names where !hit.path.hasSuffix(".app") && wanted.contains(kind(hit.path)) { add(kind(hit.path), hit.path, (hit.path as NSString).lastPathComponent, date: hit.modified) }
         for line in await lines where wanted.contains(kind(line.path)) { add(kind(line.path), line.path, line.line, { Items.line(line, typed: query) }, date: line.modified) }
-        for clip in await copied.prefix(32) { add(.clip, clip.id.uuidString, String((clip.text ?? clip.recognized ?? clip.title).prefix(4096)), date: clip.date) }
+        for clip in await copied.prefix(32) { add(clip.kind == .image ? .shot : .clip, clip.id.uuidString, String((clip.text ?? clip.recognized ?? clip.title).prefix(4096)), date: clip.date) }
         if wanted.contains(.said) { for one in Transcripts.shared.all where one.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil { add(.said, one.id.uuidString, one.text, date: one.date) } }
         var visits: [String: Visit] = [:]
         for visit in await seen { visits["\(visit.id)"] = visit; add(.rewind, "\(visit.id)", visit.title + " " + query, date: visit.end) }
@@ -65,7 +65,7 @@ enum Everything {
                 item = one.make() ?? Items.file(one.key, modified: one.date)
                 if !one.part.isEmpty, item?.rich == nil, one.near != nil, one.source != .picture { item?.rich = FoundRow(path: one.key, line: one.part.split(whereSeparator: \.isNewline).joined(separator: " "), typed: query) }
                 if one.near != nil, one.source != .picture { item?.preview = .text(one.part + (one.part.count >= 400 ? "…" : "")); item?.subtitle = [(one.key as NSString).deletingLastPathComponent.abbreviatingTilde, one.date.map { Items.when($0) }].compactMap(\.self).joined(separator: " · ") }
-            case .clip: item = clips[one.key].map(Items.clip)
+            case .clip, .shot: item = clips[one.key].map(Items.clip)
             case .said: item = said[one.key].map(TranscriptsScreen.item)
             case .rewind:
                 guard let visit = visits[one.key], pages.insert(visit.app + visit.title).inserted else { continue }
@@ -94,7 +94,7 @@ final class EverythingScreen: Screen {
     let title = "Search everything", placeholder = "Describe what you’re looking for", symbol = "sparkle.magnifyingglass", layout = ScreenLayout.split
     let filters = ["All", "Documents", "Images", "Code", "Clipboard", "Rewind", "Dictation"]
     let initialQuery: String
-    private static let sources: [String: Recall.Source] = ["Documents": .file, "Images": .picture, "Code": .code, "Clipboard": .clip, "Rewind": .rewind, "Dictation": .said]
+    private static let sources: [String: Set<Recall.Source>] = ["Documents": [.file], "Images": [.picture, .shot], "Code": [.code], "Clipboard": [.clip, .shot], "Rewind": [.rewind], "Dictation": [.said]]
     private var found: (query: String, filter: String?, items: [Item])?
     private var shown: [ResultSection] = []
 
@@ -114,7 +114,7 @@ final class EverythingScreen: Screen {
     func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
         let typed = query.trimmed
         guard !typed.isEmpty else { return nil }
-        let items = await Everything.find(typed, in: filter.flatMap { Self.sources[$0] }.map { [$0] } ?? Set(Recall.Source.allCases))
+        let items = await Everything.find(typed, in: filter.flatMap { Self.sources[$0] } ?? Set(Recall.Source.allCases))
         guard !Task.isCancelled else { return nil }
         found = (typed, filter, items)
         return results(for: query, filter: filter)
@@ -125,7 +125,7 @@ extension Items {
     /// The model that reads meaning, to download.
     static func meaningModel() -> Item {
         let model = Embedder.model, store = SpeechModels.shared
-        var action = LauncherAction("Download", symbol: "arrow.down.circle") { store.fetch(model); return .refresh }, note = "\(model.name) · \(model.bytes)"
+        var action = LauncherAction("Download", symbol: "arrow.down.circle") { store.fetch(model); return .refresh }, note = "\(model.name) · \((model.size + Embedder.sight.size).formatted(.byteCount(style: .file)))"
         switch store[model] {
         case .coming(let part): action = LauncherAction("Cancel download", symbol: "xmark") { store.cancel(model); return .refresh }; note = "Downloading · " + part.formatted(.percent.precision(.fractionLength(0)))
         case .checking: note = "Checking…"

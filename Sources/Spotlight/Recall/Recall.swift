@@ -3,19 +3,21 @@ import Foundation
 import IOKit.ps
 import SQLite3
 import Synchronization
-import Vision
 
-/// What everything kept on this Mac is about: documents, clips, Rewind and what was dictated, in one place, found by meaning.
+/// What everything kept on this Mac is about: documents, pictures, clips, Rewind and what was dictated, in one place, found by meaning.
 /// It holds a few lines of each and where it is; the things themselves stay where they are, and what is deleted there goes here too.
 actor Recall {
     static let shared = Recall(Store.folder("Recall"))
-    enum Source: Int, Sendable, CaseIterable { case file, clip, rewind, said, code, picture }
+    /// `shot`: a picture that was copied.
+    enum Source: Int, Sendable, CaseIterable { case file, clip, rewind, said, code, picture, shot; var isSeen: Bool { self == .picture || self == .shot } }
 
     /// Something to know: where it is, how it was when it was read, and how to read it.
     struct Thing: Sendable {
         let source: Source, key: String, stamp: String, title: String?
         /// `true`: its beginning will do.
-        let text: @Sendable (Bool) async -> String?
+        var text: @Sendable (Bool) async -> String? = { _ in nil }
+        /// A picture is looked at, not read.
+        var picture: URL? = nil
     }
     struct Found: Sendable { let source: Source, key: String, part: String, near: Double }
 
@@ -27,13 +29,17 @@ actor Recall {
         guard sqlite3_open_v2(file, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { db = nil; return }
         // A page let go of is written over: what was deleted isn't left lying in the file.
         for step in ["PRAGMA secure_delete=ON", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL", "PRAGMA busy_timeout=2000",
-                     "CREATE TABLE IF NOT EXISTS things(id INTEGER PRIMARY KEY, source INTEGER, key TEXT, stamp TEXT, UNIQUE(source, key))",
-                     "CREATE TABLE IF NOT EXISTS parts(id INTEGER PRIMARY KEY, thing INTEGER, text TEXT, meaning BLOB)", "CREATE INDEX IF NOT EXISTS parts_thing ON parts(thing)"] { Self.run(db, step) }
-        // Long documents were read only as far as their sixteenth part.
+                     "CREATE TABLE IF NOT EXISTS things(id INTEGER PRIMARY KEY, source INTEGER, key TEXT, stamp TEXT, UNIQUE(source, key))"] { Self.run(db, step) }
+        Self.make(db)
+        // Another model puts things elsewhere: what the one before made of them says nothing to this one.
         var version = 0
         Self.run(db, "PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
-        if version < 1 { Self.run(db, "UPDATE things SET stamp = '~' || stamp WHERE source = 0 AND id IN (SELECT thing FROM parts GROUP BY thing HAVING count(*) >= 16)"); Self.run(db, "PRAGMA user_version = 1") }
+        if version < 2 { Self.run(db, "DROP TABLE parts"); Self.run(db, "DELETE FROM things"); Self.make(db); Self.run(db, "PRAGMA user_version = 2") }
         chmod(file, 0o600)
+    }
+
+    private static func make(_ db: OpaquePointer?) {
+        run(db, "CREATE TABLE IF NOT EXISTS parts(id INTEGER PRIMARY KEY, thing INTEGER, text TEXT, meaning BLOB)"); run(db, "CREATE INDEX IF NOT EXISTS parts_thing ON parts(thing)")
     }
 
     private enum Value { case int(Int64), text(String), blob([Int8]) }
@@ -78,12 +84,15 @@ actor Recall {
     func forgetAll() { Self.run(db, "DELETE FROM parts"); Self.run(db, "DELETE FROM things"); Self.run(db, "VACUUM"); dropAll() }
 
     /// A thing as it was read: `isWhole` if there is no more of it.
-    struct Made: Sendable { let thing: Thing, parts: [String], isWhole: Bool }
+    struct Made: Sendable { let thing: Thing, parts: [String], isWhole: Bool; var sight: Sight? = nil }
 
     /// Its text in parts, off the main thread. The beginning is 48 words, enough to be found by.
     @concurrent nonisolated static func read(_ thing: Thing, beginning: Bool) async -> Made {
+        if let picture = thing.picture {
+            let sight = autoreleasepool { Sight.open(picture, in: Sight.most) }
+            return Made(thing: thing, parts: sight == nil ? [] : [""], isWhole: true, sight: sight)
+        }
         let text = await thing.text(beginning) ?? ""
-        if thing.source == .picture { return Made(thing: thing, parts: parts(text, most: 4), isWhole: true) }
         guard beginning else { return Made(thing: thing, parts: parts(text, most: thing.source == .code ? 16 : 512), isWhole: true) }
         let some = parts(String(text.prefix(1024)), most: 1, words: 48)
         return Made(thing: thing, parts: some, isWhole: text.count < 1000 && text.split(whereSeparator: \.isWhitespace).count <= 48 && ![.file, .code].contains(thing.source))
@@ -161,12 +170,16 @@ actor Recall {
         }
     }
 
+    /// The model puts unrelated things at 0.6 and what is meant at 0.8, for words and pictures alike: here that is 0.1 and 0.6.
+    private nonisolated static func scaled(_ near: Double) -> Double { (near - 0.567) * 2.53 }
+    private nonisolated static func raw(_ near: Double) -> Double { near / 2.53 + 0.567 }
+
     /// The things nearest in meaning, best first, each by its nearest part.
     func find(_ text: String, in wanted: Set<Source> = Set(Source.allCases), limit: Int = 64, least: Double = 0.34) async -> [Found] {
         await MainActor.run { RecallFeature.shared.askedAt = .now }
         guard let query = await Embedder.shared.query(text)?.map(Int32.init), !Task.isCancelled else { return [] }
         warm()
-        let width = Embedder.width, floor = Int32(least * 65536), masks = (0..<256).map { Source(rawValue: $0).map(wanted.contains) ?? false }
+        let width = Embedder.width, floor = Int32(Self.raw(least) * 65536), masks = (0..<256).map { Source(rawValue: $0).map(wanted.contains) ?? false }
         // Eight stretches of it at once.
         let count = ids.count, stretch = count / 8 + 1
         let near = Mutex<[(row: Int, near: Int32)]>([])
@@ -188,7 +201,7 @@ actor Recall {
         return best.values.sorted { $0.near > $1.near }.prefix(limit).compactMap { row, near in
             var found: Found?
             Self.run(db, "SELECT t.source, t.key, p.text FROM parts p JOIN things t ON t.id = p.thing WHERE p.id = ?", [.int(ids[row])]) { s in
-                found = Source(rawValue: Int(sqlite3_column_int(s, 0))).map { Found(source: $0, key: Self.text(s, 1), part: Self.text(s, 2), near: Double(near) / 65536) }
+                found = Source(rawValue: Int(sqlite3_column_int(s, 0))).map { Found(source: $0, key: Self.text(s, 1), part: Self.text(s, 2), near: Self.scaled(Double(near) / 65536)) }
             }
             return found
         }
@@ -215,6 +228,12 @@ actor Recall {
 
     func start() {
         guard work == nil else { return }
+        // The one before was asked for: this one comes in its place, and the half that sees after the words.
+        let old = Store.folder("Models").appendingPathComponent(Embedder.old), files = FileManager.default
+        if SpeechModels.shared[Embedder.model] == .there {
+            try? files.removeItem(at: old)
+            if SpeechModels.shared[Embedder.sight] == .missing, Store.isInstalled { SpeechModels.shared.fetch(Embedder.sight) }
+        } else if files.fileExists(atPath: old.path), Store.isInstalled { SpeechModels.shared.fetch(Embedder.model) }
         work = Task(priority: .utility) {
             while !Task.isCancelled {
                 if SpeechModels.shared[Embedder.model] == .there { await self.round() }
@@ -276,7 +295,7 @@ actor Recall {
         left = files.count; isReady = true
         // The beginning of every text, so all can be found; then documents whole, pictures, which take longer, and code whole.
         let isMuch = files.count > 64
-        if isMuch { guard await learn(files.filter { !$0.hasStart && $0.thing.source != .picture }.map(\.thing), beginning: true, much: false) else { return } }
+        if isMuch { guard await learn(files.filter { !$0.hasStart && !$0.thing.source.isSeen }.map(\.thing), beginning: true, much: false) else { return } }
         for source in [Recall.Source.file, .picture, .code] { guard await learn(files.filter { $0.thing.source == source }.map(\.thing), beginning: false, much: isMuch) else { return } }
     }
 
@@ -289,7 +308,7 @@ actor Recall {
         while isPoked {
             isPoked = false
             let changed = fresh; fresh = []
-            var due = await Self.due([.clip], Self.clips()) + Self.due([.said], Self.said())
+            var due = await Self.due([.clip, .shot], Self.clips()) + Self.due([.said], Self.said())
             if Pref.rewind.value { due += await Self.due([.rewind], Rewind.shared.stays()) }
             var all = due.map(\.thing)
             if !changed.isEmpty { all += await FileIndex.changed(changed) }
@@ -300,7 +319,7 @@ actor Recall {
 
     /// Reads things and keeps what they're about, some at a time, the next being read from the disk meanwhile. False if stopped.
     private func learn(_ things: [Recall.Thing], beginning: Bool, much: Bool, isQuick: Bool = false) async -> Bool {
-        let lot = things.first?.source == .picture ? 8 : beginning ? 64 : 8
+        let lot = things.first?.source.isSeen == true ? 8 : beginning ? 64 : 8
         var next = Task { await Self.read(things.prefix(lot), beginning) }, at = 0
         while at < things.count {
             var from = ContinuousClock.now
@@ -308,14 +327,19 @@ actor Recall {
             spent.disk += .now - from; from = .now
             let after = things.dropFirst(at + lot).prefix(lot)
             next = Task { await Self.read(after, beginning) }
-            let texts = made.flatMap { one in one.parts.map { (title: one.thing.title, text: $0) } }
-            guard let found = await Embedder.reader.things(texts, most: beginning && made.first?.thing.source != .picture ? 64 : 512, turn: { await RecallFeature.shared.turn($0, much: much, isQuick: isQuick) }), !Task.isCancelled else {
+            let turn: @Sendable (Duration) async -> Int = { await RecallFeature.shared.turn($0, much: much, isQuick: isQuick) }
+            let texts = made.filter { $0.sight == nil }.flatMap { one in one.parts.map { (title: one.thing.title, text: $0) } }, sights = made.compactMap(\.sight)
+            guard let read = texts.isEmpty ? [] : await Embedder.reader.things(texts, most: beginning ? 64 : 512, turn: turn), let seen = sights.isEmpty ? [] : await Embedder.reader.looks(sights, turn: turn), !Task.isCancelled else {
                 next.cancel()
                 return false
             }
             spent.meaning += .now - from; from = .now
-            var n = 0
-            await Recall.shared.keep(made.map { one in defer { n += one.parts.count }; return (one, Array(found[n..<(n + one.parts.count)])) })
+            var n = 0, k = 0
+            await Recall.shared.keep(made.map { one in
+                if one.sight != nil { defer { k += 1 }; return (one, [seen[k]]) }
+                defer { n += one.parts.count }
+                return (one, Array(read[n..<(n + one.parts.count)]))
+            })
             spent.keeping += .now - from
             at += lot
             if !isQuick {
@@ -353,9 +377,10 @@ actor Recall {
     private static func clips() -> [Recall.Thing] {
         guard Pref.clipboard.value else { return [] }
         return ClipboardHistory.shared.all.compactMap { clip in
-            guard clip.kind == .text || clip.recognized != nil else { return nil }
-            let text = String((clip.recognized ?? ClipboardHistory.shared.fullText(clip) ?? "").prefix(8192))
-            return text.count < 3 ? nil : Recall.Thing(source: .clip, key: clip.id.uuidString, stamp: clip.recognized == nil ? "0" : "1", title: nil) { _ in text }
+            if let picture = ClipboardHistory.shared.imageURL(clip) { return Embedder.sight.isThere ? Recall.Thing(source: .shot, key: clip.id.uuidString, stamp: "0", title: nil, picture: picture) : nil }
+            guard clip.kind == .text else { return nil }
+            let text = String((ClipboardHistory.shared.fullText(clip) ?? "").prefix(8192))
+            return text.count < 3 ? nil : Recall.Thing(source: .clip, key: clip.id.uuidString, stamp: "0", title: nil) { _ in text }
         }
     }
     private static func said() -> [Recall.Thing] { Transcripts.shared.all.map { one in Recall.Thing(source: .said, key: one.id.uuidString, stamp: "\(one.text.count)-\(one.model)", title: nil) { _ in one.text } } }
@@ -376,16 +401,30 @@ extension FileIndex {
     /// Documents, then code, then pictures, the newest of each first.
     func documents() async -> [Recall.Thing] {
         let found = await paths([Self.prose, Self.code, FilesIndex.pictures])
-        return await Self.things([(.file, found[0]), (.code, found[1]), (.picture, found[2])])
+        return await Self.things([(.file, found[0]), (.code, found[1])] + (Embedder.sight.isThere ? [(.picture, found[2])] : []))
     }
     @concurrent private nonisolated static func things(_ all: [(Recall.Source, [(path: String, modified: Date)])]) async -> [Recall.Thing] {
         let far = far
-        return all.flatMap { source, files in files.filter { file in !far.contains { file.path.hasPrefix($0) } }.sorted { $0.modified > $1.modified }.prefix(1 << 16).map { thing($0.path, source, Int($0.modified.timeIntervalSince1970) / 60) } }
+        return all.flatMap { source, files in fair(files.filter { file in !far.contains { file.path.hasPrefix($0) } }).prefix(1 << 18).map { thing($0.path, source, Int($0.modified.timeIntervalSince1970) / 60) } }
+    }
+
+    /// The newest first, but a thousand of one project at a time: sixty thousand textures of a game don't come before every photograph.
+    private nonisolated static func fair(_ files: [(path: String, modified: Date)]) -> [(path: String, modified: Date)] {
+        let home = NSHomeDirectory().split(separator: "/").count
+        var had: [Substring: Int] = [:]
+        let placed = files.sorted { $0.modified > $1.modified }.map { file -> (Int, (path: String, modified: Date)) in
+            // As far as the second folder under his own.
+            var end = file.path.startIndex, left = home + 3
+            while left > 0, let next = file.path[end...].dropFirst().firstIndex(of: "/") { end = next; left -= 1 }
+            defer { had[file.path[..<end], default: 0] += 1 }
+            return (had[file.path[..<end], default: 0] >> 10, file)
+        }
+        return placed.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.map(\.element.1)
     }
 
     /// Where disks are that aren't in this Mac: servers, and the inside of Linux machines, which come and go with thousands of files
     /// nobody wrote. Found by name all the same.
-    private nonisolated static var far: [String] {
+    nonisolated static var far: [String] {
         var all: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&all, MNT_NOWAIT)
         defer { free(all) }
@@ -401,7 +440,7 @@ extension FileIndex {
         let far = far
         return paths.compactMap { path in
             var info = stat()
-            guard let source = source(path), !far.contains(where: path.hasPrefix), lstat(path, &info) == 0 else { return nil }
+            guard let source = source(path), source != .picture || Embedder.sight.isThere, !far.contains(where: path.hasPrefix), lstat(path, &info) == 0 else { return nil }
             let made = thing(path, source, info.st_mtimespec.tv_sec / 60)
             // An old one beside it comes with the listing, if it's among those kept.
             return source == .picture && (known[path] == made.stamp || Date.now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 86400) ? nil : made
@@ -410,68 +449,12 @@ extension FileIndex {
 
     private nonisolated static func thing(_ path: String, _ source: Recall.Source, _ minute: Int) -> Recall.Thing {
         let name = (path as NSString).lastPathComponent
+        if source == .picture { return Recall.Thing(source: source, key: path, stamp: "\(minute)", title: nil, picture: URL(fileURLWithPath: path)) }
         return Recall.Thing(source: source, key: path, stamp: "\(minute)", title: source == .code ? name : (name as NSString).deletingPathExtension) { beginning in
-            if source == .picture { return await Seeing.shared.words(path) }
             switch (path as NSString).pathExtension.lowercased() {
             case "pdf", "docx", "doc", "odt", "rtf": return Documents.read([path]).first
             default: return (try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)))?.readData(ofLength: beginning ? 1 << 12 : 1 << 20).withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
             }
         }
-    }
-}
-
-/// What is in a picture, in words: what macOS sees in it and the text it can read there.
-actor Seeing {
-    static let shared = Seeing()
-    private var last: Task<Void, Never>?
-
-    /// Many may be asked for at once. They are opened side by side, but looked at one at a time: Vision holds on to its thread,
-    /// and with many at once none is left for it to end on.
-    @concurrent nonisolated func words(_ path: String) async -> String? {
-        guard let image = autoreleasepool(invoking: { Self.open(path) }) else { return nil }
-        return await look(image)
-    }
-
-    private func look(_ image: CGImage) async -> String? {
-        let before = last, now = Task { await before?.value; return await Self.look(image) }
-        last = Task { _ = await now.value }
-        return await now.value
-    }
-
-    /// Small: a large one is opened at a half or a quarter of its size, which is much quicker.
-    private nonisolated static func open(_ path: String) -> CGImage? {
-        // An icon says nothing.
-        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = about[kCGImagePropertyPixelWidth] as? Int, let height = about[kCGImagePropertyPixelHeight] as? Int, min(width, height) >= 128 else { return nil }
-        // A photograph is known by what is in it, a screenshot by what it says: that takes more of it.
-        let isPhoto = (about[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFMake] != nil
-        let small = max(width, height) > 4096 ? 4 : max(width, height) > 2048 ? 2 : 1
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceSubsampleFactor: small,
-                                                               kCGImageSourceThumbnailMaxPixelSize: isPhoto ? 1024 : 1536, kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-    }
-
-    @concurrent private nonisolated static func look(_ image: CGImage) async -> String? {
-        let seen = (try? await ClassifyImageRequest().perform(on: image)) ?? []
-        var reading = RecognizeTextRequest()
-        reading.recognitionLevel = .fast; reading.usesLanguageCorrection = false
-        let lines = ((try? await reading.perform(on: image)) ?? []).compactMap { $0.topCandidates(1).first?.string }.filter { $0.count > 2 }
-        let things = seen.filter { $0.confidence > 0.25 }.sorted { $0.confidence > $1.confidence }.prefix(8).map { $0.identifier.replacingOccurrences(of: "_", with: " ") }
-        let words = [things.isEmpty ? nil : "A picture of " + things.joined(separator: ", ") + ".", lines.isEmpty ? nil : lines.joined(separator: " ")].compactMap(\.self)
-        return words.isEmpty ? nil : words.joined(separator: "\n")
-    }
-
-    /// How long opening and looking take, for checks: one at a time, then as the app does.
-    @concurrent nonisolated static func time(_ paths: [String]) async -> String {
-        let clock = ContinuousClock()
-        var opening = Duration.zero, looking = Duration.zero, some = 0
-        for path in paths.prefix(16) {
-            var from = clock.now
-            let image = autoreleasepool { open(path) }
-            opening += clock.now - from; from = clock.now
-            if let image { if await look(image) != nil { some += 1 }; looking += clock.now - from }
-        }
-        let from = clock.now
-        await withTaskGroup(of: Void.self) { group in for path in paths.dropFirst(16) { group.addTask { _ = await shared.words(path) } } }
-        return "\(some) of 16 say something; opening \(opening / 16), looking \(looking / 16); together \((clock.now - from) / max(1, paths.count - 16)) each"
     }
 }

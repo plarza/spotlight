@@ -432,13 +432,15 @@ enum Items {
         // Where it is, then when it changed: two files of one name are told apart by their folders.
         var details = [url.deletingLastPathComponent().path.abbreviatingTilde]
         if let modified { details.append(when(modified)) }
-        let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp", "avif", "tiff", "pdf"]
-        let icon: ItemIcon = pictures.contains(url.pathExtension.lowercased()) ? .thumbnail(url) : .file(path)
-        var item = Item(id: id, title: url.lastPathComponent, subtitle: details.joined(separator: " · "), icon: icon, actions: actions,
+        var item = Item(id: id, title: url.lastPathComponent, subtitle: details.joined(separator: " · "), icon: picture(path), actions: actions,
                         learns: false, preview: .file(url))
         item.drag = .files([url])
         return item
     }
+
+    private static let shown: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "avif", "tiff", "tif", "bmp", "svg", "icns", "psd", "dng", "raw", "cr2", "cr3", "nef", "arw", "pdf", "mp4", "mov", "m4v", "webm", "mkv", "avi"]
+    /// What a file is known by: itself, where it can be seen, or its kind.
+    static func picture(_ path: String) -> ItemIcon { shown.contains((path as NSString).pathExtension.lowercased()) ? .thumbnail(URL(fileURLWithPath: path)) : .file(path) }
 
     /// The apps that open it, the usual one first.
     private static func openWith(_ url: URL) -> LauncherAction {
@@ -469,6 +471,8 @@ enum Items {
     /// A file found by what it's about, with the part of it that is.
     static func related(_ found: Recall.Found, typed: String) -> Item {
         var item = file(found.key)
+        // A picture says it all itself.
+        if found.source.isSeen { return item }
         item.rich = FoundRow(path: found.key, line: found.part.split(whereSeparator: \.isNewline).joined(separator: " "), typed: typed)
         return item
     }

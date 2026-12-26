@@ -14,7 +14,7 @@ nonisolated struct FoundRow: RichRow {
 
     @MainActor var body: some View {
         HStack(spacing: 12) {
-            IconView(icon: .file(path), size: 32)
+            IconView(icon: Items.picture(path), size: 32)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(name).type(.body).lineLimit(1).truncationMode(.middle).layoutPriority(1)

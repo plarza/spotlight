@@ -116,13 +116,15 @@ the last seconds are read again while you talk. `Lab/quiet.sh . --dictate
 would wait after the last word. `Resources/meaning.words`, made by `Scripts/gen-meaning.py`, tells
 how near two texts are in meaning; `Resources/menu-said.txt` is written by hand.
 
-Search by meaning (`Recall/`): `Embedder` runs EmbeddingGemma on llama.cpp, which `deps.sh` builds on the speech engine's
-own ggml, and says where a text lies in 256 numbers. `Recall` keeps those with the first lines of each part, and where the
+Search by meaning (`Recall/`): `Embedder` runs EmbeddingGemma 2 on llama.cpp, which `deps.sh` builds on the speech engine's
+own ggml, and says where a text or a picture lies in 256 numbers, both in one space. `Recall` keeps those with the first lines of each part, and where the
 thing is; `RecallFeature` keeps it in step: beginnings before wholes, many texts to a batch, what is new in between, and nothing
-while he types. A second copy of the model does the reading, so a search never queues behind it. Pictures are put into words by
-Vision (`Seeing`), one at a time: it blocks its thread, and many at once leave none. `--recall scale <folders>` times all this on real files. `Everything` puts nearness in meaning and the very words on one scale.
+while he types. A second copy of the model does the reading, so a search never queues behind it. Pictures go to the
+model itself (`Sight`), in up to 64 squares of 48 pixels, one at a time: read together, this llama.cpp gives some of them
+another's place. No project puts more than a thousand files before those of the others. `--recall pictures <list> <queries>`
+says how long they take and what is found. `--recall scale <folders>` times all this on real files. `Everything` puts nearness in meaning and the very words on one scale.
 `Lab/quiet.sh . --recall $PWD/Tests/recall-things.tsv $PWD/Tests/recall.tsv` says how often the thing meant comes first
-(64 of 64; the sum of word vectors that menus still use, 47), `--recall whole <folder>` runs all of it on invented things.
+(62 of 64; the sum of word vectors that menus still use, 47), `--recall whole <folder>` runs all of it on invented things.
 
 Events and reminders (`Agenda/`) are read by `Appointment`, which takes the times and days out of a line and keeps the
 rest as the title; `Tests/plans.tsv` is what it has to get right (`Lab/quiet.sh . --plans $PWD/Tests/plans.tsv`). They

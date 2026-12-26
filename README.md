@@ -39,7 +39,7 @@ Right-click a result to copy its path, open it in a different app or show it in 
 
 ## Find something when you've forgotten what it's called
 
-Search everything looks through your documents, clipboard, Rewind and dictation by what they're about. `wifi at the hotel` finds the note with the network name in it, even if the note never says "wifi". It needs a 334 MB download. The first time, it goes through the start of every file so you can search within minutes, then reads the rest in the background.
+Search everything looks through your documents, pictures, code, clipboard, Rewind and dictation by what they're about. `wifi at the hotel` finds the note with the network name in it, even if the note never says "wifi". `dog` finds the photo of one. It needs an 865 MB download. The first time, it goes through the start of every file so you can search within minutes, then reads the rest in the background.
 
 <p align="center"><img src="docs/everything.webp" width="560" alt="“wifi at the hotel” finding a travel note with a network name and password"></p>
 
