@@ -275,7 +275,7 @@ enum Bench {
         let (model, panel, shot) = offscreen(into: folder)
         // Exchange rates and the translator take a moment the first time.
         for query in ["1 usd in yen", "hello in spanish"] { model.reset(to: [RootScreen.shared]); model.setQuery(query); CLI.wait(upTo: 8) { model.pending == nil } }
-        for (name, query) in [("translate", "where is the train station in spanish"), ("money", "100 usd in yen * 10"), ("define", "define serendipity"), ("color", "#ff5733")] {
+        for (name, query) in [("translate", "where is the train station in spanish"), ("money", "100 usd in yen * 10"), ("define", "define serendipity"), ("color", "#ff5733"), ("event", "lunch with Priya friday 1pm")] {
             model.reset(to: [RootScreen.shared])
             model.setQuery(query)
             CLI.wait(upTo: 8) { model.pending == nil }
@@ -289,7 +289,7 @@ enum Bench {
         let history = Transcripts.shared
         history.clear(); Pref.dictationKeep.value = 256
         for (text, app) in [("The kettle had boiled twice before anyone noticed.", "Pages"), ("Pick up milk, eggs and the good bread on the way home.", "Reminders"), ("Can you move the meeting to Thursday at 3 and tell Priya that the new build is ready? I also need 12 copies of the lease.", "Mail")] { history.add(text, [Float](repeating: 0, count: 90_000 + text.count * 600), app: app) }
-        for (name, screen) in [("files", Showcase.files()), ("clipboard", SampleClips() as Screen), ("emoji", EmojiScreen(query: "huh")), ("models", ModelsScreen()), ("history", TranscriptsScreen()), ("settings", SettingsScreen(.windows))] {
+        for (name, screen) in [("files", Showcase.files()), ("everything", Showcase.everything()), ("clipboard", SampleClips() as Screen), ("emoji", EmojiScreen(query: "huh")), ("models", ModelsScreen()), ("history", TranscriptsScreen()), ("settings", SettingsScreen(.windows))] {
             model.reset(to: [RootScreen.shared, screen]); model.search(select: .first); CLI.wait(upTo: 8) { model.pending == nil }; RunLoop.main.run(until: Date().addingTimeInterval(0.75)); shot(name)
         }
         history.clear()
@@ -300,6 +300,7 @@ enum Bench {
         Pref.rewind.value = false
         panel.orderOut(nil)
         try? Showcase.switcher()?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("switcher.png"))
+        try? Showcase.spelling()?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("spelling.png"))
         try? DictationCheck.still("Can you move the meeting to Thursday at 3 and tell Priya that the new build is ready")?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("pill.png"))
     }
 

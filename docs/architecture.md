@@ -126,6 +126,14 @@ Events and reminders (`Agenda/`) are read by `Appointment`, which takes the time
 rest as the title; `Tests/plans.tsv` is what it has to get right (`Lab/quiet.sh . --plans $PWD/Tests/plans.tsv`). They
 are kept by macOS's Calendar and Reminders, which are asked for only when the first is added.
 
+Spelling (`Spelling/`): `Speller` lists what each word could have been, from macOS's dictionary, the words people mix up
+and those one slip away, and `Judge`, a small language model on llama.cpp, says how likely the sentence is with each. A
+word is called wrong only when another is much likelier. `Field` reads and changes the text field in front through
+accessibility; `Proofreader` watches it and draws the lines. `Lab/quiet.sh . --spelling $PWD/Tests/spelling-new.tsv
+$PWD/Tests/spelling-new-fine.txt` says how many mistakes are put right and how many good lines are touched; those two files
+were written after the lists and nothing may be tuned on them. `--field` tries it on a text view in another process, and
+needs the screen unlocked: macOS shows no app's windows to another while it is locked.
+
 Translation (`Search/Translator.swift`) is macOS's own: it did better than the open models tried beside
 it, and it needs no download. It takes at least a fifth of a second for a
 sentence, so `Translator.guess` starts on what comes before "in" while the language's name is still being typed.

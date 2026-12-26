@@ -66,6 +66,21 @@ enum Main {
             Embedder.shared.close()
             exit(0)
         }
+        // `--spelling Tests/spelling.tsv Tests/spelling-fine.txt`: what is put right, missed and wrongly touched.
+        if let index = CommandLine.arguments.firstIndex(of: "--spelling"), !Store.isInstalled, CommandLine.arguments.count > index + 2 {
+            _ = NSApplication.shared
+            SpellingCheck.run(CommandLine.arguments[index + 1], CommandLine.arguments[index + 2])
+            Judge.shared.close()
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--field-host") { FieldCheck.host() }
+        // `--field [folder]`: a text view in another process read, marked and put right.
+        if let index = CommandLine.arguments.firstIndex(of: "--field"), !Store.isInstalled {
+            _ = NSApplication.shared
+            let code = FieldCheck.run(CommandLine.arguments.count > index + 1 ? URL(fileURLWithPath: CommandLine.arguments[index + 1]) : nil)
+            Judge.shared.close()
+            exit(code)
+        }
         // `--menus <bundle identifier> <words> …`: what is found in the menus of a running app, read and never pressed.
         if let index = CommandLine.arguments.firstIndex(of: "--menus"), CommandLine.arguments.count > index + 1 {
             _ = NSApplication.shared
@@ -89,6 +104,7 @@ enum Main {
         }
         if CommandLine.arguments.contains("--bench") {
             Bench.run()
+            Speech.shared.close(); Embedder.shared.close(); Judge.shared.close()
             exit(0)
         }
         // A test copy would take ⌘Space and the rest from the app in use.
@@ -161,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        defer { Embedder.shared.close() }
+        defer { Embedder.shared.close(); Judge.shared.close() }
         Features.shared.stopAll()
         KeepAwake.shared.stop(quietly: true)
         SystemShortcuts.releaseAll()

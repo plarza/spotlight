@@ -41,6 +41,7 @@ enum Commands {
         commands += Snippets.commands
         commands += Dictation.commands
         commands += RewindFeature.commands
+        commands += Proofreader.commands
         commands += AppCommands.commands
         return commands
     }()

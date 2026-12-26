@@ -30,6 +30,20 @@ enum Showcase {
 
     static func files() -> Screen { SampleFiles() }
 
+    static func everything() -> Screen { SampleEverything() }
+
+    /// A letter with mistakes in it, one of them pointed at.
+    static func spelling() -> NSBitmapImageRep? {
+        let model = Bubble.Model(), there = Mistake(range: NSRange(location: 0, length: 5), word: "there", instead: ["they're", "their"])
+        model.mark = Proofreader.Mark(mistake: there, range: there.range, place: nil); model.isShown = true
+        let panel = OverlayPanel { SpellingLetter(model: model) }
+        panel.setFrame(NSRect(origin: Unseen.origin, size: CGSize(width: 600, height: 276)), display: false)
+        Unseen.open(panel)
+        for _ in 0..<32 { RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 64)); panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush() }
+        defer { panel.orderOut(nil) }
+        return Unseen.picture(of: panel)
+    }
+
     /// ⌘Tab, on them.
     static func switcher() -> NSBitmapImageRep? {
         let stage = CardStage(), panel = OverlayPanel { CardStageView(stage: stage) }
@@ -61,6 +75,23 @@ enum Showcase {
         }
     }
 
+    /// Search everything as it looks once there are things.
+    private final class SampleEverything: Screen {
+        let title = "Search everything", placeholder = "Describe what you’re looking for", symbol = "sparkle.magnifyingglass", initialQuery = "wifi at the hotel", layout = ScreenLayout.split
+        let filters = ["All", "Documents", "Clipboard", "Rewind", "Dictation"]
+        func results(for query: String, filter: String?) -> [ResultSection] {
+            func one(_ title: String, _ about: String, _ icon: ItemIcon, _ text: String) -> Item {
+                Item(id: title, title: title, subtitle: about, icon: icon, actions: [LauncherAction("Open", symbol: "arrow.up.forward.square") { .stay }], learns: false, preview: .text(text))
+            }
+            let page = ItemIcon.image(NSWorkspace.shared.icon(for: .rtf))
+            return [ResultSection(title: nil, items: [
+                one("Lisbon.rtf", "~/Documents/Travel", page, "Lisbon\n\nRoom 14, second floor. Breakfast until 10.\n\nNetwork: Pensao-Guest\nPassword: azulejo-seven\n\nThe tram stop is at the end of the street. Buy the day ticket, it covers the ferry too."),
+                one("Reception closes at 11 pm", "Copied from Mail", .tile("doc.on.clipboard", .systemBlue), ""),
+                one("The internet drops out upstairs", "Dictated in Notes", .tile("waveform", .systemIndigo), ""),
+                one("Packing list.rtf", "~/Documents/Travel", page, "")])]
+        }
+    }
+
     /// File search as it looks once there are files.
     private final class SampleFiles: Screen {
         let title = "Search files", placeholder = "Files", symbol = "folder", initialQuery = "lease"
@@ -75,6 +106,32 @@ enum Showcase {
             return [ResultSection(title: "Names", items: [file("Lease", "~/Documents/Flat · Yesterday, 16:20", .folder), file("Lease agreement.pdf", "~/Documents/Flat · 3 March", .pdf), file("Lease renewal.rtf", "~/Documents/Flat · 12 February", .rtf)]),
                     ResultSection(title: "Text", items: [said("Moving checklist.rtf", "~/Documents", "Ask for two signed copies of the lease before the 14th"), said("Notes from March.rtf", "~/Documents/Archive", "The new lease runs for eighteen months from April")])]
         }
+    }
+}
+
+private struct SpellingLetter: View {
+    let model: Bubble.Model
+    /// A `*` before a word marks it.
+    private static let lines = ["Hi Priya,", "I think *there going to be a bit late, so we could", "start *definately by seven. Can you *sent me the", "address again?"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(Self.lines, id: \.self) { line in
+                HStack(spacing: 6) {
+                    ForEach(Array(line.split(separator: " ").enumerated()), id: \.offset) { _, word in
+                        let marked = word.hasPrefix("*")
+                        Text(marked ? word.dropFirst() : word)
+                            .overlay(alignment: .bottom) { if marked { Capsule().fill(Color.orange).frame(height: 2).offset(y: 2) } }
+                            .overlay(alignment: .topLeading) { if word == "*there" { BubbleView(model: model, pick: { _, _ in }, ignore: { _ in }).frame(width: BubbleView.size(model.mark!).width, height: BubbleView.size(model.mark!).height).offset(x: -8, y: -40) } }
+                    }
+                }
+                .zIndex(line.contains("*there") ? 1 : 0).padding(.bottom, line.hasPrefix("Hi") ? 24 : 0)
+            }
+        }
+        .font(.system(size: 20)).foregroundStyle(Color.ink).environment(\.colorScheme, .dark)  // aza: an invented window
+        .padding(30).frame(width: 560, height: 236, alignment: .leading)
+        .background(Color(white: 0.13), in: .rect(cornerRadius: 16, style: .continuous))  // aza: an invented window
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

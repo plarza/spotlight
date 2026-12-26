@@ -44,6 +44,10 @@ nonisolated enum Pref {
     static let dictionary = Key("dictionary.enabled", true)
     static let translate = Key("translate.enabled", true)
     static let recall = Key("recall.enabled", true)
+    /// Off until he asks for it: it marks what is written in other apps.
+    static let spelling = Key("spelling.enabled", false)
+    static let spellingKnown = Key("spelling.known", [String]())
+    static let spellingIgnored = Key("spelling.ignored", [String]())
     static let agenda = Key("agenda.enabled", true)
     static let emoji = Key("emoji.enabled", true)
     static let emojiSkinTone = Key("emoji.skinTone", 0)
@@ -124,7 +128,7 @@ nonisolated enum Pref {
     /// backup, and watched for changes.
     static let all: [any Registered] = [
         launcher, launcherShowRecent, launcherSearchEngine, launcherAppScopes, clipboard, clipboardLimit, clipboardDays, clipboardIgnoredApps,
-        clipboardRecognizeText, calculator, calculatorRates, dictionary, translate, recall, agenda, emoji, emojiSkinTone, files, filesScopes, filesIgnored,
+        clipboardRecognizeText, calculator, calculatorRates, dictionary, translate, recall, spelling, spellingKnown, spellingIgnored, agenda, emoji, emojiSkinTone, files, filesScopes, filesIgnored,
         filesInLauncher, uninstaller, menus, selection, snippets, dictation, dictationKey, dictationMicrophone, dictationModel, dictationLanguage, dictationKeep, dictationDays, dictationSound, dictationTidy, dictationWords, rewind, rewindRoom, rewindIgnored, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
         quitOnClose, quitOnCloseExceptions, windowManagement, windowGap, greenButton, focusFollowsMouse, focusFollowsMouseDelay,
         focusFollowsMouseRaise, scroll, scrollVertical, scrollHorizontal, mouseAcceleration, screenshot, screenshotQuality,

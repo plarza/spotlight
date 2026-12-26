@@ -23,6 +23,12 @@ A few more to try:
 - `quit slack and zoom`
 - `awake until 5pm`
 
+## Add an event
+
+Type it the way you'd say it and it goes into Calendar. `remind me to call the bank at 3` goes into Reminders. If the time clashes with something else, you'll see that before you add it.
+
+<p align="center"><img src="docs/event.webp" width="560" alt="“lunch with Priya friday 1pm”, ready to add to Calendar"></p>
+
 ## Find a file
 
 Search by name or by something written inside the file. Results show the matching line, and new files turn up as soon as they're saved.
@@ -30,6 +36,12 @@ Search by name or by something written inside the file. Results show the matchin
 <p align="center"><img src="docs/files.webp" width="560" alt="Files found for “lease”, by name and by a line inside them"></p>
 
 Right-click a result to copy its path, open it in a different app or show it in Finder. You can also drag it straight into another window.
+
+## Find something when you've forgotten what it's called
+
+Search everything looks through your documents, clipboard, Rewind and dictation by what they're about. `wifi at the hotel` finds the note with the network name in it, even if the note never says "wifi". It needs a 334 MB download, and reads your files while the Mac is plugged in and idle.
+
+<p align="center"><img src="docs/everything.webp" width="560" alt="“wifi at the hotel” finding a travel note with a network name and password"></p>
 
 ## Get back something you copied
 
@@ -57,6 +69,14 @@ The speech model runs on your Mac. Parakeet is the default and only understands 
 
 <p align="center"><img src="docs/models.webp" width="560" alt="Speech models to download, with their size, accuracy and speed"></p>
 
+## Fix your spelling in any app
+
+Misspelled words get an orange line under them while you write. So do real words that are wrong in that sentence, like "there" for "they're". Point at one to see what it should be, or press ⌃; to fix the whole sentence. It leaves slang, lowercase and grammar alone, and nothing changes until you ask.
+
+<p align="center"><img src="docs/spelling.webp" width="560" alt="A letter with three words underlined, and “they're” offered over “there”"></p>
+
+It's off until you turn it on in Settings, and it only knows English well. The wrong-word part needs a 386 MB download. Terminals and code editors are skipped. Google Docs doesn't tell other apps where its words are, so select the text there and press ⌃;.
+
 ## Find something you saw earlier
 
 Rewind remembers what was in your active window, so you can search for a page or note you've since closed. It's off by default. It ignores private browsing windows and password managers, and you can add other apps to that list.
@@ -77,7 +97,7 @@ Snippets, area screenshots, copying text off the screen, a colour picker, search
 
 ## What leaves your Mac
 
-Nothing you search, copy, dictate or record with Rewind is uploaded. Spotlight connects to the internet to get exchange rates and to download a speech model if you pick one. If you choose to search the web, that opens in your browser.
+Nothing you search, write, copy, dictate or record with Rewind is uploaded. Spotlight connects to the internet to get exchange rates and to download the models you ask for. If you choose to search the web, that opens in your browser.
 
 ## Install
 

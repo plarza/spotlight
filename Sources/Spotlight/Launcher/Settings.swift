@@ -95,7 +95,7 @@ extension Shortcut {
 
 /// The groups of the settings page, in its order.
 enum SettingsSection: String, CaseIterable {
-    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji", snippets = "Snippets", dictation = "Dictation", rewind = "Rewind"
+    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji", spelling = "Spelling", snippets = "Snippets", dictation = "Dictation", rewind = "Rewind"
     case switcher = "Window switcher", windows = "Windows", layout = "Window layout", dock = "Dock", spaces = "Spaces"
     case mouse = "Mouse", capture = "Capture", awake = "Keep awake", shortcuts = "Shortcuts", permissions = "Permissions"
     case general = "General"
@@ -110,6 +110,7 @@ enum SettingsSection: String, CaseIterable {
         case .files: ("doc.text.magnifyingglass", .systemBlue)
         case .tools: ("function", .systemOrange)
         case .emoji: ("face.smiling", .systemYellow)
+        case .spelling: ("textformat.abc.dottedunderline", .systemOrange)
         case .snippets: ("text.quote", .systemPink)
         case .dictation: ("mic", .systemRed)
         case .rewind: ("arrow.counterclockwise", .systemIndigo)
@@ -239,6 +240,16 @@ enum Settings {
         add("emoji.tone", .emoji) {
             .choice("Skin tone", symbol: "hand.raised", Pref.emojiSkinTone.binding, Array(0..<6), style: .menu) { ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"][$0] }
         }
+
+        flag("spelling", "Check spelling in every app", "Underlines typos, and words that are right but not meant", "textformat.abc.dottedunderline", .spelling, Pref.spelling, "spell check", "autocorrect", "typo", "grammar", "proofread")
+        keys("spelling.fix", .spelling)
+        add("spelling.model", .spelling) {
+            let model = Judge.model, state = SpeechModels.shared[model]
+            let note = switch state { case .there: "Ready"; case .coming(let part): part.formatted(.percent.precision(.fractionLength(0))); case .checking: "Checking…"; case .missing: "Download"; case .failed(let why): why }
+            return .action("Model for wrong words", symbol: "arrow.down.circle", value: note) { SpeechModels.shared.fetch(model) }.detail("\(model.name), \(model.bytes). Tells “their” from “there”")
+        }
+        add("spelling.known", .spelling, screen: { StringListScreen(Pref.spellingKnown, title: "Words to leave alone", placeholder: "Add a word") }) { .list("Words to leave alone", Pref.spellingKnown.binding).symbol("character.book.closed") }
+        add("spelling.ignored", .spelling, screen: { AppListScreen(Pref.spellingIgnored, title: "Excluded apps") }) { apps("Excluded apps", "Terminals and code editors are never checked", "nosign", Pref.spellingIgnored) }
 
         flag("snippets", "Snippets", "Type a snippet’s keyword in any app to insert it", "text.quote", .snippets, Pref.snippets, "expand", "abbreviation")
         add("snippets.all", .snippets, screen: { SnippetsScreen() }) { .status("Edit snippets", symbol: "list.bullet", Snippets.shared.all.isEmpty ? "None" : "\(Snippets.shared.all.count)") }

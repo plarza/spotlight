@@ -41,6 +41,14 @@ nonisolated final class Meaning: Sendable {
         return length > 0 ? vDSP.divide(sum, length) : nil
     }
 
+    /// Whole words by how common they are: the pieces stand in that order.
+    var ranks: [String: Int] {
+        var out: [String: Int] = [:]
+        for (piece, row) in pieces { let word = String(Substring(piece)); if word.count > 1, word.allSatisfy({ $0.isASCII && $0.isLetter }) { out[word] = Int(row) } }
+        for one in ["a", "i"] { out[one] = 0 }
+        return out
+    }
+
     static func near(_ a: Vector, _ b: Vector) -> Double { Double(vDSP.dot(a, b)) }
 
     /// The pieces of a text, the longest known at each place: "zooming" is "zoom" and "##ing".
