@@ -110,7 +110,12 @@ final class RootScreen: Screen {
             return sections(query)
         }
         if Pref.translate.value { Translator.guess(raw) }
-        guard !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
+        if Pref.agenda.value, let plan = Appointment.read(query), plan.isPlain, clashes?.plan != plan {
+            let titles = await Agenda.shared.clashes(plan)
+            guard !Task.isCancelled else { return nil }
+            clashes = (plan, titles)
+        }
+        guard clashes?.titles.isEmpty == false || !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
         async let emoji = faces == nil ? nil : EmojiCatalog.search(faces!, limit: 8)
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
         async let found = clips == nil ? nil : ClipboardHistory.shared.search(clips!)
@@ -139,6 +144,9 @@ final class RootScreen: Screen {
         if filesWanted(query)?.first == true { return false }
         return results.lazy.flatMap(\.items).first.map { !$0.id.hasPrefix("fallback:") } ?? false
     }
+
+    /// What the last event read would be at the same time as.
+    private var clashes: (plan: Appointment, titles: [String])?
 
     /// The last thing translated, also where it couldn't be.
     private var translated: (wish: Translator.Wish, answer: Translator.Answer)?
@@ -191,6 +199,9 @@ final class RootScreen: Screen {
                 if intents.isEmpty { intents.append(Items.note("No definition for “\(word)”", symbol: "character.book.closed")) }
             }
         }
+        // A sum, a time zone or a translation is what it says first; else it may be something to do.
+        let plan = Pref.agenda.value && answers.isEmpty && Intents.keepAwake(lower) == nil ? Appointment.read(query) : nil
+        if let plan, plan.isPlain { answers.append(Items.appointment(plan, clashes: clashes?.plan == plan ? clashes!.titles : [])) }
         if let awake = Intents.keepAwake(lower) { intents.append(awake) }
         intents += Intents.appVerbs(query, apps: AppCatalog.shared.apps)
         if let url = Intents.url(query) { intents.append(url) }
@@ -223,6 +234,8 @@ final class RootScreen: Screen {
         if Pref.menus.value, query.count > 1, let app = Menus.shared.app { sections.append(ResultSection(title: app.name + " menus", items: Menus.shared.find(query, limit: 4))) }
         sections += extra
         let fallbacks = self.fallbacks(query, definedWord: definedWord, hasMatches: sections.contains { !$0.items.isEmpty })
+        // Only a day: more likely a search, but it can be added.
+        if let plan, !plan.isPlain { sections.append(ResultSection(title: "Calendar", items: [Items.appointment(plan, clashes: [])])) }
         sections.append(ResultSection(title: "Use “\(query.count > 30 ? query.prefix(30) + "…" : query)” with…", items: fallbacks))
 
         // Files, from the index: first when asked for, else before the fallbacks.
@@ -303,7 +316,7 @@ final class RootScreen: Screen {
             if index < 9 { item.accessory = "⌘\(index + 1)" }
             favorites.append(item)
         }
-        var sections = [ResultSection(title: "Favourites", items: favorites)]
+        var sections = [ResultSection(title: "Up next", items: Pref.agenda.value ? Upcoming.shared.next.map { [Items.coming($0, isNext: true)] } ?? [] : []), ResultSection(title: "Favourites", items: favorites)]
         if Pref.launcherShowRecent.value {
             let favored = Set(memory.state.favorites)
             let recent = memory.mostUsed(12).filter { !favored.contains($0) }.compactMap { byID[$0]?.make() }.prefix(6)

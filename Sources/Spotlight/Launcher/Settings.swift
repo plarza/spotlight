@@ -224,6 +224,8 @@ enum Settings {
         keys("launcher.define", .tools)
         flag("translate", "Translation", "Type “good morning in Spanish”", "character.bubble", .tools, Pref.translate, "translate", "language")
         keys("launcher.translate", .tools)
+        flag("agenda", "Events and reminders", "Type “lunch with Sam friday 1pm”", "calendar", .tools, Pref.agenda, "calendar", "reminder", "schedule")
+        keys("agenda.open", .tools)
 
         flag("emoji", "Emoji and symbols", "", "face.smiling", .emoji, Pref.emoji)
         keys("launcher.emoji", .emoji)

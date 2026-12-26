@@ -116,6 +116,10 @@ the last seconds are read again while you talk. `Lab/quiet.sh . --dictate
 would wait after the last word. `Resources/meaning.words`, made by `Scripts/gen-meaning.py`, tells
 how near two texts are in meaning; `Resources/menu-said.txt` is written by hand.
 
+Events and reminders (`Agenda/`) are read by `Appointment`, which takes the times and days out of a line and keeps the
+rest as the title; `Tests/plans.tsv` is what it has to get right (`Lab/quiet.sh . --plans $PWD/Tests/plans.tsv`). They
+are kept by macOS's Calendar and Reminders, which are asked for only when the first is added.
+
 Translation (`Search/Translator.swift`) is macOS's own: it did better than the open models tried beside
 it, and it needs no download. It takes at least a fifth of a second for a
 sentence, so `Translator.guess` starts on what comes before "in" while the language's name is still being typed.

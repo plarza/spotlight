@@ -44,6 +44,8 @@ final class Launcher: Feature {
                 run: { shared.open(query: "define ") }),
         Command(id: "launcher.translate", title: "Translate", group: "Launcher", symbol: "character.bubble",
                 keywords: ["translation", "language"], setting: Pref.translate, needsAccessibility: false, run: { shared.open(query: "translate ") }),
+        Command(id: "agenda.open", title: "Upcoming", group: "Launcher", symbol: "calendar", keywords: ["calendar", "agenda", "events", "reminders", "schedule", "today"], setting: Pref.agenda, needsAccessibility: false, run: { shared.open(AgendaScreen()) }),
+        Command(id: "agenda.undo", title: "Undo last event or reminder", group: "System", symbol: "arrow.uturn.backward", keywords: ["remove", "take back"], setting: Pref.agenda, needsAccessibility: false, run: { Added.shared.undo() }),
         Command(id: "launcher.uninstall", title: "Uninstall app", group: "Launcher", symbol: "trash",
                 keywords: ["remove", "delete app", "cleaner", "appcleaner"], setting: Pref.uninstaller, needsAccessibility: false,
                 run: { shared.open(query: "uninstall ") }),
@@ -126,6 +128,7 @@ final class Launcher: Feature {
         FileIndex.shared.opening()
         LoginItem.shared.refresh()
         if Pref.translate.value { Translator.wake() }
+        Upcoming.shared.look()
         Icons.refresh()
         Rates.shared.refreshIfNeeded()
         model.search(select: .first)

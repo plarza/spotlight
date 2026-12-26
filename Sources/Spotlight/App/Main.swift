@@ -57,6 +57,8 @@ enum Main {
             Speech.shared.close()
             exit(0)
         }
+        // `--plans Tests/plans.tsv`: what lines are read as, as events and reminders.
+        if let index = CommandLine.arguments.firstIndex(of: "--plans"), CommandLine.arguments.count > index + 1 { exit(PlanCheck.run(CommandLine.arguments[index + 1])) }
         // `--menus <bundle identifier> <words> …`: what is found in the menus of a running app, read and never pressed.
         if let index = CommandLine.arguments.firstIndex(of: "--menus"), CommandLine.arguments.count > index + 1 {
             _ = NSApplication.shared

@@ -16,6 +16,8 @@ what you type for what it means before matching names:
 | `100 usd to yen * 10`, `(christmas - today) in weeks`, `3pm london in tokyo + 2h`, `0xff in binary * 2` | any of these chained: every answer is a value the next operation takes, and what follows a conversion works on what it gave |
 | `define serendipity`, `ephemeral meaning`, `define serindipity` | the definition, spelling forgiven |
 | `good morning in spanish`, `translate ich bin müde`, `how do you say thank you in japanese` | the translation, made on the Mac |
+| `lunch with sam friday 1pm`, `gym every monday 7am`, `dinner at luigi's tomorrow at 7` | an event for Calendar, with what it clashes with |
+| `remind me to call the bank at 3`, `remind me in 20 minutes to check the oven` | a reminder |
 | `#ff5733`, `rgb(10, 20, 30)` | the color in every notation |
 | `quit safari`, `force quit zoom`, `restart finder`, `uninstall spotify` | the app, acted on |
 | `quit slack, zoom and discord`, `quit all except safari`, `hide others` | several apps at once |
@@ -43,6 +45,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | File search | A private index of your files, by name and by the text inside them, with the line it is on. It is right the moment a file changes, and does nothing while none does. ~/Library and the dot folders in your home folder, which change all day, never wake the app. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A disk that is unplugged keeps its place and is read again when it is back. Needs Full Disk Access. |
 | Dictionary | A word set as a dictionary sets it: how it is said, its senses, examples and translations. ↩ opens every dictionary you have on. |
 | All Applications, All Actions | Every app as a grid, every command with its shortcut. |
+| Upcoming | The next two weeks of events and what is due, with a way to join the call. The meeting about to start is at the top of the launcher. |
 | Uninstaller | An app with its caches, preferences and containers, to the Trash. |
 
 ## Windows and Spaces

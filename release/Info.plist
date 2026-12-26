@@ -15,7 +15,9 @@
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSMicrophoneUsageDescription</key><string>Spotlight uses the microphone for dictation. Audio is processed on your Mac and never saved.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Spotlight uses the microphone for dictation. Audio is processed on your Mac.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key><string>Spotlight adds the events you type and shows what’s coming up. Nothing leaves your Mac.</string>
+	<key>NSRemindersFullAccessUsageDescription</key><string>Spotlight adds the reminders you type and shows what’s due. Nothing leaves your Mac.</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>
