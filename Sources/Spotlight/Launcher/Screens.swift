@@ -48,10 +48,8 @@ final class ClipboardScreen: Screen {
         let pinned = clips.filter(\.pinned).map(Items.clip)
         var sections = [ResultSection(title: "Pinned", items: pinned)]
         // By day, newest first.
-        let calendar = Calendar.current, today = calendar.startOfDay(for: .now)
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today, week = calendar.date(byAdding: .day, value: -7, to: today) ?? today
         for clip in clips where !clip.pinned {
-            let day = clip.date >= today ? "Today" : clip.date >= yesterday ? "Yesterday" : clip.date >= week ? "Last 7 Days" : "Earlier"
+            let day = Items.day(of: clip.date)
             if sections[sections.count - 1].title != day { sections.append(ResultSection(title: day, items: [])) }
             sections[sections.count - 1].items.append(Items.clip(clip))
         }

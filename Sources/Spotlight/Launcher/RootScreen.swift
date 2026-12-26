@@ -255,7 +255,7 @@ final class RootScreen: Screen {
                           icon: .file(Items.Apps.browser), actions: [LauncherAction("Search", symbol: "globe") {
             NSWorkspace.shared.open(engine.url(query))
             return .close
-        }], learns: false))
+        }, LauncherAction("Copy link", symbol: "link", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(engine.url(query).absoluteString); return .close }], learns: false))
         if Pref.dictionary.value, definedWord == nil, Self.isWord(query), case let entry?? = Definitions.known(query) {
             items.insert(Item(id: "fallback:define", title: "Define “\(entry.word)”", subtitle: entry.summary, icon: .file(Items.Apps.dictionary),
                               actions: [LauncherAction("Show definition", symbol: "character.book.closed") {

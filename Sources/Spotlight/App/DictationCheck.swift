@@ -6,7 +6,7 @@ import SwiftUI
 /// spent reading is real. A line of JSON for each.
 enum DictationCheck {
     static func run(_ files: [String]) {
-        CLI.wait { await SpeechModel.shared.look() }
+        CLI.wait { await SpeechModels.shared.look() }
         func now() -> Double { CACurrentMediaTime() * 1000 }
         let cold = now()
         CLI.wait { _ = await Speech.shared.load() }
@@ -33,6 +33,26 @@ enum DictationCheck {
         }
     }
 
+    /// Each model fetched, chosen, given a file to read, and deleted again, through what the launcher's buttons do.
+    static func models(_ ids: [String], _ path: String) {
+        guard let samples = CLI.wait({ await Transcripts.samples(URL(fileURLWithPath: path)) }) else { return }
+        let store = SpeechModels.shared, before = Pref.dictationModel.value
+        for id in ids {
+            guard let model = SpeechModel.byID[id] else { print("no \(id)"); continue }
+            let had = store[model] == .there, from = CACurrentMediaTime()
+            store.fetch(model)
+            CLI.wait(upTo: 100) { switch store[model] { case .there, .failed: true; default: false } }
+            guard store[model] == .there else { print("FAIL \(model.name): \(store[model])"); continue }
+            let came = CACurrentMediaTime() - from
+            store.use(model)
+            let isGood = CLI.wait { await Speech.shared.warm(model) }, at = CACurrentMediaTime()
+            let text = CLI.wait { await Reader(words: []).finish(samples).text }
+            print(String(format: "%@ %@: here in %.1f s, read in %.0f ms: %@", isGood && !text.isEmpty ? "ok  " : "FAIL", model.name, came, (CACurrentMediaTime() - at) * 1000, text))
+            if !had { store.delete(model); if model.isThere { print("FAIL still there") } }
+        }
+        Pref.dictationModel.value = before
+    }
+
     /// The pill, off every display, while a recording is said to it at the speed it was said: `<folder>/000.png`…, and the words
     /// as they were each time they changed.
     static func film(_ path: String, into folder: URL, dark: Bool) {
@@ -40,7 +60,7 @@ enum DictationCheck {
               (try? file.read(into: sound)) != nil, let data = sound.floatChannelData?[0] else { return }
         let samples = Array(UnsafeBufferPointer(start: data, count: Int(sound.frameLength))), microphone = Microphone(), pill = Pill(), reader = Reader(words: [])
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        CLI.wait { await SpeechModel.shared.look(); _ = await Speech.shared.load(); _ = await Speech.shared.read(samples[..<min(samples.count, 32_000)], words: []) }
+        CLI.wait { await SpeechModels.shared.look(); _ = await Speech.shared.load(); _ = await Speech.shared.read(samples[..<min(samples.count, 32_000)], words: []) }
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let panel = OverlayPanel { PillView(model: pill.model) }
         panel.setFrame(NSRect(origin: Unseen.origin, size: Pill.size), display: false)
@@ -64,6 +84,12 @@ enum DictationCheck {
             try? picture.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(String(format: "%03d.png", n))); n += 1
         }
         isOver = true; following.cancel()
+        // Let go: being read, then as if there had been nothing.
+        func shoot(_ name: String) {
+            for _ in 0..<32 { RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 64)); panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush() }
+            try? Unseen.picture(of: panel)?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        pill.work(); shoot("end-1"); pill.model.words = SpokenWords(); shoot("end-2"); pill.say("No speech detected"); shoot("end-3")
         try? times.write(to: folder.appendingPathComponent("times.txt"), atomically: true, encoding: .utf8)
         panel.orderOut(nil)
     }

@@ -50,6 +50,13 @@ enum Main {
             Speech.shared.close()
             exit(0)
         }
+        // `--speech-models <sound file> <ids>`: each downloaded, used and deleted.
+        if let index = CommandLine.arguments.firstIndex(of: "--speech-models"), !Store.isInstalled, CommandLine.arguments.count > index + 2 {
+            _ = NSApplication.shared
+            DictationCheck.models(Array(CommandLine.arguments[(index + 2)...]), CommandLine.arguments[index + 1])
+            Speech.shared.close()
+            exit(0)
+        }
         // `--menus <bundle identifier> <words> …`: what is found in the menus of a running app, read and never pressed.
         if let index = CommandLine.arguments.firstIndex(of: "--menus"), CommandLine.arguments.count > index + 1 {
             _ = NSApplication.shared

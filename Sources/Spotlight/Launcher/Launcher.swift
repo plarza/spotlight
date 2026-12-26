@@ -182,12 +182,29 @@ final class Launcher: Feature {
         menu.popUp(positioning: nil, at: view.convert(NSPoint(x: glassRight - 40, y: below), from: nil), in: view)
     }
 
+    /// The same for what is under the pointer. False where there is nothing, so a text field keeps its own menu.
+    private func showMenu(at event: NSEvent) -> Bool {
+        guard let view = panel.contentView, let item = model.pressed(), !item.actions.isEmpty else { return false }
+        Self.menu(for: item) { [weak self] action in self?.model.run(action, on: item) }.popUp(positioning: nil, at: view.convert(event.locationInWindow, from: nil), in: view)
+        return true
+    }
+
     static func menu(for item: Item, run: @escaping @MainActor (LauncherAction) -> Void) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for (index, action) in item.actions.enumerated() {
             let entry = ClosureMenuItem(title: action.title) { run(action) }
             entry.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
+            if let inside = action.inside?() {
+                guard !inside.isEmpty else { continue }
+                entry.submenu = NSMenu()
+                entry.submenu?.autoenablesItems = false
+                for one in inside {
+                    let choice = ClosureMenuItem(title: one.title) { run(one) }
+                    choice.image = one.picture ?? NSImage(systemSymbolName: one.symbol, accessibilityDescription: nil)
+                    entry.submenu?.addItem(choice)
+                }
+            }
             if action.isDestructive {
                 entry.attributedTitle = NSAttributedString(string: action.title, attributes: [.foregroundColor: NSColor.systemRed])
             }
@@ -219,9 +236,10 @@ final class Launcher: Feature {
 
     private func installMonitor() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel, .rightMouseDown, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
             if event.type == .scrollWheel { self.model.wheeled = true; return event }
+            if event.type == .rightMouseDown || event.type == .leftMouseDown && event.modifierFlags.contains(.control) { return self.showMenu(at: event) ? nil : event }
             if event.type != .keyDown { return self.drag.heard(event) ? nil : event }
             // A form's own fields have their own keys: only the way out is the launcher's.
             if self.model.layout == .editor, !self.panel.isInField { return event.keyCode == UInt16(kVK_Escape) ? { self.model.pop(); return nil }() : event }

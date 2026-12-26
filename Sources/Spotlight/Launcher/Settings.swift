@@ -234,12 +234,19 @@ enum Settings {
         keys("snippets.open", .snippets)
         keys("snippets.new", .snippets)
 
-        flag("dictation", "Dictation", "Runs on your Mac. Audio is never saved.", "mic", .dictation, Pref.dictation, "voice", "speech", "talk")
+        flag("dictation", "Dictation", "Runs on your Mac", "mic", .dictation, Pref.dictation, "voice", "speech", "talk")
         add("dictation.key", .dictation) {
             .choice("Dictation key", symbol: "keyboard", Pref.dictationKey.binding, Dictation.Key.allCases.map(\.rawValue), style: .menu) { Dictation.Key(rawValue: $0)?.name ?? $0 }.detail("Hold to talk, or double-tap to stay on")
         }
-        add("dictation.model", .dictation) {
-            .action("Speech model", symbol: "waveform", value: SpeechModel.shared.words) { SpeechModel.shared.fetch() }.detail("English, 731 MB")
+        add("dictation.model", .dictation, screen: { ModelsScreen() }) {
+            PrefChanges.shared.read(Pref.dictationModel.key)
+            let model = SpeechModel.chosen, state = model.map { SpeechModels.shared[$0] }
+            let note = switch state { case .there: model?.name ?? ""; case .coming(let part): part.formatted(.percent.precision(.fractionLength(0))); case .checking: "Checking…"; default: "Not downloaded" }
+            return .status("Speech model", symbol: "waveform", note).detail("Download and choose models").words("parakeet", "whisper", "cohere", "qwen", "voxtral", "canary", "transcription", "engine")
+        }
+        add("dictation.language", .dictation) {
+            let known = SpeechModel.chosen?.languages ?? []
+            return .choice("Language", symbol: "globe", Pref.dictationLanguage.binding, [""] + known.sorted { SpeechModel.name(of: $0) < SpeechModel.name(of: $1) }, style: .menu) { $0.isEmpty ? known.count == 1 ? SpeechModel.name(of: known[0]) : "Automatic" : SpeechModel.name(of: $0) }
         }
         add("dictation.microphone", .dictation) {
             let all = Microphone.all
@@ -249,6 +256,15 @@ enum Settings {
         add("dictation.words", .dictation, screen: { StringListScreen(Pref.dictationWords, title: "Custom words", placeholder: "Add a name or term") }) {
             .list("Custom words", Pref.dictationWords.binding).symbol("character.book.closed").detail("Names and terms it gets wrong")
         }
+        add("dictation.transcripts", .dictation, screen: { TranscriptsScreen() }) { .status("Transcription history", symbol: "clock", count(Transcripts.shared.all.count, "transcription")) }
+        keys("dictation.history", .dictation)
+        add("dictation.keep", .dictation) {
+            .choice("Keep last", symbol: "number", kept(Pref.dictationKeep), [0, 16, 64, 256, 1024, 4096], style: .menu) { $0 == 0 ? "None" : "\($0.formatted()) transcriptions" }.detail("Pinned transcriptions are always kept")
+        }
+        add("dictation.days", .dictation) {
+            .choice("Delete after", symbol: "calendar", kept(Pref.dictationDays), [.init(1, "1 day"), .init(7, "1 week"), .init(30, "1 month"), .init(90, "3 months"), .init(365, "1 year"), .init(0, "Never")], style: .menu)
+        }
+        flag("dictation.sound", "Save recordings", "Play them back or transcribe them again", "waveform.circle", .dictation, Pref.dictationSound, "audio")
         keys("dictation.again", .dictation)
 
         flag("rewind", "Rewind", "Records your active window so you can search it later", "arrow.counterclockwise", .rewind, Pref.rewind, "recall", "record", "history")
@@ -365,6 +381,9 @@ enum Settings {
         let errorDescription: String?
         init(_ text: String) { errorDescription = text }
     }
+
+    /// How much history is kept, let go of as soon as it's less.
+    private static func kept(_ key: Pref.Key<Int>) -> Binding<Int> { Binding { key.binding.wrappedValue } set: { key.binding.wrappedValue = $0; Transcripts.shared.trim() } }
 
     // MARK: Kinds
 

@@ -71,6 +71,9 @@ void CoreDockSetAutoHideEnabled(bool enabled);
 /// The dictionaries switched on in Dictionary's settings, in their order there.
 CFArrayRef _Nullable DCSGetActiveDictionaries(void);
 CFStringRef _Nullable DCSDictionaryGetName(CFTypeRef dictionary);
+CFStringRef _Nullable DCSDictionaryGetIdentifier(CFTypeRef dictionary);
+/// For each language its words are in, the one they are explained in: `DCSDictionaryIndexLanguage`, `DCSDictionaryDescriptionLanguage`.
+CFArrayRef _Nullable DCSDictionaryGetLanguages(CFTypeRef dictionary);
 CFArrayRef _Nullable DCSCopyRecordsForSearchString(CFTypeRef dictionary, CFStringRef text, const void *_Nullable method, const void *_Nullable limit) CF_RETURNS_RETAINED;
 /// Style 0 is the entry as XML.
 CFStringRef _Nullable DCSRecordCopyData(CFTypeRef record, long style) CF_RETURNS_RETAINED;

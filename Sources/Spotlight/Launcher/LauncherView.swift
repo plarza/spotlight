@@ -511,16 +511,25 @@ private struct PreviewPane: View {
         VStack(spacing: 0) {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             // What it is and where it came from; a file says so itself.
-            if let item, !item.subtitle.isEmpty, !isFile {
+            if let item, let note, !isFile {
                 Divider().opacity(0.5)
-                Text(item.subtitle)
+                Text(note)
                     .type(.note)
                     .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(item.title)
                     .padding(.horizontal, 14)
                     .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             }
+        }
+    }
+
+    private var note: String? {
+        switch preview {
+        case .model: nil
+        case .transcript(let entry): [item?.subtitle, entry.model.nonEmpty].compactMap(\.self).joined(separator: " · ")
+        default: item?.subtitle.nonEmpty
         }
     }
 
@@ -554,6 +563,10 @@ private struct PreviewPane: View {
                 DefinitionView(page: entry)
             case .moment(let frame, let words):
                 MomentPreview(frame: frame, words: words)
+            case .transcript(let entry):
+                LongText(text: entry.text)
+            case .model(let model):
+                ModelPreview(model: model)
             }
         }
     }

@@ -38,6 +38,10 @@ struct LauncherAction {
     /// A key that runs it while its item is selected.
     var key: Shortcut?
     var isDestructive = false
+    /// In place of the symbol, in a menu: an app's icon.
+    var picture: NSImage?
+    /// What is in it, for one that opens to the side in a menu. Asked for as the menu opens.
+    var inside: (() -> [LauncherAction])?
     let perform: () -> Outcome
 
     init(_ title: String, symbol: String, key: Shortcut? = nil, destructive: Bool = false, perform: @escaping () -> Outcome) {
@@ -86,6 +90,8 @@ enum Preview {
     case definition(Definitions.Page)
     /// A window as it was: its picture's number, and the words looked for.
     case moment(Int64, String)
+    case transcript(Transcripts.Entry)
+    case model(SpeechModel)
 }
 
 struct ResultSection: Identifiable {

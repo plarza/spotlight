@@ -140,11 +140,26 @@ nonisolated enum Definitions {
         return page
     }
 
+    /// Those that explain words of this Mac's language in it come first, a dictionary before a thesaurus and Apple's own names;
+    /// then those that translate, in the order they have in Dictionary's settings. That order alone would explain "hello" in
+    /// Finnish to anyone who has a Finnish dictionary on top.
+    private static func inOrder(_ dictionaries: [AnyObject]) -> [AnyObject] {
+        func code(_ language: String) -> String { Locale(identifier: language).language.languageCode?.identifier ?? language }
+        let own = code(Locale.preferredLanguages.first ?? "en")
+        func place(_ dictionary: AnyObject) -> Int {
+            let languages = (DCSDictionaryGetLanguages(dictionary)?.takeUnretainedValue() as? [[String: String]] ?? []).map { (code($0["DCSDictionaryIndexLanguage"] ?? ""), code($0["DCSDictionaryDescriptionLanguage"] ?? "")) }
+            guard languages.contains(where: { $0 == (own, own) }) else { return 3 }
+            let id = DCSDictionaryGetIdentifier(dictionary)?.takeUnretainedValue() as String? ?? "", name = DCSDictionaryGetName(dictionary)?.takeUnretainedValue() as String? ?? ""
+            return id.hasSuffix("AppleDictionary") || id.contains("ikipedia") ? 2 : name.localizedCaseInsensitiveContains("thesaurus") || id.hasSuffix("OTE") || id.hasSuffix("OAWT") ? 1 : 0
+        }
+        return dictionaries.enumerated().map { ($0.offset, place($0.element), $0.element) }.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.map(\.2)
+    }
+
     /// One dictionary after another; all of them takes up to a second for a word like "run", so a row makes do with the
     /// first that has it.
     private static func read(_ word: String, whole: Bool) -> Page? {
         var entries: [Entry] = [], isWhole = true
-        for dictionary in DCSGetActiveDictionaries()?.takeUnretainedValue() as? [AnyObject] ?? [] {
+        for dictionary in inOrder(DCSGetActiveDictionaries()?.takeUnretainedValue() as? [AnyObject] ?? []) {
             let source = DCSDictionaryGetName(dictionary)?.takeUnretainedValue() as String? ?? ""
             // A test can look at one dictionary alone.
             if !Store.isInstalled, let only = ProcessInfo.processInfo.environment["SPOTLIGHT_LAB_DICTIONARY"], !source.contains(only) { continue }

@@ -44,6 +44,23 @@ enum Bench {
             }
             return
         }
+        // What dictation shows in the launcher, and a word explained.
+        if let flag = CommandLine.arguments.firstIndex(of: "--voice") {
+            let (model, _, shot) = offscreen(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            NSApp.appearance = NSAppearance(named: CommandLine.arguments.last == "dark" ? .darkAqua : .aqua)
+            let history = Transcripts.shared
+            history.clear(); Pref.dictationSound.value = true
+            for text in ["Can you move the meeting to Thursday at 3 and tell Plaza that the new build is ready? I also need 12 copies of the lease.", "Pick up milk, eggs and the good bread on the way home.", "The kettle had boiled twice before anyone noticed."] { history.add(text, [Float](repeating: 0, count: 140_000), app: "Notes") }
+            Pref.dictationSound.value = false
+            for (name, screen) in [("models", ModelsScreen() as Screen), ("history", TranscriptsScreen()), ("settings", SettingsScreen(.dictation))] { model.reset(to: [RootScreen.shared, screen]); model.search(select: .first); shot(name) }
+            model.reset(to: [RootScreen.shared, ModelsScreen()]); model.choose(filter: "Multilingual"); shot("models-multilingual")
+            model.reset(to: [RootScreen.shared]); model.setQuery("define hello"); CLI.wait(upTo: 8) { model.pending == nil }; shot("define")
+            for item in [model.items[0], Items.file("/usr/share/dict/words"), TranscriptsScreen.item(history.all[0]), ModelsScreen.item(SpeechModel.all[0])] {
+                print(item.title.prefix(32), "→", Launcher.menu(for: item) { _ in }.items.map { $0.isSeparatorItem ? "|" : $0.title + ($0.submenu.map { " ▸ [" + $0.items.map(\.title).joined(separator: ", ") + "]" } ?? "") }.joined(separator: ", "))
+            }
+            history.clear()
+            return
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--motion") {
             motion(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return

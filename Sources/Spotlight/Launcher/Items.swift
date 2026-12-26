@@ -251,6 +251,7 @@ enum Items {
     static func definition(_ page: Definitions.Page, close: Bool = false) -> Item {
         Item(id: "answer:define:\(page.word)", title: page.word, subtitle: close ? page.summary : "", icon: .file(Apps.dictionary), actions: [
             LauncherAction("Show definition", symbol: "character.book.closed") { .push(DefinitionScreen(word: page.word)) },
+            LauncherAction("Copy word", symbol: "textformat", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(page.word); return .close },
             LauncherAction("Copy definition", symbol: "doc.on.doc", key: .command(kVK_Return)) { Paste.copy(page.plain); return .close },
             LauncherAction("Open in Dictionary", symbol: "book", key: .command(kVK_ANSI_D)) { Definitions.openInDictionary(page.word); return .close },
         ], learns: false, rich: close ? nil : DefinitionRow(page: page), preview: .definition(page))
@@ -379,7 +380,9 @@ enum Items {
             LauncherAction("Open", symbol: "arrow.up.forward.square") { NSWorkspace.shared.open(url); return .close },
             LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_Return)) {
                 NSWorkspace.shared.activateFileViewerSelecting([url]); return .close },
+            openWith(url),
             LauncherAction("Copy path", symbol: "doc.on.doc", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(path); return .close },
+            LauncherAction("Copy name", symbol: "textformat") { Paste.copy(url.lastPathComponent); return .close },
             LauncherAction("Copy file", symbol: "doc.on.clipboard", key: .command(kVK_ANSI_C, .option)) {
                 Paste.board.clearContents()
                 Paste.board.writeObjects([url as NSURL])
@@ -412,9 +415,29 @@ enum Items {
         return item
     }
 
+    /// The apps that open it, the usual one first.
+    private static func openWith(_ url: URL) -> LauncherAction {
+        var action = LauncherAction("Open with", symbol: "square.grid.2x2") { .stay }
+        action.inside = {
+            let space = NSWorkspace.shared, usual = space.urlForApplication(toOpen: url), apps = [usual].compactMap(\.self) + space.urlsForApplications(toOpen: url).filter { $0 != usual }
+            var seen: Set<String> = []
+            return apps.filter { FileManager.default.isExecutableFile(atPath: $0.path) && seen.insert($0.lastPathComponent).inserted }.prefix(16).map { app in
+                var one = LauncherAction(FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: ""), symbol: "app") {
+                    space.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()); return .close
+                }
+                let icon = space.icon(forFile: app.path)
+                icon.size = NSSize(width: 16, height: 16)
+                one.picture = icon
+                return one
+            }
+        }
+        return action
+    }
+
     static func line(_ hit: FileIndex.Line, typed: String) -> Item {
         var item = file(hit.path, modified: hit.modified)
         item.rich = FoundRow(path: hit.path, line: hit.line, typed: typed)
+        if let at = item.actions.firstIndex(where: { $0.title == "Copy name" }) { item.actions.insert(LauncherAction("Copy line", symbol: "text.quote") { Paste.copy(hit.line.trimmed); return .close }, at: at) }
         return item
     }
 
@@ -426,6 +449,13 @@ enum Items {
         if date < .now, date.timeIntervalSinceNow > -6 * 86400 { return date.formatted(.dateTime.weekday(.wide)) + ", " + time }
         let year = calendar.isDate(date, equalTo: .now, toGranularity: .year)
         return date.formatted(year ? .dateTime.day().month(.wide) : .dateTime.day().month(.wide).year())
+    }
+
+    /// The day a list by date puts it under.
+    static func day(of date: Date) -> String {
+        let calendar = Calendar.current, today = calendar.startOfDay(for: .now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today, week = calendar.date(byAdding: .day, value: -7, to: today) ?? today
+        return date >= today ? "Today" : date >= yesterday ? "Yesterday" : date >= week ? "Last 7 days" : "Earlier"
     }
 
     // MARK: Small parts
@@ -444,5 +474,5 @@ enum Items {
 }
 
 extension String {
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    nonisolated var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
