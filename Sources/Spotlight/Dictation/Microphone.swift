@@ -88,24 +88,38 @@ nonisolated final class Microphone: @unchecked Sendable {
         for n in 0..<channels { buffers[n].mDataByteSize = count * 4 }
         let status = AudioUnitRender(unit, flags, time, bus, count, buffers.unsafeMutablePointer)
         guard status == noErr else { return status }
+        withUnsafeTemporaryAllocation(of: UnsafePointer<Float>.self, capacity: channels) { inputs in
+            for n in 0..<channels { inputs[n] = UnsafePointer(buffers[n].mData!.assumingMemoryBound(to: Float.self)) }
+            hear(inputs, Int(count))
+        }
+        return noErr
+    }
+
+    private func hear(_ inputs: UnsafeMutableBufferPointer<UnsafePointer<Float>>, _ count: Int) {
         heard.withLock { heard in
             if heard.first == 0 { heard.first = CACurrentMediaTime(); heard.energy = [Float](repeating: 0, count: channels) }
             // An interface has an input for each socket: the one he speaks into is the loudest.
             var best = 0
             for n in 0..<channels {
-                guard let data = buffers[n].mData?.assumingMemoryBound(to: Float.self) else { continue }
-                heard.energy[n] += vDSP.sumOfSquares(UnsafeBufferPointer(start: data, count: Int(count)))
+                heard.energy[n] += vDSP.sumOfSquares(UnsafeBufferPointer(start: inputs[n], count: count))
                 if heard.energy[n] > heard.energy[best] { best = n }
             }
-            guard let data = buffers[best].mData?.assumingMemoryBound(to: Float.self) else { return }
-            heard.raw.append(contentsOf: UnsafeBufferPointer(start: data, count: Int(count)))
-            let each = Int(rate / Self.peakRate)
-            for n in 0..<Int(count) {
+            let data = inputs[best], each = Int(rate / Self.peakRate)
+            heard.raw.append(contentsOf: UnsafeBufferPointer(start: data, count: count))
+            for n in 0..<count {
                 heard.peak = max(heard.peak, abs(data[n])); heard.inPeak += 1
                 if heard.inPeak >= each { heard.peaks.append(heard.peak); (heard.peak, heard.inPeak) = (0, 0) }
             }
         }
-        return noErr
+    }
+
+    /// For a check: a recording heard as if it were said, at the engine's rate.
+    func pretend(_ part: ArraySlice<Float>) {
+        if converter == nil, let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Speech.rate, channels: 1, interleaved: false) { rate = Speech.rate; converter = AVAudioConverter(from: format, to: format) }
+        part.withUnsafeBufferPointer { part in
+            guard var from = part.baseAddress else { return }
+            withUnsafeMutablePointer(to: &from) { hear(UnsafeMutableBufferPointer(start: $0, count: 1), part.count) }
+        }
     }
 
     /// All of it so far, at the engine's rate.
@@ -135,11 +149,10 @@ nonisolated final class Microphone: @unchecked Sendable {
         return Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength)))
     }
 
-    /// How loud it was lately, newest last, and how far into the next one it is.
-    func peaks(_ count: Int) -> (last: [Float], part: Double) {
-        heard.withLock { (Array($0.peaks.suffix(count)), rate > 0 ? Double($0.inPeak) / (rate / Self.peakRate) : 0) }
+    /// How loud it was lately, newest last, and where the voice is now, counted in peaks from the start.
+    func peaks(_ count: Int) -> (last: [Float], total: Int, now: Double) {
+        heard.withLock { (Array($0.peaks.suffix(count)), $0.peaks.count, Double($0.peaks.count) + (rate > 0 ? Double($0.inPeak) / (rate / Self.peakRate) : 0)) }
     }
-    var peakCount: Int { heard.withLock { $0.peaks.count } }
     /// From being asked to the first sound, in milliseconds.
     var delay: Double { heard.withLock { $0.first > 0 ? ($0.first - $0.started) * 1000 : 0 } }
 

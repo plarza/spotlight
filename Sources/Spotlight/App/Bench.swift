@@ -44,10 +44,6 @@ enum Bench {
             }
             return
         }
-        if let flag = CommandLine.arguments.firstIndex(of: "--pill") {
-            for dark in [false, true] { try? DictationCheck.picture(dark)?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }?.write(to: URL(fileURLWithPath: CommandLine.arguments[flag + 1] + (dark ? "-dark.png" : "-light.png"))) }
-            return
-        }
         if let flag = CommandLine.arguments.firstIndex(of: "--motion") {
             motion(into: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return

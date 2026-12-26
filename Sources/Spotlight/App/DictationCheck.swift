@@ -33,17 +33,38 @@ enum DictationCheck {
         }
     }
 
-    /// The pill as it looks while he talks.
-    static func picture(_ dark: Bool) -> NSImage? {
-        let voice: [Float] = (0..<256).map { n in
-            let t = Double(n), swell = abs(sin(t / 7) * sin(t / 23)), rough = 0.6 + 0.4 * sin(t * 2.7)
-            return Float(swell * rough * 0.5 + 0.001)
+    /// The pill, off every display, while a recording is said to it at the speed it was said: `<folder>/000.png`…, and the words
+    /// as they were each time they changed.
+    static func film(_ path: String, into folder: URL, dark: Bool) {
+        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path), commonFormat: .pcmFormatFloat32, interleaved: false), let sound = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: sound)) != nil, let data = sound.floatChannelData?[0] else { return }
+        let samples = Array(UnsafeBufferPointer(start: data, count: Int(sound.frameLength))), microphone = Microphone(), pill = Pill(), reader = Reader(words: [])
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        CLI.wait { await SpeechModel.shared.look(); _ = await Speech.shared.load(); _ = await Speech.shared.read(samples[..<min(samples.count, 32_000)], words: []) }
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let panel = OverlayPanel { PillView(model: pill.model) }
+        panel.setFrame(NSRect(origin: Unseen.origin, size: Pill.size), display: false)
+        Unseen.open(panel)
+        pill.model.microphone = microphone
+        var isOver = false, given = 0, times = "", n = 0
+        let from = CACurrentMediaTime()
+        var last = from
+        let following = Task { await Dictation.follow(microphone, reader, isOver: { isOver }) { pill.model.words.hear($0); print(String(format: "%.2f\t%@\t%@", CACurrentMediaTime() - from, $0, pill.model.words.shown.map(\.text).joined(separator: " "))) } }
+        move(.touch) { pill.model.isShown = true }
+        while given < samples.count {
+            let now = min(samples.count, Int((CACurrentMediaTime() - from) * Speech.rate))
+            // In parts of a hundredth of a second, as a microphone gives it.
+            while given + 160 <= now { microphone.pretend(samples[given..<given + 160]); given += 160 }
+            if now == samples.count { break }
+            RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 64))
+            panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
+            guard let picture = Unseen.picture(of: panel) else { continue }
+            let at = CACurrentMediaTime()
+            times += String(format: "file '%03d.png'\nduration %.4f\n", n, at - last); last = at
+            try? picture.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(String(format: "%03d.png", n))); n += 1
         }
-        let view = HStack(spacing: 14) {
-            Waveform(sample: voice).frame(width: 112, height: 32)
-            Text("can you move the meeting to Thursday").font(.system(size: 15, weight: .medium))  // aza: as in the pill
-        }.foregroundStyle(Color.ink).padding(.horizontal, 20).frame(height: 56).background(Color.raised, in: .capsule).padding(24).background(dark ? Color.black : Color(white: 0.8)).environment(\.colorScheme, dark ? .dark : .light)  // aza: something behind it
-        let made = ImageRenderer(content: view); made.scale = 2
-        return made.nsImage
+        isOver = true; following.cancel()
+        try? times.write(to: folder.appendingPathComponent("times.txt"), atomically: true, encoding: .utf8)
+        panel.orderOut(nil)
     }
 }

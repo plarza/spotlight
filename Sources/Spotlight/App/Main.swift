@@ -43,6 +43,13 @@ enum Main {
             Speech.shared.close()
             exit(0)
         }
+        // `--talk <sound file> <folder> [dark]`: what is seen while it is said.
+        if let index = CommandLine.arguments.firstIndex(of: "--talk"), !Store.isInstalled, CommandLine.arguments.count > index + 2 {
+            _ = NSApplication.shared
+            DictationCheck.film(CommandLine.arguments[index + 1], into: URL(fileURLWithPath: CommandLine.arguments[index + 2]), dark: CommandLine.arguments.last == "dark")
+            Speech.shared.close()
+            exit(0)
+        }
         // `--menus <bundle identifier> <words> …`: what is found in the menus of a running app, read and never pressed.
         if let index = CommandLine.arguments.firstIndex(of: "--menus"), CommandLine.arguments.count > index + 1 {
             _ = NSApplication.shared
