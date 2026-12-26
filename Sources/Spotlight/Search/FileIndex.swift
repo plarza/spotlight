@@ -36,6 +36,9 @@ import PDFKit
 
     private static var wanted: Scope { Scope(folders: Pref.filesScopes.value, ignored: Pref.filesIgnored.value) }
 
+    /// For a test copy: the count of files as it changes while others are made and deleted.
+    func pretend(_ files: Int) { if !Store.isInstalled { state = .ready(files) } }
+
     func start() {
         guard Permissions.hasFullDiskAccess else {
             state = .needsAccess

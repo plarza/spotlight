@@ -98,4 +98,12 @@ and checks what each search answers, and that names like `t3` and `m3` are
 left alone. It takes about a minute, most of it the build.
 
 `Resources/emoji.tsv` is made by `Scripts/gen-emoji.swift` from Unicode's
-emoji list and CLDR's English keywords; see the script for the sources.
+emoji list and CLDR's English keywords; `Scripts/gen-emoji-meaning.py` adds the
+keywords and shortcodes other apps use, and writes `emoji.meaning`: where
+131,072 English words, every emoji and every line of `emoji-said.txt` lie in
+meaning, in 128 numbers each from a large embedding model run once, here. A
+search only adds and compares them. `emoji-said.txt` is written by hand: what
+people type, and the emoji they mean, best first. Run the second script after
+changing it, or nothing is found by meaning. `Lab/quiet.sh . --emoji
+Tests/emoji.tsv Tests/emoji-unseen.tsv` says how often the right one comes
+first; no line of the second file stands in `emoji-said.txt`, and none may.

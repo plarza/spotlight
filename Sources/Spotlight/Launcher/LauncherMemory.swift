@@ -1,9 +1,10 @@
 import Foundation
+import Observation
 
 /// What the launcher keeps about your choices: what you open and what you
 /// typed to find it, aliases, favorites and hidden entries. Stays on the Mac,
 /// in Spotlight's folder.
-final class LauncherMemory {
+@Observable final class LauncherMemory {
     static let shared = LauncherMemory()
     static let file = "launcher.json"
 
@@ -22,7 +23,7 @@ final class LauncherMemory {
     }
 
     private(set) var state: State
-    private var saving: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, Never>?
 
     private init() {
         state = Store.load(State.self, from: Self.file) ?? State()

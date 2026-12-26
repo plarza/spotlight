@@ -34,7 +34,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | Search tool | What it does |
 | --- | --- |
 | Clipboard history (⌃⌘V) | Text, links, colors, pictures and files you copy, searchable, pictures (and copied picture files, such as screenshots) by the words in them, with the selected clip in full beside the list. By day, with pins first. Passwords are never kept. |
-| Emoji (⌃⌘Space) | Every emoji macOS draws, by name and keyword, with skin tones and your most used first. |
+| Emoji (⌃⌘Space) | Every emoji macOS draws, by what you would say when you mean it (`huh`, `sus`, `this is fine`), by name and keyword, and by meaning, so `flabbergasted` finds what `shocked` does. Slips in spelling are forgiven. Skin tones, and what you use most first. |
 | File search | A private index of your files, by name and by the text inside them, with the line it is on. It is right the moment a file changes, and does nothing while none does. ~/Library and the dot folders in your home folder, which change all day, never wake the app. Text files up to 1 MB and the text of PDFs, Word, RTF and OpenDocument files; not lockfiles, minified code, large data files or folders of generated files (`build`, `dist`, `vendor`…). A disk that is unplugged keeps its place and is read again when it is back. Needs Full Disk Access. |
 | Dictionary | A word set as a dictionary sets it: how it is said, its senses, examples and translations. ↩ opens every dictionary you have on. |
 | All Applications, All Actions | Every app as a grid, every command with its shortcut. |
@@ -63,4 +63,5 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | Keep awake | Until off, for a while, or until a time; the menu bar icon becomes a cup. |
 | Invert mouse scrolling | Reverses the mouse wheel; the trackpad is left alone. |
 | Disable mouse acceleration | For mice only. |
+| Settings (⌘,) | A window the size and in the place of the launcher, by keyboard alone if you like: type to search, ↑ ↓ from row to row, ↩ or Space does what a click does, ← → change a value or go into a page and back, ⇥ the next group, ⌘1–9 one of the first nine (hold ⌘ to see them), ⌘⌫ takes a shortcut away, Esc goes back and then closes. |
 | Settings backup | Every setting, shortcut, alias and favorite in one file. |

@@ -1,0 +1,251 @@
+# What people type when they want an emoji, and the emoji they mean, best first. One line a meaning: the phrases, a colon,
+# the emoji. Typed exactly or in part it comes first; typed in other words it is found by meaning (Emoji.swift).
+huh, what do you mean, wdym, come again, pardon, excuse me what, say what: 🤨😕🤔❓😟🫤🤷🧐😮⁉️🤌
+what, what the, question, asking, why, how, who: 🤨❓🤔🤷😮⁉️😕❔
+wtf, what the fuck, what the hell, wth, are you serious: 🤨😳🤯🤬😱⁉️💀😡
+confused, confusing, lost, i don't get it, puzzled, makes no sense, unclear: 😕🤔😵‍💫🤷🤨🫤❓😖
+hmm, thinking, let me think, wondering, considering, pondering, not sure: 🤔🧐🤨💭😕
+sus, suspicious, sketchy, shady, fishy, doubt it, skeptical, i don't believe you, really, sure jan: 🤨🧐👀😒🤥🫤
+bruh, bro, seriously, dude, not again, unbelievable, smh, come on: 😐🤦💀🙄😑😒🤨
+idk, i don't know, dunno, no idea, no clue, beats me, who knows, whatever, shrug: 🤷🤷‍♂️🤷‍♀️😕🤔🫤
+lol, haha, hehe, funny, hilarious, laughing, laugh, jokes, that's funny: 😂🤣😆😹😄💀😅
+lmao, rofl, lmfao, dying laughing, i'm crying, crying laughing, laughing so hard: 🤣😂💀😭😹😆
+dead, i'm dead, deceased, died, death, die, rip, killed me: 💀☠️⚰️🪦😵👻🥀
+sob, crying, sobbing, bawling, cry, tears, weeping: 😭😢🥹🥲😿💔
+sad, unhappy, down, depressed, upset, feeling low, blue, sadness, sad face: 😢😭😞😔☹️🙁🥺😥💔
+disappointed, let down, bummer, that sucks, unfortunate, damn, oh no: 😞😔😕🙁😣😩🫤
+happy, joy, glad, cheerful, delighted, good mood, smile, smiley, yay: 😊😄😁😀😃🙂🥳☺️😆
+pleased, content, satisfied, peaceful, calm, at peace, zen, serene: 😌😊☺️🙂🧘🕊️
+love, i love it, loving, adore, love you, ily, i love you, lovely: ❤️😍🥰😘💕💖💗🫶♥️
+in love, crush, smitten, falling for you, heart eyes, obsessed: 😍🥰💘💞😻💓
+heart, hearts: ❤️🩷🧡💛💚💙🩵💜🤍🖤🩶🤎💕💖💗💓💞💘♥️🫶
+kiss, kisses, mwah, xoxo, smooch, muah: 😘💋😚😙😗🥰💏
+beautiful, gorgeous, stunning, pretty, wow gorgeous: 😍🤩✨💖🌹🌸
+hot, heat, warm, boiling, sweating, heatwave: 🥵🔥☀️🌡️♨️🌶️😓
+sexy, attractive, horny, hot stuff, thirsty, turned on, spicy: 😏🥵😍🔥😈💋🍑🍆👅🌶️
+butt, ass, booty, bum: 🍑
+dick, penis, cock: 🍆🌭🍌
+boobs, tits, breasts: 🍒🍈👙
+cold, freezing, chilly, frozen, icy, brr, winter: 🥶❄️🧊⛄☃️🧣🧤🧥
+sick, ill, unwell, fever, flu, not feeling well, under the weather, covid: 🤒🤧🤢🤕🤮😷🌡️💊
+hurt, injured, pain, ouch, ow, bandage: 🤕😣😖🩹😵🏥🚑
+tired, exhausted, worn out, drained, burnt out, long day, fatigue, knackered: 😴😪🥱😩😫😮‍💨🫠
+sleepy, sleep, sleeping, nap, bed, bedtime, going to bed: 😴💤🥱😪🛌🛏️🌙
+goodnight, good night, gn, night, sweet dreams, nighty night: 🌙😴💤🌃🌛✨🛌
+morning, good morning, gm, wake up, sunrise, early: 🌅☀️🌞☕🌄🥱🐓⏰
+yes, yep, yeah, yup, correct, right, true, affirmative, approved, done, complete, finished: ✅👍💯👌☑️✔️🙆🙂‍↕️
+no, nope, nah, wrong, incorrect, false, denied, rejected, never, not allowed: ❌🙅👎🚫⛔🙂‍↔️🙅‍♂️🙅‍♀️
+ok, okay, alright, sounds good, fine, sure, got it, k, will do, noted: 👌👍🆗✅🙆🫡
+no worries, no problem, all good, np, don't worry, you're welcome, any time, my pleasure, easy, sorted: 👍😊👌🤙😌🙂🫶
+thumbs up, like, approve, good, agreed: 👍👌💯✅
+thumbs down, dislike, disapprove, bad, boo: 👎😒🙅❌😕
+thanks, thank you, ty, thx, tysm, grateful, appreciate it, cheers mate, gratitude, bless you: 🙏😊🫶❤️🥹💐🙇🤝
+please, pls, plz, begging, i beg you, pretty please, can i: 🙏🥺🤲😩👉👈
+sorry, apologies, my bad, forgive me, apology, i apologise, apologize, mb: 🙏😔🥺😞🙇😅🙇‍♂️🙇‍♀️😬
+congrats, congratulations, grats, congratulation, gz, proud of you, you did it: 🎉🥳👏🎊🍾🏆💐🙌
+party, partying, celebration, festive, woohoo, confetti, rave: 🎉🥳🎊🪩🎈🍾🕺💃🎶
+celebrate, celebrating, hooray, hurray, woo, let's celebrate, new year, happy new year: 🎉🥳🎊🍾🥂🎆🎇🙌
+birthday, happy birthday, bday, hbd: 🎂🥳🎉🎁🎈🍰🎊🧁
+present, gift, surprise for you: 🎁💝🛍️🎀
+nice, nice one, noice, solid, sweet, not bad, great: 👍😎👌😊😄🙌🔥
+cool, chill, awesome, sick trick, rad, dope, smooth: 😎🆒🔥🤙🧊👌
+great job, good job, gj, nice work, good work, well done, bravo, kudos, applause, clap, nailed it, impressive: 👏👍🙌💯🎉🏆💪🔥
+amazing, fantastic, incredible, wow, brilliant, excellent, epic: 🤩🔥😍🤯💯🙌✨👏😮
+good luck, luck, lucky, best of luck, gl, wish me luck: 🍀🤞🎰🧿🌠
+fingers crossed, hopefully, hope so, hoping, i hope: 🤞🙏🍀🥺
+hello, hi, hey, hiya, yo, sup, greetings, welcome, wave, what's up, g'day: 👋🙂😊🤗🤙
+bye, goodbye, see you, cya, later, farewell, peace out, ttyl, leaving, i'm out: 👋✌️🫡🚶💨😘
+angry, mad, furious, rage, pissed, pissed off, livid, fuming, grr: 😡😠🤬👿💢😤🔥
+annoyed, annoying, irritated, fed up, over it, ugh, grumpy: 😒🙄😤😑😠💢😩
+frustrated, frustrating, argh, struggling, i can't even, i give up: 😩😤😫😣😖🤦😡
+eye roll, rolling eyes, yeah right, whatever dude, sarcastic, sarcasm: 🙄😒😏🙃🤨
+facepalm, how stupid, stupid, dumb, idiot, face palm, silly me, duh: 🤦🤦‍♂️🤦‍♀️🙄😑🤡🗿
+awkward, awks, uncomfortable, this is awkward, yikes, eek: 😬😅🫣😳🙃🫠
+cringe, second hand embarrassment, cringing, wince: 😬🫣😖🫠🤢💀
+oops, whoops, my mistake, uh oh, made a mistake, accident: 😬😅🙈🫢😳🤭
+embarrassed, embarrassing, ashamed, mortified, blushing, blush, humiliated: 😳🫣🙈😅☺️😊🫠
+shy, bashful, coy, timid, nervous crush, uwu: 🥺👉👈☺️😊🫣🙈
+shocked, shock, surprised, surprise, omg, oh my god, no way, gasp, stunned, speechless, wait what: 😱😮😲🤯😳🫢🙀🫨
+mind blown, mindblown, blown away, my mind, brain explode: 🤯💥🧠😱
+scared, afraid, terrified, fear, frightened, spooky, horror, creepy: 😱😨😰👻🫣😧💀🎃🕷️
+nervous, anxious, anxiety, worried, worry, concerned, tense, uneasy: 😬😰😟😥😓😨🫣😅
+stressed, stress, overwhelmed, panic, panicking, pressure, freaking out, deadline: 😫😰😩🤯😵‍💫😖😣🫠🫨
+relieved, relief, phew, close call, thank god, that was close: 😮‍💨😅😌🙏😥
+proud, pride, chuffed, accomplished, emotional, touched, moved, so sweet, aww, wholesome: 🥹😌🥲🫶😤💪❤️🦚
+jealous, envy, envious: 😒😤💚😏🫠
+bored, boring, meh, whatever then, uninterested, dull, unimpressed: 🥱😑😐😒🫥🙄😴
+excited, hyped, can't wait, pumped, thrilled, stoked, so excited, let's go, lfg: 🤩🥳😆🎉🙌😁🔥🚀
+crazy, wild, insane, nuts, quirky, wacky, zany, unhinged, mad fun: 🤪😜🤯🥴😵‍💫🫨🃏
+silly, goofy, playful, kidding, just kidding, jk, joking, teasing, cheeky: 🤪😜😝😛🤡😋😉
+clown, clowning, fool, you clown, circus: 🤡🎪🃏
+smirk, smug, hehe boy, sly, knowing look, i know something: 😏😼😌🤭
+flirt, flirting, flirty, wink, hey you, wink wink, rizz: 😏😉😘😍😜💋🌹
+secret, shh, quiet, hush, don't tell, silence, keep it down, between us: 🤫🤐🙊🔒🕵️㊙️
+shut up, stop talking, zip it, my lips are sealed, muted, speechless mouth: 🤐🤫🤬🔇✋
+lying, liar, lie, cap, no cap, that's a lie, fake, bullshit, bs: 🤥🧢💩🐍👖🚩
+red flag, warning sign, toxic, run away, problematic: 🚩☣️🏃💨☠️
+savage, ruthless, brutal, burn, roasted, no mercy, badass: 🔥😈💅😎🥶💀🗡️
+slay, serve, iconic, sassy, diva, fabulous, queen, period, girl boss, girlboss, ate that: 💅👑🔥✨💁💃👸👩‍💼
+king, royalty, crown, prince, princess: 👑🤴👸🫅🏰
+strong, strength, power, powerful, muscle, flex, tough, you got this, stay strong: 💪🦾🏋️🔥🦍👊
+gym, workout, working out, exercise, fitness, training, lifting, weights, gains: 🏋️💪🏋️‍♂️🏋️‍♀️🤸🏃🥵🚴
+run, running, jog, race, sprint, marathon: 🏃🏃‍♂️🏃‍♀️👟💨🏁🏅
+walk, walking, stroll, hike, hiking: 🚶🚶‍♂️🚶‍♀️🥾⛰️🐕
+money, cash, dollars, payday, paid, salary, pay me, cost, expensive, price: 💰💵💸🤑💲💳🪙💴💶💷
+broke, poor, no money, spent it all, bills, losing money, out of money: 💸😭📉🪙🥲🧾
+rich, wealthy, wealth, loaded, millionaire, luxury, fancy: 🤑💰💎💵🥂🏦🛥️🎩
+stonks, stocks, trading, market up, profit, growth, bull market, going up, up only, increase: 📈🚀💹🤑💰🐂💎🙌
+stocks down, loss, crash, bear market, going down, decrease, decline, recession: 📉🐻💸😭🩸
+crypto, bitcoin, hodl, to the moon, diamond hands: 🚀🌕💎🙌📈🪙
+ship it, shipped, deploy, release, launch, launched, blast off, takeoff, fast growth: 🚀🚢📦🛫🎉🔥
+bug, bugs, insect, software bug, glitch, broken code: 🐛🐞🪲🦗🪳🕷️🐜
+fix, repair, tools, fixing, maintenance, build, building, settings, configure: 🔧🛠️🔨⚙️🪛🧰🩹👷
+idea, got an idea, lightbulb, inspiration, eureka, tip, insight: 💡🧠✨🤔💭
+genius, smart, clever, big brain, intelligent, brain, galaxy brain: 🧠💡🤓😎🎓🧑‍🔬
+nerd, geek, actually, um actually, dork: 🤓☝️🧑‍💻📚👾
+important, attention, note, notice, heads up, pay attention, announcement: ❗‼️⚠️📢📌🚨🔔☝️
+warning, caution, careful, danger, alert, hazard, watch out, beware: ⚠️🚨🚧⛔☢️❗🛑
+urgent, asap, emergency, help, sos, critical, now: 🚨🆘❗⏰⚡🔥‼️🚑
+stop, halt, don't, wait stop, enough, hold on: 🛑✋⛔🚫🤚🙅
+waiting, wait, patience, still waiting, any minute, loading, taking forever, hang on: ⏳⌛⏰🕰️😐💀🧍🙄
+hurry, hurry up, quick, fast, rush, late, running late, speed, zoom: 🏃⏰💨⚡⏱️🏎️⌛
+time, clock, what time, schedule, date, calendar, appointment, meeting: ⏰🕐📅⌚🗓️⏳🕰️
+coffee, caffeine, espresso, latte, need coffee, cafe: ☕😴🫘🥐🧋
+tea, cuppa, chai, matcha: 🍵🫖☕🧋
+gossip, spill the tea, drama, spill, rumour, juicy, tell me everything: 🍵👀☕🤭🗣️🫢🍿
+popcorn, watching the drama, here for it, movie, movies, film, cinema, netflix: 🍿🎬🎥👀📺🎞️
+drunk, tipsy, wasted, hungover, hangover, hammered, high, stoned, dizzy: 🥴😵‍💫🍺🍻🍷🥃🤢🍃
+weed, marijuana, 420, joint, smoke: 🍃🚬💨🥴🌿
+cheers, drinks, toast, drinking, beers, pub, bar, let's drink: 🍻🥂🍺🍷🍸🍾🥃🍹
+hungry, starving, craving, drooling, food, eat, eating, feed me, dinner time: 🤤😋🍽️🍔🍕🍴🍜
+yum, yummy, delicious, tasty, so good, mouth watering: 😋🤤👅🍽️👌🧑‍🍳
+chef's kiss, chefs kiss, perfection, exquisite, mwah perfect: 🤌😘👌🧑‍🍳👨‍🍳👩‍🍳💋
+italian, italy, italian hand, mamma mia, capisce, ma che: 🤌🇮🇹🍝🍕🍷
+breakfast, brunch: 🍳🥞🥓🥐☕🧇🥣🥑
+lunch, sandwich, takeaway: 🥪🍱🥗🍔🌯🍽️🍜
+dinner, supper, restaurant, eating out, date night, cooking: 🍽️🍝🍷🥘🍲🍴🥩🧑‍🍳
+healthy, vegan, vegetables, salad, diet, vegetarian: 🥗🥦🥕🥑🥬🌱🍎
+dessert, sweets, treat, sugar, candy: 🍰🍦🍩🍪🍫🍬🍭🧁🍨
+australia, aussie, australian, down under, oz, straya: 🇦🇺🦘🐨🏄🪃🐊
+beach, seaside, ocean, sea, surf, swim, swimming: 🏖️🌊🏝️🏄🏊☀️⛱️🩱🐚
+holiday, vacation, trip, getaway, holidays, time off, relaxing, relax: 🏖️🏝️✈️🧳🌴😎🍹🗺️
+christmas, xmas, merry christmas, santa: 🎄🎅🎁❄️🤶☃️⛄🦌🔔
+halloween, trick or treat, ghost, haunted: 🎃👻🧛🦇🕸️🧟🍬💀
+easter, happy easter: 🐰🥚🐣🐇🌷🍫
+valentine, valentines, romance, romantic, date: 💘🌹❤️💝🍫💌🕯️
+wedding, married, marriage, engaged, proposal, bride: 💍👰💒🤵💐🥂👰‍♀️🤵‍♂️
+summer, sunny, sunshine, nice weather, sun: ☀️😎🏖️🌞🌴🍉🌻🕶️
+spring, flowers, flower, bloom, garden, bouquet: 🌸🌷🌼🌹💐🌻🌺🪻🌱
+autumn, fall, leaves: 🍂🍁🎃🌰🧣🍄
+rain, raining, rainy, wet, storm, bad weather, umbrella: 🌧️☔⛈️☂️🌦️💦🌩️🌂
+space, galaxy, universe, astronaut, cosmos, stars, planet: 🚀🌌🪐🧑‍🚀🌠⭐🛸🌍🛰️
+alien, ufo, extraterrestrial: 👽🛸👾
+music, song, singing, tune, listening, headphones, vibing, vibe, vibes, playlist: 🎵🎶🎧🎤🎼🕺😌🎸
+dance, dancing, disco, club, boogie: 💃🕺🪩🎶👯
+study, studying, homework, exam, school, university, reading, revision, books, learning: 📚📖📝🤓✍️🎓🏫🧑‍🎓
+write, writing, notes, take notes, pen, sign: ✍️📝🖊️✏️📒🖋️
+work, working, job, office, busy, grind, hustle, business: 💼🧑‍💻💻👷🏢👔📊😮‍💨
+computer, laptop, coding, code, programming, developer, hacker, tech, software, engineer: 💻🧑‍💻👨‍💻👩‍💻🖥️⌨️🤖👾
+ai, robot, artificial intelligence, bot, chatgpt, automation, machine: 🤖✨🧠💻🦾
+phone, call me, call, ring me, text me, message: 📱🤙☎️📞📲💬
+email, mail, letter, send, sent: 📧✉️📨📩📬📤
+link, url, attach, attachment: 🔗📎🖇️
+search, find, looking for, investigate, detective, research: 🔍🔎🕵️🧐👀
+winner, win, winning, victory, champion, first place, number one, trophy, we won: 🏆🥇🎉🏅💪👑🙌
+goat, greatest of all time, legend, the best, mvp: 🐐👑🏆🔥💯
+lit, fire, straight fire, on fire, so good fire, banger, heat check: 🔥❤️‍🔥🎉💯🚒🧯
+perfect, flawless, exactly, 100, hundred, facts, real, so true, spot on, on point, fr: 💯👌✨🎯🔥🙌
+agree, i agree, this, same, same here, second that, seconded, exactly this: 👍💯🤝☝️👆✅🙂‍↕️🙋
+deal, handshake, agreement, partnership, collaboration, let's do it, teamwork, team: 🤝👍🫱🏻‍🫲🏽💼🙌👥
+promise, pinky promise, swear, i swear, cross my heart: 🤞🤝🙏🫰✋
+salute, yes sir, aye aye, on it, at your service, sir yes sir, reporting for duty: 🫡🙋👍💯🪖
+respect, respectfully, honour, honor, props: 🫡🙏🤝🙇💯👊
+fist bump, bro fist, punch, fight, fighting, boxing: 👊🤜🤛🥊💥👊
+high five, hands up, praise, hallelujah, amen, pray, prayer, god: 🙌🙏✋🛐😇⛪
+hug, hugs, cuddle, hugging, embrace, comfort, there there, here for you: 🤗🫂🫶❤️🥰
+heartbroken, broken heart, breakup, heartbreak, broke up, dumped: 💔😭😢🥀😞🖤
+miss you, i miss you, missing you, missed you, come back, lonely, alone: 🥺😢💔🫂😔😭😞
+pregnant, pregnancy, expecting: 🤰🫃🫄👶🍼🤱
+baby, newborn, infant, child, kid, kids: 👶🍼🧒👼🚼🐣👦👧
+family, parents, mum, mom, dad, mother, father: 👪👨‍👩‍👧‍👦👩👨👵👴❤️🏠
+friends, friend, bestie, best friend, bff, mates, squad: 👯👭👬🧑‍🤝‍🧑🫂🤝💕
+evil, devil, villain, demon, mischievous, naughty, plotting, up to no good, scheming: 😈👿🦹😼🔥💀👹
+angel, innocent, who me, i did nothing, halo, good boy, pure: 😇👼🥺🙃🪽
+magic, magical, wizard, spell, abracadabra, witch, fantasy: ✨🪄🧙🔮🎩🧙‍♂️🧙‍♀️🦄
+sparkle, sparkles, shiny, glitter, shine, new, aesthetic, clean, star: ✨🌟⭐💫🎇❇️💎🆕
+weird, strange, odd, freaky, off, uncanny, bizarre: 🤪🥴🤨👽😵‍💫🙃👁️🫥
+gross, disgusting, disgusted, ew, eww, yuck, nasty, revolting, icky: 🤢🤮😖😝🤧💩
+vomit, puke, throw up, throwing up, nauseous, gonna be sick, spew: 🤮🤢🥴😵‍💫
+poop, shit, crap, poo, toilet, bathroom: 💩🚽🧻🚾
+fart, farting, smelly, stinks, stink, smells: 💨💩🤢🤧👃
+puppy eyes, puppy face, cute, adorable, so cute, kawaii, sweet face: 🥺🥹🥰😍🐶🐱☺️🎀
+fake smile, forced smile, i'm fine, it's fine, dying inside, smiling through the pain, passive aggressive, irony, ironic: 🙂🙃😅🥲🫠😬😭
+this is fine, everything is fine, chaos, everything is on fire, meltdown, losing it: 🫠🔥🙂🙃☕😵‍💫💀
+melting, melt, dripping, too hot: 🫠🥵🍦🧊💧
+invisible, ignored, disappear, numb, empty, dissociating, dead inside, blank: 🫥😶‍🌫️😶💀🗿🫠
+crossed arms, refuse, absolutely not, i refuse, hell no, no thanks, pass: 🙅🙅‍♂️🙅‍♀️😤✋🚫❌
+watching you, i see you, stalking, spying, eyes on you, looking, look, see, side eye, lurking, staring: 👀👁️🫵🕵️🧐😒👁️‍🗨️
+you, pointing at you, hey you there, pick you: 🫵👉👈☝️
+up, above, this above, scroll up: ⬆️👆☝️🔼📈
+down, below, see below, scroll down: ⬇️👇🔽📉
+left, back, previous: ⬅️👈◀️↩️🔙
+right, next, forward, go: ➡️👉▶️⏭️
+shopping, shop, buy, bought, sale, groceries, purchase, order: 🛍️🛒💳👜🏬👗💸
+clothes, outfit, fashion, dress, dressed up, style: 👗👕👠👔🧥👖🕶️💅
+makeup, beauty, nails, getting ready, self care, spa: 💄💅💋🧖‍♀️🪞💆🛁
+home, house, at home, moving house, new house: 🏠🏡🛋️🔑📦🏘️
+clean, cleaning, shower, wash, laundry, chores: 🧹🧼🚿🧺🧽🛁🫧✨
+travel, travelling, traveling, flight, flying, airport, plane, abroad: ✈️🧳🌍🗺️🛫🛂🌏🧭
+car, drive, driving, road trip, uber, taxi, traffic: 🚗🚙🏎️🚘🛣️🚕🚦⛽
+train, public transport, bus, commute, metro, subway: 🚆🚇🚌🚊🚉🚎
+bike, cycling, bicycle, ride: 🚴🚲🚵🏍️
+sport, sports, game, match, football, soccer, footy: ⚽🏈🏀🏉🎾🏏🏆🏟️
+gaming, video games, gamer, playing, playstation, xbox: 🎮🕹️👾🎲🧑‍💻
+dog, puppy, doggo, woof: 🐶🐕🦮🐩🐾🐕‍🦺
+cat, kitty, kitten, meow: 🐱🐈😺😻🐈‍⬛🐾
+monkey, see no evil, hiding, can't look, hide: 🙈🐒🐵🙉🙊🫣
+snake, traitor, backstabber, betrayal, two faced: 🐍🔪🎭😒
+sheep, wool, lamb: 🐑🐏🐐
+chicken, coward, scared chicken: 🐔🐓🍗🐥
+fish, fishing, seafood, sushi: 🐟🎣🐠🍣🍤🦐🐡
+dinosaur, extinct, old fashioned: 🦖🦕🦴
+nature, environment, green, eco, sustainable, plant, plants, tree, earth: 🌱🌿🌳🌍🍃♻️🪴🌲
+mountain, camping, outdoors, adventure: ⛰️🏕️🏔️⛺🥾🧗🌲🔥
+explosion, explode, boom, bomb, blast, bang: 💥🤯💣🧨🎆🌋
+electric, electricity, energy, lightning, power up, battery: ⚡🔌🔋💡🌩️
+gun, shoot, weapon, knife, stab, sword, murder: 🔫🔪🗡️⚔️💣💀🩸
+police, cops, arrest, jail, prison, crime, criminal, illegal: 👮🚔🚓🚨⛓️🔒⚖️
+law, legal, lawyer, court, justice, judge: ⚖️🧑‍⚖️📜🏛️👨‍⚖️👩‍⚖️
+doctor, hospital, medicine, pills, medical, vaccine, nurse: 🧑‍⚕️🏥💊💉🩺🚑👨‍⚕️👩‍⚕️
+war, military, soldier, army, battle: 🪖⚔️🎖️💣🛡️✈️
+peace, no war, hippie, love and peace: ✌️☮️🕊️❤️🌈
+target, goal, focus, aim, bullseye, objective, accurate: 🎯🥅🏹🔍📌
+success, achieve, achievement, milestone, level up, progress: 🏆🎉📈🚀🥇🙌💪🌟
+fail, failed, failure, loser, epic fail, l, take the l: ❌😞💀📉🤦👎🗑️
+trash, garbage, rubbish, worthless, throw away, delete, bin: 🗑️🚮🚯👎💩
+lock, locked, password, private, security, secure, login: 🔒🔐🔑🛡️🗝️
+key, unlock, unlocked, access: 🔑🗝️🔓
+recycle, reuse, refresh, retry, again, repeat, loop, sync: 🔄♻️🔁🔃🔂
+photo, picture, camera, selfie, cheese, photograph: 📸📷🤳🖼️🎞️
+video, record, recording, live, streaming: 🎥📹🔴🎬📺▶️
+news, breaking news, headline, press: 📰🗞️📢🚨🎙️
+chart, graph, statistics, data, analytics, report, metrics: 📊📈📉🧮📋
+list, todo, to do, checklist, tasks, plan, planning: 📝📋✅🗒️☑️📌
+question mark, any questions, faq, ask: ❓❔🙋🤔⁉️
+raise hand, me, pick me, i volunteer, hand up, over here: 🙋🙋‍♂️🙋‍♀️✋☝️
+rock on, rock, metal, rock and roll, hell yeah: 🤘🎸🔥🪨🤟
+call me hand, shaka, hang loose, surfer: 🤙🏄🌊
+middle finger, fuck you, fuck off, screw you, flip off, fuck, swearing, swear word: 🖕🤬😡
+money please, pay up, korean heart, snap, finger heart: 🫰🤑❤️
+old, elderly, grandma, grandpa, getting old, boomer: 👴👵🧓🦳🦖
+gay, lgbt, lgbtq, pride month, queer, rainbow: 🏳️‍🌈🌈🏳️‍⚧️💅👬👭
+black lives matter, solidarity, fist, resist, protest, revolution: ✊🏿✊🪧🔥
+stone face, deadpan, no reaction, sigma, moai, emotionless, stoic, poker face: 🗿😐😑😶🃏
+mask, two sides, theatre, acting, drama class: 🎭😷🎬👺
+hot dog, fast food, junk food, burger, fries: 🍔🍟🌭🍕🌮🥤
+sweat, sweaty, hard work, close one, phew sweat: 😅😓💦🥵
+wet, water, splash, drip, thirst, drink water: 💦💧🌊🚰🥤
+drip, swag, fresh, stylish, flexing, bling: 💧😎💎🧊👟🔥
+delulu, dreaming, dream, daydream, wishful, fantasy land: 💭🌈☁️😴✨🦄
+heart hands, love this, much love, sending love, support: 🫶❤️💕🤗🥰
+skull, bones, skeleton: 💀☠️🦴

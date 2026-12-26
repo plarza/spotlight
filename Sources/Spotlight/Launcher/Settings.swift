@@ -30,21 +30,42 @@ struct SettingEntry: Identifiable {
     var onPage: Setting { (drawn ?? make)() }
 }
 
-/// Tells views that a setting changed, wherever it was changed.
-@Observable final class PrefChanges {
+/// Tells views that a setting changed, wherever it was changed: only those that show that one.
+final class PrefChanges {
     static let shared = PrefChanges()
-    private(set) var count = 0
-    @ObservationIgnored private var observer: NSObjectProtocol?
+    @Observable final class Watched {
+        fileprivate(set) var count = 0
+        @ObservationIgnored fileprivate var last: NSObject?
+    }
+    private var watched: [String: Watched] = [:]
+    private var observer: NSObjectProtocol?
 
     private init() {
-        observer = NotificationCenter.default.observe(UserDefaults.didChangeNotification) { [weak self] _ in self?.count &+= 1 }
+        observer = NotificationCenter.default.observe(UserDefaults.didChangeNotification) { [weak self] _ in self?.look() }
+    }
+
+    /// Called while a view reads `key`: it is drawn again when that changes.
+    func read(_ key: String) {
+        if let known = watched[key] { _ = known.count; return }
+        let new = Watched()
+        new.last = Pref.store.object(forKey: key) as? NSObject
+        watched[key] = new
+        _ = new.count
+    }
+
+    /// macOS says that something changed, not what.
+    private func look() {
+        for (key, one) in watched {
+            let now = Pref.store.object(forKey: key) as? NSObject
+            if now != one.last { one.last = now; one.count &+= 1 }
+        }
     }
 }
 
 extension Pref.Key {
     /// For a control: what is shown follows the setting, also when the launcher or a backup changes it.
     @MainActor var binding: Binding<Value> {
-        Binding { _ = PrefChanges.shared.count; return value } set: { value = $0 }
+        Binding { PrefChanges.shared.read(key); return value } set: { value = $0 }
     }
 }
 
@@ -77,7 +98,7 @@ extension Shortcut {
 
 /// The groups of the settings page, in its order.
 enum SettingsSection: String, CaseIterable {
-    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Calculator and dictionary", emoji = "Emoji"
+    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji"
     case switcher = "Window switcher", windows = "Windows", layout = "Window layout", dock = "Dock", spaces = "Spaces"
     case mouse = "Mouse", capture = "Capture", awake = "Keep awake", shortcuts = "Shortcuts", permissions = "Permissions"
     case general = "General"
@@ -265,8 +286,9 @@ enum Settings {
             }.detail("Every command and its key")
         }
 
+        func standing(_ allowed: () -> Bool) -> String { _ = SettingsPanel.place.openings; return allowed() ? "Allowed" : "Not allowed" }
         func permission(_ id: String, _ title: String, _ detail: String, _ symbol: String, _ allowed: @escaping () -> Bool, _ ask: @escaping () -> Void) {
-            add(id, .permissions, after: .close) { .action(title, symbol: symbol, value: allowed() ? "Allowed" : "Not allowed") { ask() }.detail(detail) }
+            add(id, .permissions, after: .close) { .action(title, symbol: symbol, value: standing(allowed)) { ask() }.detail(detail) }
         }
         permission("permission.accessibility", "Accessibility", "Window features, pasting, replacing macOS shortcuts", "accessibility",
                    { Permissions.shared.accessibility }, { Permissions.shared.requestAccessibility() })
@@ -308,9 +330,9 @@ enum Settings {
         for n in list.indices where ["launcher.aliases", "launcher.hidden", "clipboard.ignored", "files.scopes", "files.ignored", "quitOnClose.exceptions"].contains(list[n].id) {
             let make = list[n].make
             list[n].drawn = {
-                let setting = make(), count = setting.valueText ?? "0", isEmpty = count == "0"
-                return .page(setting.name, symbol: setting.symbolName, value: isEmpty ? "None" : count) {
-                    SettingGroup(note: setting.line) { setting; if isEmpty { Setting.status("None yet") } }
+                let setting = make()
+                return .page(setting.name, symbol: setting.symbolName, value: setting.valueText == "0" ? "None" : setting.valueText) {
+                    SettingGroup(note: setting.line) { setting; if setting.valueText == "0" { Setting.status("None yet") } }
                 }.detail(setting.line)
             }
         }
@@ -338,7 +360,7 @@ enum Settings {
 
     private static func shortcut(key: String, id: String, title: String, detail: String?, symbol: String, standard: Shortcut?, _ section: SettingsSection) -> SettingEntry {
         let keys = Binding<KeyShortcut?> {
-            _ = PrefChanges.shared.count
+            PrefChanges.shared.read(key)
             return (Pref.store.string(forKey: key).map { Shortcut(rawValue: $0) } ?? standard)?.keys
         } set: {
             Pref.store.set($0.map { Shortcut($0).rawValue } ?? "", forKey: key)

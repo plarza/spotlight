@@ -61,6 +61,8 @@ final class Launcher: Feature {
         EmojiCatalog.warm()
         Rates.shared.refreshIfNeeded()
         _ = panel  // Built now: the first render of a SwiftUI panel is slow.
+        // The settings too, once the launch itself is over.
+        Task { try? await Task.sleep(for: .seconds(4)); SettingsPanel.ready() }
         model.onClose = { [weak self] in self?.close() }
         model.onResize = { [weak self] in self?.fit() }
         model.onShowActions = { [weak self] in self?.showActionsMenu() }

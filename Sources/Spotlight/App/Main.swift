@@ -29,6 +29,7 @@ enum Main {
             Answers.run(Array(CommandLine.arguments[(index + 1)...]))
             exit(0)
         }
+        if let index = CommandLine.arguments.firstIndex(of: "--emoji") { EmojiTool.run(Array(CommandLine.arguments[(index + 1)...])); exit(0) }
         if CommandLine.arguments.contains("--check-page") { _ = NSApplication.shared; exit(PageCheck.run()) }
         if CommandLine.arguments.contains("--check-cards") {
             _ = NSApplication.shared
@@ -232,6 +233,30 @@ enum QueryTool {
                     }
                 }
             }
+        }
+    }
+}
+
+/// `--emoji <file or words> …`: what a search for each finds. A file has a search a line, a tab and the emoji that would be
+/// right (Tests/emoji.tsv); it ends with how often the first one was, and one of the first eight.
+enum EmojiTool {
+    static func run(_ asked: [String]) {
+        func bare(_ s: String) -> String { String(String.UnicodeScalarView(s.unicodeScalars.filter { $0.value != 0xFE0F && !(0x1F3FB...0x1F3FF).contains($0.value) })) }
+        func find(_ text: String) -> (found: [String], took: Double) {
+            let from = CACurrentMediaTime(), found = CLI.wait { await EmojiCatalog.search(text) }
+            return (found.map(\.character), (CACurrentMediaTime() - from) * 1000)
+        }
+        print(String(format: "NOTE | the first search took %.1f ms", find("happy").took))
+        for one in asked {
+            guard let text = try? String(contentsOfFile: one, encoding: .utf8) else { let r = find(one); print(one, r.found.prefix(24).joined(), r.found.count); continue }
+            var first = 0, eight = 0, all = 0, took: [Double] = []
+            for line in text.split(separator: "\n") {
+                let halves = line.split(separator: "\t"), right = Set(halves[1].map { bare(String($0)) }), r = find(String(halves[0])), at = r.found.firstIndex { right.contains(bare($0)) }
+                all += 1; took.append(r.took); if at == 0 { first += 1 }; if let at, at < 8 { eight += 1 }
+                if at != 0 { print("  \(halves[0]): \(at.map { "\($0 + 1)" } ?? "never") \(r.found.prefix(10).joined())") }
+            }
+            took.sort()
+            print(String(format: "%@ | %d searches | first %.1f%% | in eight %.1f%% | median %.1f ms, worst %.1f", (one as NSString).lastPathComponent, all, 100 * Double(first) / Double(all), 100 * Double(eight) / Double(all), took[took.count / 2], took.last ?? 0))
         }
     }
 }
