@@ -40,6 +40,7 @@ enum Commands {
         commands += KeepAwake.commands
         commands += Snippets.commands
         commands += Dictation.commands
+        commands += RewindFeature.commands
         commands += AppCommands.commands
         return commands
     }()

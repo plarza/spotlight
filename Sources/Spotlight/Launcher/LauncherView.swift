@@ -29,9 +29,10 @@ struct LauncherView: View {
                 // The list has its full size at once and the panel opens over it, so a row chosen is never scrolled for a
                 // height that is still on its way.
                 // The chips are in it too: outside, their coming and going moved its edge over the first row.
-                let filters = model.layout == .sidebar ? [] : model.screen?.filters ?? [], height = model.contentHeight + (filters.isEmpty ? 0 : LauncherModel.chipsHeight)
+                let filters = model.layout == .sidebar ? [] : model.screen?.filters ?? [], rewind = model.screen as? RewindScreen, height = model.contentHeight + (filters.isEmpty && rewind == nil ? 0 : LauncherModel.chipsHeight)
                 VStack(spacing: 0) {
                     if !filters.isEmpty { Chips(model: model, filters: filters) }
+                    if let rewind { TimeStrip(model: model, screen: rewind) }
                     VStack(spacing: 0) { content.id(model.level?.id) }.frame(height: model.contentHeight, alignment: .top)
                 }
                 .frame(height: height, alignment: .top)
@@ -234,7 +235,7 @@ private struct Chip: View {
 private struct Sidebar: View {
     var model: LauncherModel
     @State private var over: Int?
-    private static let row: CGFloat = 23, inset: CGFloat = 8
+    private static let row: CGFloat = 22, inset: CGFloat = 8
 
     var body: some View {
         let filters = model.screen?.filters ?? [], chosen = model.query.isEmpty ? model.filter ?? filters.first : nil
@@ -551,6 +552,8 @@ private struct PreviewPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .definition(let entry):
                 DefinitionView(page: entry)
+            case .moment(let frame, let words):
+                MomentPreview(frame: frame, words: words)
             }
         }
     }

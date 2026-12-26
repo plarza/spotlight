@@ -84,6 +84,8 @@ enum Preview {
     case file(URL)
     case color(NSColor, [String])
     case definition(Definitions.Page)
+    /// A window as it was: its picture's number, and the words looked for.
+    case moment(Int64, String)
 }
 
 struct ResultSection: Identifiable {

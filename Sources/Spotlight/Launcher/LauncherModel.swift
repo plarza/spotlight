@@ -380,6 +380,13 @@ import SwiftUI
     @ObservationIgnored var locate: () -> Void = {}
     @ObservationIgnored private var pointed: Int?
 
+    /// Selects an entry, and brings it into view.
+    func go(to index: Int) {
+        guard items.indices.contains(index), index != selection else { return }
+        selectionFromPointer = false; moved = true
+        selection = index
+    }
+
     /// The entry pressed on, selected if it wasn't; nil beside the list.
     func pressed() -> Item? {
         pointed = nil; wheeled = true

@@ -54,6 +54,13 @@ nonisolated enum Pref {
     static let selection = Key("selection.enabled", true)
     static let snippets = Key("snippets.enabled", true)
 
+    // Rewind: off until he asks for it.
+    static let rewind = Key("rewind.enabled", false)
+    /// In gigabytes.
+    static let rewindRoom = Key("rewind.room", 8)
+    static let rewindIgnored = Key("rewind.ignored", ["com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "me.proton.pass.electron", "me.proton.pass.catalyst", "com.apple.Passwords",
+                                                      "com.apple.keychainaccess", "com.dashlane.Dashlane", "org.keepassxc.keepassxc", "com.apple.systempreferences"])
+
     // Dictation
     static let dictation = Key("dictation.enabled", true)
     static let dictationKey = Key("dictation.key", "fn")
@@ -107,7 +114,7 @@ nonisolated enum Pref {
     static let all: [any Registered] = [
         launcher, launcherShowRecent, launcherSearchEngine, launcherAppScopes, clipboard, clipboardLimit, clipboardDays, clipboardIgnoredApps,
         clipboardRecognizeText, calculator, calculatorRates, dictionary, emoji, emojiSkinTone, files, filesScopes, filesIgnored,
-        filesInLauncher, uninstaller, menus, selection, snippets, dictation, dictationKey, dictationMicrophone, dictationTidy, dictationWords, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
+        filesInLauncher, uninstaller, menus, selection, snippets, dictation, dictationKey, dictationMicrophone, dictationTidy, dictationWords, rewind, rewindRoom, rewindIgnored, spaces, spacesSwipe, switcher, dockPreview, dockPreviewDelay, dockPreviewKeepDock, dockClicks,
         quitOnClose, quitOnCloseExceptions, windowManagement, windowGap, greenButton, focusFollowsMouse, focusFollowsMouseDelay,
         focusFollowsMouseRaise, scroll, scrollVertical, scrollHorizontal, mouseAcceleration, screenshot, screenshotQuality,
         captureText, colorPicker, colorFormat, keepAwakeDisplay, blockMusic, showMenuBarIcon,

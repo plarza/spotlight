@@ -104,8 +104,10 @@ nonisolated enum WindowServer {
     ///
     /// Taken at one pixel per point: a preview is small, and a Retina
     /// picture has four times the pixels to copy and shrink.
-    static func capture(_ window: CGWindowID) -> CGImage? {
+    /// `whole`: with every pixel it has, for reading.
+    static func capture(_ window: CGWindowID, whole: Bool = false) -> CGImage? {
         var id = window
+        if whole { return (CGSHWCaptureWindowList(connection, &id, 1, (1 << 8) | (1 << 11)) as? [CGImage])?.first }
         // One pixel per point, and ignore the clipping to the visible
         // display. This reaches windows on other Spaces and minimized ones.
         let images = CGSHWCaptureWindowList(connection, &id, 1, (1 << 9) | (1 << 11)) as? [CGImage]

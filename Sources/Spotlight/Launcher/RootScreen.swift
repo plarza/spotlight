@@ -266,6 +266,10 @@ final class RootScreen: Screen {
                               icon: .file(Items.Apps.finder), actions: [LauncherAction("Search files", symbol: "doc.text.magnifyingglass") {
                 .push(FilesScreen(query: query)) }], learns: false))
         }
+        if Pref.rewind.value, query.count > 2 {
+            items.append(Item(id: "fallback:rewind", title: "Rewind to “\(query)”", subtitle: "Seen earlier", icon: .tile("arrow.counterclockwise", .systemIndigo), actions: [LauncherAction("Rewind", symbol: "arrow.counterclockwise") {
+                .push(RewindScreen(query: query)) }], learns: false))
+        }
         return items
     }
 

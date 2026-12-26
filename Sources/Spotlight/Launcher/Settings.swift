@@ -95,7 +95,7 @@ extension Shortcut {
 
 /// The groups of the settings page, in its order.
 enum SettingsSection: String, CaseIterable {
-    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji", snippets = "Snippets", dictation = "Dictation"
+    case launcher = "Launcher", clipboard = "Clipboard", files = "File search", tools = "Answers", emoji = "Emoji", snippets = "Snippets", dictation = "Dictation", rewind = "Rewind"
     case switcher = "Window switcher", windows = "Windows", layout = "Window layout", dock = "Dock", spaces = "Spaces"
     case mouse = "Mouse", capture = "Capture", awake = "Keep awake", shortcuts = "Shortcuts", permissions = "Permissions"
     case general = "General"
@@ -112,6 +112,7 @@ enum SettingsSection: String, CaseIterable {
         case .emoji: ("face.smiling", .systemYellow)
         case .snippets: ("text.quote", .systemPink)
         case .dictation: ("mic", .systemRed)
+        case .rewind: ("arrow.counterclockwise", .systemIndigo)
         case .switcher: ("square.on.square", .systemIndigo)
         case .windows: ("macwindow", .systemIndigo)
         case .layout: ("rectangle.split.2x1", .systemIndigo)
@@ -253,6 +254,15 @@ enum Settings {
         }
         keys("dictation.again", .dictation)
 
+        flag("rewind", "Rewind", "Keeps what was in the window in front, on this Mac only, to search", "arrow.counterclockwise", .rewind, Pref.rewind, "recall", "record", "history")
+        keys("rewind.open", .rewind)
+        add("rewind.room", .rewind) {
+            .choice("Room it may take", symbol: "internaldrive", Pref.rewindRoom.binding, [1, 2, 4, 8, 16, 32, 64, 128], style: .menu) { "\($0) GB" }.detail("When it’s full the oldest pictures go first; the words stay longest")
+        }
+        add("rewind.ignored", .rewind, screen: { AppListScreen(Pref.rewindIgnored, title: "Never look at") }) { apps("Never look at", "Password managers and private windows are never kept either", "nosign", Pref.rewindIgnored) }
+        keys("rewind.pause", .rewind)
+        add("rewind.forget", .rewind, says: "Rewind has forgotten everything") { .action("Forget everything", symbol: "trash", red: true) { await Rewind.shared.forgetAll() }.detail("Every picture and word it kept") }
+
         flag("switcher", "Window switcher", "Every window on every Space, most recent first", "square.on.square", .switcher, Pref.switcher, "alt tab", "cmd tab", "app switcher")
         list.append(shortcut(key: Pref.shortcutKey(AppSwitcher.commandID), id: "switcher.keys", title: "Window switcher shortcut", detail: "Hold the modifier, press the key to move",
                              symbol: "command", standard: AppSwitcher.defaultShortcut, .switcher))
@@ -345,6 +355,7 @@ enum Settings {
         add("version", .about) { .status("Version", symbol: "info.circle", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–").detail("Spotlight").words("about", "build", "update") }
         for n in list.indices {
             if list[n].id == "launcher.reset" { list[n].asks = ("Forget what the launcher learned?", "Forget") }
+            if list[n].id == "rewind.forget" { list[n].asks = ("Forget everything Rewind kept?", "Forget") }
             if list[n].id == "clipboard.clear" { list[n].asks = ("Clear clipboard history? Pinned items stay", "Clear") }
         }
         return list

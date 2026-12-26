@@ -31,6 +31,12 @@ enum Main {
             exit(0)
         }
         if let index = CommandLine.arguments.firstIndex(of: "--emoji") { EmojiTool.run(Array(CommandLine.arguments[(index + 1)...])); exit(0) }
+        // `--rewind <looks>`: invented windows looked at as real ones are, what each look costs, and how fast they are found again.
+        if let index = CommandLine.arguments.firstIndex(of: "--rewind"), !Store.isInstalled, CommandLine.arguments.count > index + 1 {
+            _ = NSApplication.shared
+            RewindCheck.run(Int(CommandLine.arguments[index + 1]) ?? 64)
+            exit(0)
+        }
         // `--dictate <sound file> [words to know, …]`: what is read in it, twice, and how long that takes.
         if let index = CommandLine.arguments.firstIndex(of: "--dictate"), CommandLine.arguments.count > index + 1 {
             let words = Array(CommandLine.arguments[(index + 2)...])

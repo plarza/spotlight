@@ -63,6 +63,7 @@ global shortcut, ⇧⌘F adds a favorite (⌘1–9 open them), ⇧⌘H hides an 
 | --- | --- |
 | Area screenshot (⇧⌘S) | Saved as WebP in the macOS screenshot folder and copied. |
 | Capture text (⇧⌘2) | Drag over text anywhere on screen; it is read on the Mac and copied. |
+| Rewind | Off until you turn it on. Everything that was in the window in front, searched by what it said or what it was about, shown as it looked with the words marked, and ↩ opens the page or file again. It looks every other second while you work and reads only what changed. It stays on this Mac, in the room you give it (8 GB unless you change it): the oldest pictures go first, the words stay longest. Never password managers, password fields or private windows, nor the apps you name. Forgetting writes over the pictures. |
 | Dictation (hold 🌐) | Talk, let go, and the words are at the cursor. Tapped twice it listens without being held; Esc drops it. Read on this Mac by Parakeet; nothing is sent or kept. Leaves out um and uh, and learns the names you give it. English. |
 | Pick color | An eyedropper; the color is copied as HEX, RGB or HSL. |
 | Keep awake | Until off, for a while, or until a time; the menu bar icon becomes a cup. |

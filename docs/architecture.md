@@ -113,3 +113,12 @@ Dictation reads with transcribe.cpp, a C++ engine on the graphics chip, which
 C interface. `Lab/quiet.sh . --dictate <sound file>` reads a file and says how
 long it took. `Resources/meaning.words`, made by `Scripts/gen-meaning.py`, tells
 how near two texts are in meaning; `Resources/menu-said.txt` is written by hand.
+
+Rewind (`Sources/Spotlight/Rewind`) takes the window in front at one pixel a
+point, compares it with the last look, and only where something changed reads
+that part with Vision and adds the picture to the window's strand of HEVC film
+(`Film.swift`): a whole picture, then up to fifteen that hold only what is new.
+`Archive.swift` is SQLite: each line of text once a stay in its full-text index,
+and what the title and each forty words mean, compared one by one in memory. The
+two orders are put together by rank. `Lab/quiet.sh . --rewind 192` runs all of it
+on invented windows and says what each part costs.

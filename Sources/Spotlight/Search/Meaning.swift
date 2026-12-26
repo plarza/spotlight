@@ -1,7 +1,7 @@
 import Accelerate
 import Foundation
 
-/// How near two texts are in what they mean: "make text bigger" and "Zoom In". Each of 30,000 pieces of words has a place among
+/// How near two texts are in what they mean: "make text bigger" and "Zoom In". Each of 29,528 pieces of words has a place among
 /// the others, 256 numbers made ahead of time (`Scripts/gen-meaning.py`); a text's is the sum of its pieces'. No model runs:
 /// a text takes microseconds.
 nonisolated final class Meaning: Sendable {
