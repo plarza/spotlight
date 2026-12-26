@@ -389,7 +389,8 @@ extension FileIndex {
             var info = stat()
             guard let source = source(path), lstat(path, &info) == 0 else { return nil }
             let made = thing(path, source, info.st_mtimespec.tv_sec / 60)
-            return source == .picture && known[path] == made.stamp ? nil : made
+            // An old one beside it comes with the listing, if it's among those kept.
+            return source == .picture && (known[path] == made.stamp || Date.now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 86400) ? nil : made
         }
     }
 
