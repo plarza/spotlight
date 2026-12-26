@@ -42,7 +42,7 @@ final class ClipboardScreen: Screen {
         var clips = found
         if let kind = filter.flatMap({ Self.kinds[$0] }) { clips = clips.filter { $0.kind == kind } }
         if clips.isEmpty {
-            return [ResultSection(title: nil, items: [Items.note(query.isEmpty ? "Copy something and it shows up here" : "Nothing copied matches",
+            return [ResultSection(title: nil, items: [Items.note(query.isEmpty ? "Nothing copied yet" : "No results",
                                                                 symbol: "doc.on.clipboard")])]
         }
         let pinned = clips.filter(\.pinned).map(Items.clip)
@@ -143,7 +143,7 @@ final class FilesScreen: Screen {
             return [ResultSection(title: nil, items: [Items.note("File search is off in Settings", symbol: "doc.text.magnifyingglass")])]
         case .needsAccess:
             return [ResultSection(title: nil, items: [
-                Item(id: "files:access", title: "Allow full Disk access to search your files", subtitle: "Spotlight keeps a private index on this Mac",
+                Item(id: "files:access", title: "File search needs Full Disk Access", subtitle: "",
                      icon: .symbol("lock.shield"), actions: [LauncherAction("Open Privacy Settings", symbol: "gearshape") {
                     Permissions.shared.requestFullDiskAccess()
                     return .close
@@ -152,8 +152,7 @@ final class FilesScreen: Screen {
         case .building, .ready:
             _ = FileIndex.shared.contents
             guard !query.trimmed.isEmpty else {
-                var what = "Type to search \((FileIndex.shared.state.count ?? 0).formatted()) files"
-                if case .ready(let count) = FileIndex.shared.contents, count > 0 { what += " by name, or \(count.formatted()) by what they say" }
+                let what = "\((FileIndex.shared.state.count ?? 0).formatted()) files"
                 return [ResultSection(title: nil, items: [status ?? Items.note(what, symbol: "doc.text.magnifyingglass")])]
             }
             return shown.isEmpty ? [Items.searching] : shown
@@ -163,10 +162,10 @@ final class FilesScreen: Screen {
     /// While the index is being built, how far it has got.
     private var status: Item? {
         if case .building(let count) = FileIndex.shared.state {
-            return Items.note(count > 0 ? "Indexing… \(count.formatted()) files so far" : "Indexing your files…", symbol: "hourglass")
+            return Items.note(count > 0 ? "Indexing… \(count.formatted()) files" : "Indexing files…", symbol: "hourglass")
         }
         if case .reading(let done, let total) = FileIndex.shared.contents {
-            return Items.note("Reading the text in your files… \(done.formatted()) of \(total.formatted())", symbol: "hourglass")
+            return Items.note("Indexing file contents… \(done.formatted()) of \(total.formatted())", symbol: "hourglass")
         }
         return nil
     }
@@ -201,7 +200,7 @@ final class FilesScreen: Screen {
         text = text.filter { !names.contains($0.path) }
         let status = status.map { [ResultSection(title: nil, items: [$0])] } ?? []
         guard !hits.isEmpty || !text.isEmpty else {
-            return status + [ResultSection(title: nil, items: [Items.note("No files match", symbol: "doc.text.magnifyingglass")])]
+            return status + [ResultSection(title: nil, items: [Items.note("No results", symbol: "doc.text.magnifyingglass")])]
         }
         // Always with their titles: one that came with the text would push the names down.
         return status + [ResultSection(title: "Names", items: hits.prefix(60).map { Items.file($0.path, modified: $0.modified) }),
@@ -247,7 +246,7 @@ final class DefinitionScreen: Screen {
 
 final class UninstallScreen: Screen {
     let title: String
-    let placeholder = "Filter what will be removed"
+    let placeholder = "Filter files"
     let symbol = "trash"
     private let app: AppCatalog.App
     private var found: [Uninstaller.Leftover]?
@@ -281,7 +280,7 @@ final class UninstallScreen: Screen {
         let size = isMeasured ? " (\(chosen.reduce(0) { $0 + ($1.size ?? 0) }.formatted(.byteCount(style: .file))))" : ""
         let app = self.app
         let go = Item(id: "uninstall:go", title: "Move \(chosen.count) \(chosen.count == 1 ? "item" : "items") to the Trash\(size)",
-                      subtitle: "Quits \(app.name) first. Everything can be put back from the Trash.", icon: .file(app.path),
+                      subtitle: "Quits \(app.name) first", icon: .file(app.path),
                       actions: [LauncherAction("Uninstall \(app.name)", symbol: "trash", destructive: true) {
             Task {
                 let (removed, bytes) = await Uninstaller.uninstall(app.path, items: chosen)
@@ -293,7 +292,7 @@ final class UninstallScreen: Screen {
         let filter = query.trimmed
         let rows = found.filter { filter.isEmpty || $0.url.path.localizedCaseInsensitiveContains(filter) }.map { leftover -> Item in
             let included = !excluded.contains(leftover.id)
-            var actions = [LauncherAction(included ? "Keep this" : "Remove this", symbol: included ? "checkmark.circle" : "circle") { [weak self] in
+            var actions = [LauncherAction(included ? "Keep" : "Remove", symbol: included ? "checkmark.circle" : "circle") { [weak self] in
                 if leftover.isApp { return .stay }
                 if included { self?.excluded.insert(leftover.id) } else { self?.excluded.remove(leftover.id) }
                 return .refresh
@@ -305,7 +304,7 @@ final class UninstallScreen: Screen {
                         icon: .symbol(included ? "checkmark.circle.fill" : "circle"),
                         accessory: leftover.size?.formatted(.byteCount(style: .file)) ?? "", actions: actions, learns: false)
         }
-        return [ResultSection(title: nil, items: [go]), ResultSection(title: "Will be removed (↩ to keep one)", items: rows)]
+        return [ResultSection(title: nil, items: [go]), ResultSection(title: "Files to remove", items: rows)]
     }
 }
 
@@ -332,7 +331,7 @@ final class AliasScreen: Screen {
         let id = self.id
         var items: [Item] = []
         if !alias.isEmpty {
-            items.append(Item(id: "alias:save", title: "Save “\(alias)” as the alias", icon: .symbol("character.cursor.ibeam"),
+            items.append(Item(id: "alias:save", title: "Save “\(alias)”", icon: .symbol("character.cursor.ibeam"),
                               actions: [LauncherAction("Save alias", symbol: "checkmark") {
                 LauncherMemory.shared.setAlias(alias, for: id)
                 Launcher.shared.model.pop()
@@ -340,7 +339,7 @@ final class AliasScreen: Screen {
             }], learns: false))
         }
         if LauncherMemory.shared.alias(id) != nil {
-            items.append(Item(id: "alias:remove", title: "Remove the alias", icon: .symbol("xmark"), actions: [LauncherAction("Remove alias", symbol: "xmark") {
+            items.append(Item(id: "alias:remove", title: "Remove alias", icon: .symbol("xmark"), actions: [LauncherAction("Remove alias", symbol: "xmark") {
                 LauncherMemory.shared.setAlias(nil, for: id)
                 Launcher.shared.model.pop()
                 return .refresh
@@ -415,7 +414,7 @@ final class ShortcutScreen: Screen {
     func results(for query: String, filter: String?) -> [ResultSection] {
         let now = current?.description ?? "None"
         return [ResultSection(title: nil, items: [
-            Items.note("Now: \(now). Press a new shortcut, ⌫ to remove, ⎋ to cancel.", symbol: "command"),
+            Items.note("Current: \(now)   ⌫ removes it, ⎋ cancels", symbol: "command"),
         ])]
     }
 

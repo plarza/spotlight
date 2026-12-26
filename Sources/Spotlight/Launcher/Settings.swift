@@ -143,220 +143,217 @@ enum Settings {
             list.append(SettingEntry(id: id, section: section, icon: icon, screen: screen, says: says, after: after) { make().id(id) })
         }
         func flag(_ id: String, _ title: String, _ detail: String, _ symbol: String, _ section: SettingsSection, _ key: Pref.Key<Bool>, _ words: String...) {
-            add(id, section) { .toggle(title, symbol: symbol, key.binding).detail(detail).words(words) }
+            add(id, section) { .toggle(title, symbol: symbol, key.binding).detail(detail.nonEmpty).words(words) }
         }
         func keys(_ command: String, _ section: SettingsSection, page: String? = nil, title: String? = nil) {
             if let entry = shortcut(command, section, page: page, title: title) { list.append(entry) }
         }
 
-        flag("launcher", "Launcher", "One search for apps, settings, commands and answers", "magnifyingglass", .launcher, Pref.launcher)
+        flag("launcher", "Launcher", "", "magnifyingglass", .launcher, Pref.launcher)
         keys("launcher.open", .launcher)
-        flag("launcher.recent", "Suggest what you use most", "Under the bar when you press ↓", "clock.arrow.circlepath", .launcher, Pref.launcherShowRecent)
+        flag("launcher.recent", "Show suggestions", "", "clock.arrow.circlepath", .launcher, Pref.launcherShowRecent)
         add("launcher.engine", .launcher) {
-            .choice("Search the web with", symbol: "globe", Pref.launcherSearchEngine.binding, SearchEngine.allCases.map(\.rawValue), style: .menu) { SearchEngine(rawValue: $0)?.site.name ?? $0 }
-                .detail("Where “Search the web” goes").words("google", "duckduckgo", "kagi", "engine")
+            .choice("Search engine", symbol: "globe", Pref.launcherSearchEngine.binding, SearchEngine.allCases.map(\.rawValue), style: .menu) { SearchEngine(rawValue: $0)?.site.name ?? $0 }
+                .words("google", "duckduckgo", "kagi", "engine")
         }
-        flag("menus", "Menu commands", "Those of the app in front, found by typing and pressed for you", "filemenu.and.selection", .launcher, Pref.menus, "menu bar")
+        flag("menus", "Search app menus", "Find menu bar commands in the current app", "filemenu.and.selection", .launcher, Pref.menus, "menu bar")
         keys("launcher.menus", .launcher)
-        flag("selection", "Use the selection", "Opens on the text selected in any app", "text.cursor", .launcher, Pref.selection, "selected", "translate")
+        flag("selection", "Look up selection", "Translate, convert or search selected text", "text.cursor", .launcher, Pref.selection, "selected", "translate")
         keys("launcher.selection", .launcher)
-        flag("launcher.uninstaller", "Uninstaller", "“uninstall zoom” removes an app with its leftovers", "trash", .launcher, Pref.uninstaller)
+        flag("launcher.uninstaller", "Uninstaller", "Type “uninstall” and an app’s name", "trash", .launcher, Pref.uninstaller)
         add("launcher.aliases", .launcher, screen: { AliasesScreen() }) {
             let memory = LauncherMemory.shared, names = memory.state.aliases
             return .list("Aliases", Binding { memory.state.aliases.sorted { $0.value < $1.value }.map(\.key) } set: { kept in
                 for id in memory.state.aliases.keys where !kept.contains(id) { memory.setAlias(nil, for: id) }
             }, about: { id in .init(name: names[id], detail: AliasesScreen.name(id)) })
-                .symbol("character.cursor.ibeam").detail("Short names that find an entry first. Add one in the launcher with ⇧⌘A")
+                .symbol("character.cursor.ibeam").detail("Add one with ⇧⌘A")
         }
         add("launcher.hidden", .launcher, screen: { HiddenScreen() }) {
             let memory = LauncherMemory.shared
-            return .list("Hidden from search", Binding { memory.state.hidden } set: { kept in
+            return .list("Hidden items", Binding { memory.state.hidden } set: { kept in
                 for id in memory.state.hidden where !kept.contains(id) { memory.setHidden(false, id) }
                 RootScreen.shared.prepare()
-            }, about: { id in .init(name: AliasesScreen.name(id)) }, removes: "Show again").symbol("eye.slash").detail("Entries you hid with ⇧⌘H")
+            }, about: { id in .init(name: AliasesScreen.name(id)) }, removes: "Show again").symbol("eye.slash").detail("Hide one with ⇧⌘H")
         }
-        add("launcher.reset", .launcher, says: "The launcher starts afresh") {
-            .action("Forget what the launcher learned", symbol: "arrow.counterclockwise",
-                    asks: .init("Forget what the launcher learned?", "What you pick for what you type no longer comes first, until it learns again.", yes: "Forget")) {
+        add("launcher.reset", .launcher, says: "Ranking reset") {
+            .action("Reset ranking", symbol: "arrow.counterclockwise",
+                    asks: .init("Reset ranking?", nil, yes: "Reset")) {
                 LauncherMemory.shared.forgetAll()
-            }.detail("It ranks what you pick for what you type higher").words("ranking", "reset", "history")
+            }.detail("Forgets which results you usually pick").words("ranking", "reset", "history")
         }
 
-        flag("clipboard", "Clipboard history", "Keeps what you copy; never passwords", "doc.on.clipboard", .clipboard, Pref.clipboard)
+        flag("clipboard", "Clipboard history", "Passwords are never saved", "doc.on.clipboard", .clipboard, Pref.clipboard)
         keys("launcher.clipboard", .clipboard)
         add("clipboard.limit", .clipboard) {
-            .choice("Keep up to", symbol: "number", Pref.clipboardLimit.binding, [100, 250, 500, 1000, 2500, 5000], style: .menu) { "\($0.formatted()) items" }
+            .choice("Maximum items", symbol: "number", Pref.clipboardLimit.binding, [100, 250, 500, 1000, 2500, 5000], style: .menu) { "\($0.formatted()) items" }
                 .detail("Pinned items are always kept")
         }
         add("clipboard.days", .clipboard) {
             .choice("Keep for", symbol: "calendar", Pref.clipboardDays.binding,
                     [.init(1, "1 day"), .init(7, "1 week"), .init(30, "1 month"), .init(90, "3 months"), .init(365, "1 year"), .init(0, "Forever")], style: .menu)
-                .detail("Older items go")
         }
-        flag("clipboard.ocr", "Find pictures by their text", "Read on this Mac in the background", "text.viewfinder", .clipboard, Pref.clipboardRecognizeText, "ocr")
-        add("clipboard.ignored", .clipboard, screen: { AppListScreen(Pref.clipboardIgnoredApps, title: "Never keep from") }) {
-            apps("Never keep from", "Apps whose copies are not kept", "nosign", Pref.clipboardIgnoredApps)
+        flag("clipboard.ocr", "Search text in images", "", "text.viewfinder", .clipboard, Pref.clipboardRecognizeText, "ocr")
+        add("clipboard.ignored", .clipboard, screen: { AppListScreen(Pref.clipboardIgnoredApps, title: "Ignored apps") }) {
+            apps("Ignored apps", nil, "nosign", Pref.clipboardIgnoredApps)
         }
         add("clipboard.clear", .clipboard, says: "Clipboard history cleared") {
             .action("Clear clipboard history", symbol: "trash", red: true,
-                    asks: .init("Clear clipboard history?", "Pinned items stay. The rest can’t be brought back.", yes: "Clear")) { ClipboardHistory.shared.clear() }
-                .detail("Pinned items stay")
+                    asks: .init("Clear clipboard history?", "Pinned items are kept.", yes: "Clear")) { ClipboardHistory.shared.clear() }
+                .detail("Pinned items are kept")
         }
 
-        flag("files", "File search", "A private index of your files", "doc.text.magnifyingglass", .files, Pref.files)
+        flag("files", "File search", "", "doc.text.magnifyingglass", .files, Pref.files)
         keys("launcher.files", .files)
-        flag("files.launcher", "Show files in the launcher", "From three letters typed", "list.bullet.rectangle", .files, Pref.filesInLauncher)
-        add("files.scopes", .files, screen: { FolderListScreen(Pref.filesScopes, title: "Search in") }) {
-            .list("Search in", Pref.filesScopes.binding, prompt: "Add a folder", about: { path in
+        flag("files.launcher", "Show files in main search", "", "list.bullet.rectangle", .files, Pref.filesInLauncher)
+        add("files.scopes", .files, screen: { FolderListScreen(Pref.filesScopes, title: "Folders to search") }) {
+            .list("Folders to search", Pref.filesScopes.binding, prompt: "Add a folder", about: { path in
                 .init(name: path, picture: Image(nsImage: Icons.ready(path.expandingTilde) ?? NSWorkspace.shared.icon(for: .folder)))
-            }).symbol("folder").detail("Folders the index covers")
+            }).symbol("folder")
         }
-        add("files.ignored", .files, screen: { StringListScreen(Pref.filesIgnored, title: "Skip", placeholder: "A folder name or ~/path") }) {
-            .list("Skip", Pref.filesIgnored.binding, prompt: "A folder’s name or ~/path", clean: { $0.trimmed.nonEmpty })
-                .symbol("folder.badge.minus").detail("Folder names or paths left out")
+        add("files.ignored", .files, screen: { StringListScreen(Pref.filesIgnored, title: "Excluded folders", placeholder: "Folder name or path") }) {
+            .list("Excluded folders", Pref.filesIgnored.binding, prompt: "Folder name or path", clean: { $0.trimmed.nonEmpty })
+                .symbol("folder.badge.minus")
         }
         add("files.rebuild", .files) {
-            .action("Rebuild the index", symbol: "arrow.clockwise", value: indexStatus) { FileIndex.shared.rebuild() }
-                .detail("It keeps itself up to date; this reads every file again")
+            .action("Rebuild index", symbol: "arrow.clockwise", value: indexStatus) { FileIndex.shared.rebuild() }
         }
 
-        flag("calculator", "Calculator", "Maths, units, money, dates and time zones as you type", "function", .tools, Pref.calculator, "math")
-        flag("calculator.rates", "Live exchange rates", "Fetched as Spotlight opens, every six hours at most", "dollarsign.arrow.circlepath", .tools, Pref.calculatorRates, "currency", "crypto")
-        flag("dictionary", "Dictionary", "“define serendipity” goes straight to the definition", "character.book.closed", .tools, Pref.dictionary)
+        flag("calculator", "Calculator", "Maths, units, currency, dates and time zones", "function", .tools, Pref.calculator, "math")
+        flag("calculator.rates", "Live exchange rates", "Updated every 6 hours", "dollarsign.arrow.circlepath", .tools, Pref.calculatorRates, "currency", "crypto")
+        flag("dictionary", "Dictionary", "Type “define” and a word", "character.book.closed", .tools, Pref.dictionary)
         keys("launcher.define", .tools)
 
-        flag("emoji", "Emoji and symbols", "Search emoji by name or feeling", "face.smiling", .emoji, Pref.emoji)
+        flag("emoji", "Emoji and symbols", "", "face.smiling", .emoji, Pref.emoji)
         keys("launcher.emoji", .emoji)
         add("emoji.tone", .emoji) {
             .choice("Skin tone", symbol: "hand.raised", Pref.emojiSkinTone.binding, Array(0..<6), style: .menu) { ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"][$0] }
-                .detail("For emoji that take one")
         }
 
-        flag("snippets", "Snippets", "A short name typed in any app becomes the text", "text.quote", .snippets, Pref.snippets, "expand", "abbreviation")
-        add("snippets.all", .snippets, screen: { SnippetsScreen() }) { .status("Your snippets", symbol: "list.bullet", Snippets.shared.all.isEmpty ? "None" : "\(Snippets.shared.all.count)").detail("Add, change and remove them") }
+        flag("snippets", "Snippets", "Type a snippet’s keyword in any app to insert it", "text.quote", .snippets, Pref.snippets, "expand", "abbreviation")
+        add("snippets.all", .snippets, screen: { SnippetsScreen() }) { .status("Edit snippets", symbol: "list.bullet", Snippets.shared.all.isEmpty ? "None" : "\(Snippets.shared.all.count)") }
         keys("snippets.open", .snippets)
         keys("snippets.new", .snippets)
 
-        flag("dictation", "Dictation", "On this Mac only; nothing you say is sent or kept", "mic", .dictation, Pref.dictation, "voice", "speech", "talk")
+        flag("dictation", "Dictation", "Runs on your Mac. Audio is never saved.", "mic", .dictation, Pref.dictation, "voice", "speech", "talk")
         add("dictation.key", .dictation) {
-            .choice("Hold to talk", symbol: "keyboard", Pref.dictationKey.binding, Dictation.Key.allCases.map(\.rawValue), style: .menu) { Dictation.Key(rawValue: $0)?.name ?? $0 }.detail("Tap it twice to talk without holding")
+            .choice("Dictation key", symbol: "keyboard", Pref.dictationKey.binding, Dictation.Key.allCases.map(\.rawValue), style: .menu) { Dictation.Key(rawValue: $0)?.name ?? $0 }.detail("Hold to talk, or double-tap to stay on")
         }
         add("dictation.model", .dictation) {
-            .action("Speech model", symbol: "waveform", value: SpeechModel.shared.words) { SpeechModel.shared.fetch() }.detail("Parakeet, English. Fetched once, 731 MB")
+            .action("Speech model", symbol: "waveform", value: SpeechModel.shared.words) { SpeechModel.shared.fetch() }.detail("English, 731 MB")
         }
         add("dictation.microphone", .dictation) {
             let all = Microphone.all
-            return .choice("Microphone", symbol: "mic.badge.plus", Pref.dictationMicrophone.binding, [""] + all.map(\.uid), style: .menu) { uid in all.first { $0.uid == uid }?.name ?? "As in macOS" }.detail("The one macOS uses, unless another is chosen")
+            return .choice("Microphone", symbol: "mic.badge.plus", Pref.dictationMicrophone.binding, [""] + all.map(\.uid), style: .menu) { uid in all.first { $0.uid == uid }?.name ?? "System default" }
         }
-        flag("dictation.tidy", "Tidy up", "Leaves out um, uh and words said twice", "scissors", .dictation, Pref.dictationTidy)
-        add("dictation.words", .dictation, screen: { StringListScreen(Pref.dictationWords, title: "Words it should know", placeholder: "A name it spells wrong") }) {
-            .list("Words it should know", Pref.dictationWords.binding).symbol("character.book.closed").detail("Names it would spell another way")
+        flag("dictation.tidy", "Remove filler words", "Um, uh and repeated words", "scissors", .dictation, Pref.dictationTidy)
+        add("dictation.words", .dictation, screen: { StringListScreen(Pref.dictationWords, title: "Custom words", placeholder: "Add a name or term") }) {
+            .list("Custom words", Pref.dictationWords.binding).symbol("character.book.closed").detail("Names and terms it gets wrong")
         }
         keys("dictation.again", .dictation)
 
-        flag("rewind", "Rewind", "Keeps what was in the window in front, on this Mac only, to search", "arrow.counterclockwise", .rewind, Pref.rewind, "recall", "record", "history")
+        flag("rewind", "Rewind", "Records your active window so you can search it later", "arrow.counterclockwise", .rewind, Pref.rewind, "recall", "record", "history")
         keys("rewind.open", .rewind)
         add("rewind.room", .rewind) {
-            .choice("Room it may take", symbol: "internaldrive", Pref.rewindRoom.binding, [1, 2, 4, 8, 16, 32, 64, 128], style: .menu) { "\($0) GB" }.detail("When it’s full the oldest pictures go first; the words stay longest")
+            .choice("Storage limit", symbol: "internaldrive", Pref.rewindRoom.binding, [1, 2, 4, 8, 16, 32, 64, 128], style: .menu) { "\($0) GB" }.detail("Oldest images are deleted first")
         }
-        add("rewind.ignored", .rewind, screen: { AppListScreen(Pref.rewindIgnored, title: "Never look at") }) { apps("Never look at", "Password managers and private windows are never kept either", "nosign", Pref.rewindIgnored) }
+        add("rewind.ignored", .rewind, screen: { AppListScreen(Pref.rewindIgnored, title: "Excluded apps") }) { apps("Excluded apps", "Private windows are never recorded", "nosign", Pref.rewindIgnored) }
         keys("rewind.pause", .rewind)
-        add("rewind.forget", .rewind, says: "Rewind has forgotten everything") { .action("Forget everything", symbol: "trash", red: true) { await Rewind.shared.forgetAll() }.detail("Every picture and word it kept") }
+        add("rewind.forget", .rewind, says: "Rewind data deleted") { .action("Delete all Rewind data", symbol: "trash", red: true) { await Rewind.shared.forgetAll() } }
 
-        flag("switcher", "Window switcher", "Every window on every Space, most recent first", "square.on.square", .switcher, Pref.switcher, "alt tab", "cmd tab", "app switcher")
-        list.append(shortcut(key: Pref.shortcutKey(AppSwitcher.commandID), id: "switcher.keys", title: "Window switcher shortcut", detail: "Hold the modifier, press the key to move",
+        flag("switcher", "Window switcher", "Shows windows from every Space", "square.on.square", .switcher, Pref.switcher, "alt tab", "cmd tab", "app switcher")
+        list.append(shortcut(key: Pref.shortcutKey(AppSwitcher.commandID), id: "switcher.keys", title: "Window switcher shortcut", detail: nil,
                              symbol: "command", standard: AppSwitcher.defaultShortcut, .switcher))
 
-        flag("quitOnClose", "Quit on close", "Closing an app’s last window quits it", "xmark.circle", .windows, Pref.quitOnClose)
-        add("quitOnClose.exceptions", .windows, screen: { AppListScreen(Pref.quitOnCloseExceptions, title: "Keep running") }) {
-            apps("Keep running", "Apps that do not quit on close", "infinity", Pref.quitOnCloseExceptions)
+        flag("quitOnClose", "Quit apps when their last window closes", "", "xmark.circle", .windows, Pref.quitOnClose)
+        add("quitOnClose.exceptions", .windows, screen: { AppListScreen(Pref.quitOnCloseExceptions, title: "Apps to keep open") }) {
+            apps("Apps to keep open", nil, "infinity", Pref.quitOnCloseExceptions)
         }
-        flag("greenButton", "Green button fills the screen", "Instead of going full screen", "arrow.up.left.and.arrow.down.right", .windows, Pref.greenButton, "maximize", "maximise")
-        flag("focus", "Focus follows mouse", "The window under the pointer gets the keyboard", "cursorarrow.motionlines", .windows, Pref.focusFollowsMouse)
-        add("focus.delay", .windows) { delay("Focus after", "How long the pointer rests first", Pref.focusFollowsMouseDelay, [0.05, 0.1, 0.15, 0.25, 0.4, 0.6]) }
-        flag("focus.raise", "Bring focused windows forward", "Raise the window as well", "square.2.layers.3d.top.filled", .windows, Pref.focusFollowsMouseRaise)
+        flag("greenButton", "Green button maximises windows", "Instead of entering full screen", "arrow.up.left.and.arrow.down.right", .windows, Pref.greenButton, "maximize", "maximise")
+        flag("focus", "Focus follows mouse", "", "cursorarrow.motionlines", .windows, Pref.focusFollowsMouse)
+        add("focus.delay", .windows) { delay("Focus delay", nil, Pref.focusFollowsMouseDelay, [0.05, 0.1, 0.15, 0.25, 0.4, 0.6]) }
+        flag("focus.raise", "Raise window on focus", "", "square.2.layers.3d.top.filled", .windows, Pref.focusFollowsMouseRaise)
 
-        flag("layout", "Window layout", "Halves, thirds, quarters, maximise, displays", "rectangle.split.2x1", .layout, Pref.windowManagement)
+        flag("layout", "Window layout", "", "rectangle.split.2x1", .layout, Pref.windowManagement)
         add("layout.gap", .layout) {
-            .choice("Gap between windows", symbol: "arrow.left.and.right", Pref.windowGap.binding, [0.0, 4, 8, 12, 16, 24], style: .menu) { "\(Int($0)) pt" }.detail("Room around placed windows")
+            .choice("Gap between windows", symbol: "arrow.left.and.right", Pref.windowGap.binding, [0.0, 4, 8, 12, 16, 24], style: .menu) { "\(Int($0)) pt" }
         }
         for command in WindowManager.commands { keys(command.id, .layout, page: "Layout shortcuts") }
 
-        flag("dockPreview", "Dock preview", "Hover an icon to see its windows", "dock.rectangle", .dock, Pref.dockPreview)
-        add("dockPreview.delay", .dock) { delay("Show preview after", "How long you hover first", Pref.dockPreviewDelay, [0.1, 0.25, 0.4, 0.6, 1.0]) }
-        flag("dockPreview.keep", "Keep the Dock out while previewing", "An auto-hiding Dock stays", "dock.arrow.up.rectangle", .dock, Pref.dockPreviewKeepDock)
-        flag("dockClicks", "Click to hide", "Clicking the app in front hides it", "cursorarrow.click", .dock, Pref.dockClicks)
+        flag("dockPreview", "Dock previews", "Hover over an icon to see its windows", "dock.rectangle", .dock, Pref.dockPreview)
+        add("dockPreview.delay", .dock) { delay("Preview delay", nil, Pref.dockPreviewDelay, [0.1, 0.25, 0.4, 0.6, 1.0]) }
+        flag("dockPreview.keep", "Keep Dock visible during previews", "", "dock.arrow.up.rectangle", .dock, Pref.dockPreviewKeepDock)
+        flag("dockClicks", "Click Dock icon to hide app", "", "cursorarrow.click", .dock, Pref.dockClicks)
 
-        flag("spaces", "Instant Space switching", "No slide animation", "rectangle.split.3x1", .spaces, Pref.spaces, "desktop")
-        flag("spaces.swipe", "Instant trackpad swipes", "Three- and four-finger swipes too", "hand.draw", .spaces, Pref.spacesSwipe)
+        flag("spaces", "Switch Spaces instantly", "Skips the animation", "rectangle.split.3x1", .spaces, Pref.spaces, "desktop")
+        flag("spaces.swipe", "Include trackpad swipes", "", "hand.draw", .spaces, Pref.spacesSwipe)
         for command in SpaceSwitcher.commands { keys(command.id, .spaces, page: "Space shortcuts") }
 
-        flag("scroll", "Invert mouse scrolling", "The trackpad is left alone", "computermouse", .mouse, Pref.scroll, "natural", "wheel")
-        flag("scroll.vertical", "Invert vertically", "Up and down", "arrow.up.and.down", .mouse, Pref.scrollVertical)
-        flag("scroll.horizontal", "Invert horizontally", "Left and right", "arrow.left.and.right", .mouse, Pref.scrollHorizontal)
-        flag("acceleration", "Turn off mouse acceleration", "Same distance at any speed, at your tracking speed; mice only", "speedometer", .mouse, Pref.mouseAcceleration, "disable")
+        flag("scroll", "Reverse mouse scrolling", "Doesn’t affect the trackpad", "computermouse", .mouse, Pref.scroll, "natural", "wheel")
+        flag("scroll.vertical", "Reverse vertical scrolling", "", "arrow.up.and.down", .mouse, Pref.scrollVertical)
+        flag("scroll.horizontal", "Reverse horizontal scrolling", "", "arrow.left.and.right", .mouse, Pref.scrollHorizontal)
+        flag("acceleration", "Disable mouse acceleration", "", "speedometer", .mouse, Pref.mouseAcceleration, "disable")
 
-        flag("screenshot", "Area screenshot", "Saved as WebP and copied", "camera.viewfinder", .capture, Pref.screenshot)
+        flag("screenshot", "Area screenshot", "Saves a WebP and copies it", "camera.viewfinder", .capture, Pref.screenshot)
         keys("capture.screenshot", .capture)
         add("screenshot.quality", .capture) {
-            .choice("Screenshot quality", symbol: "photo", Pref.screenshotQuality.binding, [101.0, 95, 90, 80, 70], style: .menu) { $0 > 100 ? "Lossless" : "\(Int($0))%" }.detail("WebP compression")
+            .choice("Screenshot quality", symbol: "photo", Pref.screenshotQuality.binding, [101.0, 95, 90, 80, 70], style: .menu) { $0 > 100 ? "Lossless" : "\(Int($0))%" }
         }
-        flag("captureText", "Capture text", "Copies the text in an area of the screen", "text.viewfinder", .capture, Pref.captureText, "ocr")
+        flag("captureText", "Capture text", "Copies text from an area of the screen", "text.viewfinder", .capture, Pref.captureText, "ocr")
         keys("capture.text", .capture)
-        flag("colorPicker", "Colour picker", "Copies any colour on screen", "eyedropper", .capture, Pref.colorPicker, "color")
+        flag("colorPicker", "Colour picker", "", "eyedropper", .capture, Pref.colorPicker, "color")
         keys("capture.color", .capture)
         add("colorPicker.format", .capture) {
-            .choice("Copy colours as", symbol: "number", Pref.colorFormat.binding, [.init("hex", "#FF5733"), .init("rgb", "rgb(255, 87, 51)"), .init("hsl", "hsl(11, 100%, 60%)")], style: .menu)
-                .detail("The way picked colours are written").words("color")
+            .choice("Colour format", symbol: "number", Pref.colorFormat.binding, [.init("hex", "#FF5733"), .init("rgb", "rgb(255, 87, 51)"), .init("hsl", "hsl(11, 100%, 60%)")], style: .menu)
+                .words("color")
         }
 
         keys("awake.toggle", .awake)
-        flag("awake.display", "Keep the display on too", "Not just the Mac", "sun.max", .awake, Pref.keepAwakeDisplay)
+        flag("awake.display", "Keep display on too", "", "sun.max", .awake, Pref.keepAwakeDisplay)
 
         add("shortcuts", .shortcuts, screen: { ShortcutsScreen() }) {
-            .status("All shortcuts", symbol: "command", count(Commands.all.filter { $0.shortcut != nil }.count, "shortcut")).detail("Every command and its key")
+            .status("All shortcuts", symbol: "command", count(Commands.all.filter { $0.shortcut != nil }.count, "shortcut"))
         }
 
         func permission(_ id: String, _ title: String, _ detail: String, _ symbol: String, _ allowed: @escaping () -> Bool, _ ask: @escaping () -> Void) {
             add(id, .permissions, after: .close) { .action(title, symbol: symbol, value: allowed() ? "Allowed" : "Not allowed") { ask() }.detail(detail) }
         }
-        permission("permission.accessibility", "Accessibility", "Window features, pasting, replacing macOS shortcuts", "accessibility",
+        permission("permission.accessibility", "Accessibility", "Window management, pasting and menus", "accessibility",
                    { Permissions.shared.accessibility }, { Permissions.shared.requestAccessibility() })
-        permission("permission.screen", "Screen recording", "Window previews, screenshots, capture text", "rectangle.dashed.badge.record",
+        permission("permission.screen", "Screen recording", "Window previews, screenshots and Rewind", "rectangle.dashed.badge.record",
                    { Permissions.shared.screenRecording }, { if !Permissions.shared.screenRecording { Permissions.shared.requestScreenRecording() } })
         permission("permission.microphone", "Microphone", "Dictation", "mic", { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }, { Permissions.shared.requestMicrophone() })
         permission("permission.disk", "Full disk access", "File search", "externaldrive", { Permissions.hasFullDiskAccess }, { Permissions.shared.requestFullDiskAccess() })
         add("permission.relaunch", .permissions, after: .close) {
-            .action("Relaunch Spotlight", symbol: "arrow.clockwise") { Permissions.relaunch() }.detail("Screen recording takes effect after a relaunch")
+            .action("Relaunch Spotlight", symbol: "arrow.clockwise") { Permissions.relaunch() }.detail("Needed after allowing screen recording")
         }
 
         add("login", .general) {
-            .toggle("Open when you sign in", symbol: "power", Binding { LoginItem.shared.isOn } set: { LoginItem.shared.isOn = $0 })
-                .detail("Start Spotlight with your Mac").words("startup", "launch", "login")
+            .toggle("Open at login", symbol: "power", Binding { LoginItem.shared.isOn } set: { LoginItem.shared.isOn = $0 })
+                .words("startup", "launch", "login")
         }
-        flag("music", "Stop Music opening by itself", "Play/pause and headphones no longer open Apple Music", "music.note", .general, Pref.blockMusic,
+        flag("music", "Stop Music opening on its own", "When you press play or connect headphones", "music.note", .general, Pref.blockMusic,
              "apple music", "itunes", "play pause", "media keys", "airpods", "notunes")
-        flag("menuBar", "Show in the menu bar", "Its icon opens the launcher", "menubar.rectangle", .general, Pref.showMenuBarIcon)
+        flag("menuBar", "Show in menu bar", "", "menubar.rectangle", .general, Pref.showMenuBarIcon)
 
         add("clipboard.where", .storage, after: .close) {
-            .action("Where the clipboard is kept", symbol: "folder", value: "Show") { NSWorkspace.shared.activateFileViewerSelecting([Store.folder("Clipboard")]) }
-                .detail("In a folder on this Mac only you can read; encrypted only by FileVault").words("privacy", "storage", "folder")
+            .action("Clipboard folder", symbol: "folder", value: "Show") { NSWorkspace.shared.activateFileViewerSelecting([Store.folder("Clipboard")]) }
+                .words("privacy", "storage", "folder")
         }
         add("backup.export", .storage, says: "Settings exported", after: .close) {
             .action("Export settings", symbol: "square.and.arrow.up") {
-                guard let url = Backup.export() else { throw Problem("The file couldn’t be written to Downloads") }
+                guard let url = Backup.export() else { throw Problem("Couldn’t save to Downloads") }
                 NSWorkspace.shared.activateFileViewerSelecting([url])
-            }.detail("Every setting, shortcut and alias, to a file in Downloads").words("backup", "save")
+            }.detail("Saves to Downloads").words("backup", "save")
         }
         add("backup.import", .storage, screen: { ImportScreen() }) {
-            .action("Import settings", symbol: "square.and.arrow.down") {}.detail("From an exported file").words("backup", "restore")
+            .action("Import settings", symbol: "square.and.arrow.down") {}.words("backup", "restore")
         }
-        add("quit", .about, after: .close) { .action("Quit Spotlight", symbol: "power") { NSApp.terminate(nil) }.detail("Everything it holds is handed back") }
-        add("version", .about) { .status("Version", symbol: "info.circle", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–").detail("Spotlight").words("about", "build", "update") }
+        add("quit", .about, after: .close) { .action("Quit Spotlight", symbol: "power") { NSApp.terminate(nil) } }
+        add("version", .about) { .status("Version", symbol: "info.circle", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–").words("about", "build", "update") }
         for n in list.indices {
-            if list[n].id == "launcher.reset" { list[n].asks = ("Forget what the launcher learned?", "Forget") }
-            if list[n].id == "rewind.forget" { list[n].asks = ("Forget everything Rewind kept?", "Forget") }
-            if list[n].id == "clipboard.clear" { list[n].asks = ("Clear clipboard history? Pinned items stay", "Clear") }
+            if list[n].id == "launcher.reset" { list[n].asks = ("Reset ranking?", "Reset") }
+            if list[n].id == "rewind.forget" { list[n].asks = ("Delete all Rewind data?", "Delete") }
+            if list[n].id == "clipboard.clear" { list[n].asks = ("Clear clipboard history?", "Clear") }
         }
         return list
     }
@@ -393,12 +390,12 @@ enum Settings {
         }
     }
 
-    private static func delay(_ title: String, _ detail: String, _ key: Pref.Key<Double>, _ options: [Double]) -> Setting {
+    private static func delay(_ title: String, _ detail: String?, _ key: Pref.Key<Double>, _ options: [Double]) -> Setting {
         .choice(title, symbol: "timer", key.binding, options, style: .menu) { "\(Int($0 * 1000)) ms" }.detail(detail)
     }
 
     /// Apps by bundle identifier, picked from Applications.
-    private static func apps(_ title: String, _ detail: String, _ symbol: String, _ key: Pref.Key<[String]>) -> Setting {
+    private static func apps(_ title: String, _ detail: String?, _ symbol: String, _ key: Pref.Key<[String]>) -> Setting {
         .list(title, key.binding, prompt: "Add an app", about: { id in
             let app = AppListScreen.app(id)
             return .init(name: app.name, detail: app.path == nil ? "Not on this Mac" : nil, picture: app.path.flatMap(Icons.ready).map(Image.init(nsImage:)))
@@ -607,7 +604,7 @@ class ListScreen: Screen {
             }]
             return item
         }
-        return [ResultSection(title: nil, items: adding(typed)), ResultSection(title: rows.isEmpty ? nil : "↩ removes", items: rows)]
+        return [ResultSection(title: nil, items: adding(typed)), ResultSection(title: rows.isEmpty ? nil : "Press ↩ to remove", items: rows)]
     }
 }
 
@@ -635,7 +632,7 @@ final class AppListScreen: ListScreen {
 /// Folders, stored with the home folder as ~.
 final class FolderListScreen: ListScreen {
     init(_ list: Pref.Key<[String]>, title: String) {
-        super.init(list, title: title, placeholder: "Type a folder to add, like ~/Projects", symbol: "folder")
+        super.init(list, title: title, placeholder: "Add a folder, e.g. ~/Projects", symbol: "folder")
     }
 
     /// Folders matching what is typed, as a path.
@@ -733,8 +730,8 @@ final class AliasesScreen: Screen {
                          return .refresh
                      }], learns: false)
             }
-        if rows.isEmpty { return [ResultSection(title: nil, items: [Items.note("Select anything in the launcher and press ⇧⌘A", symbol: "info.circle")])] }
-        return [ResultSection(title: "↩ removes", items: rows)]
+        if rows.isEmpty { return [ResultSection(title: nil, items: [Items.note("Select a result and press ⇧⌘A to add one", symbol: "info.circle")])] }
+        return [ResultSection(title: "Press ↩ to remove", items: rows)]
     }
 
     static func name(_ id: String) -> String {
@@ -747,7 +744,7 @@ final class AliasesScreen: Screen {
 }
 
 final class HiddenScreen: Screen {
-    let title = "Hidden from search"
+    let title = "Hidden items"
     let symbol = "eye.slash"
 
     func results(for query: String, filter: String?) -> [ResultSection] {
@@ -760,8 +757,8 @@ final class HiddenScreen: Screen {
                      return .refresh
                  }], learns: false)
         }
-        if rows.isEmpty { return [ResultSection(title: nil, items: [Items.note("Select anything in the launcher and press ⇧⌘H", symbol: "info.circle")])] }
-        return [ResultSection(title: "↩ shows it again", items: rows)]
+        if rows.isEmpty { return [ResultSection(title: nil, items: [Items.note("Select a result and press ⇧⌘H to hide it", symbol: "info.circle")])] }
+        return [ResultSection(title: "Press ↩ to unhide", items: rows)]
     }
 }
 

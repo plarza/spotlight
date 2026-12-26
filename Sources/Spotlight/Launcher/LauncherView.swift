@@ -537,7 +537,7 @@ private struct PreviewPane: View {
             case .text(let text):
                 LongText(text: text)
             case nil:
-                EmptyState(text: item == nil ? "Nothing here yet" : "")
+                EmptyState(text: item == nil ? "" : "")
             case .image(let url):
                 PicturePreview(url: url).padding(14)
             case .file(let url):
@@ -585,7 +585,7 @@ private struct PicturePreview: View {
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "photo.badge.exclamationmark").font(.system(size: 30)).foregroundStyle(.primary.opacity(0.55))  // aza: a picture that is gone
-                Text("The file is gone").type(.note).foregroundStyle(.primary.opacity(0.7))
+                Text("File not found").type(.note).foregroundStyle(.primary.opacity(0.7))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

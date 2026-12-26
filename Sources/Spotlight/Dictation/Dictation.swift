@@ -3,6 +3,7 @@ import ApplicationServices
 import AVFoundation
 import AzaSystem
 import Carbon.HIToolbox
+import os
 import SwiftUI
 
 /// Hold a key, talk, let go: the words are where the cursor is. Tapped twice it listens without being held, until the key is
@@ -21,30 +22,37 @@ final class Dictation: Feature {
 
     private var tap: EventTap?
     private let microphone = Microphone(), pill = Pill()
-    private var phase = Phase.idle
-    /// Counts the times it listened: what comes late from one before is dropped.
-    private var turn = 0
-    private var pressed = Date.distantPast, tapped = Date.distantPast
+    /// The one he is talking into now; those before it may still be writing.
+    private var take: Take?
+    private var pressed = Date.distantPast
     private var letGo: Task<Void, Never>?
     private(set) var last = ""
 
-    private enum Phase { case idle, held, locked, writing }
+    /// One time he talks.
+    private final class Take {
+        let reader: Reader
+        var isLocked = false, isOver = false
+        /// A space, if what stands before the cursor needs one: asked while he talks, there when it's wanted.
+        let space: Task<String, Never>
+        init(_ words: [String]) { reader = Reader(words: words); space = Task { await Dictation.spaceBefore() } }
+    }
 
     func start() {
         Task {
             await SpeechModel.shared.look()
             guard SpeechModel.shared.state == .there else { return }
             listen()
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized { microphone.prepare(Pref.dictationMicrophone.value) }
             // The graphics chip's code is made once for each version of the app, several seconds of it: now, not at the first word.
             let version = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
             guard Pref.store.string(forKey: "dictation.warm") != version else { return }
-            _ = await Speech.shared.read([Float](repeating: 0, count: 32_000), words: [])
-            await Speech.shared.free()
+            _ = await Speech.shared.read([Float](repeating: 0, count: 32_000)[...], words: [])
             Pref.store.set(version, forKey: "dictation.warm")
+            if take == nil { await Speech.shared.free() }
         }
     }
 
-    func stop() { tap = nil; Globe.giveBack(); drop(); Task { await Speech.shared.free() } }
+    func stop() { tap = nil; Globe.giveBack(); drop(); Speech.shared.close() }
 
     func refresh() { if SpeechModel.shared.state == .there { listen() } }
 
@@ -72,24 +80,20 @@ final class Dictation: Feature {
 
     private func key(_ down: Bool) {
         if down {
-            switch phase {
-            case .idle: begin()
-            case .held where letGo != nil:
-                // The second tap: it stays on.
-                letGo?.cancel(); letGo = nil; phase = .locked; pill.model.isLocked = true
-            case .locked: finish()
-            default: break
-            }
             pressed = .now
-        } else if phase == .held {
-            guard Date.now.timeIntervalSince(pressed) < 0.25 else { return finish() }
+            guard let take else { return begin() }
+            if take.isLocked { return finish(take) }
+            // The second tap: it stays on.
+            letGo?.cancel(); letGo = nil; take.isLocked = true; pill.model.isLocked = true
+        } else if let take, !take.isLocked {
+            guard Date.now.timeIntervalSince(pressed) < 0.25 else { return finish(take) }
             // Only a tap: the first of two, or nothing.
             letGo = Task { guard (try? await Task.sleep(for: .milliseconds(384))) != nil else { return }; letGo = nil; drop() }
         }
     }
 
     /// Another key while it listens. Held, it was a shortcut all along; locked, he writes as he talks.
-    private func other(escape: Bool) { if escape || phase == .held { drop() } }
+    private func other(escape: Bool) { if escape || take?.isLocked == false { drop() } }
 
     // MARK: Listening
 
@@ -97,73 +101,65 @@ final class Dictation: Feature {
         guard !IsSecureEventInputEnabled() else { return }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
-        case .notDetermined: AVCaptureDevice.requestAccess(for: .audio) { _ in }; return
-        default:
-            Toast.show("Dictation needs the microphone: System Settings ▸ Privacy", symbol: "mic.slash")
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { [microphone] ok in if ok { microphone.prepare("") } }
             return
+        default: return Toast.show("Allow the microphone in System Settings ▸ Privacy & Security", symbol: "mic.slash")
         }
-        turn += 1; phase = .held; DictationState.isOn = true
-        let mine = turn
-        pill.show()
-        Task { await Speech.shared.load() }
+        let take = Take(Pref.dictationWords.value)
+        self.take = take; DictationState.isOn = true
+        pill.show(microphone)
         Task {
             guard await microphone.start(Pref.dictationMicrophone.value) else {
-                if mine == turn { drop(); Toast.show("The microphone didn’t start", symbol: "mic.slash") }
+                if self.take === take { drop(); Toast.show("Couldn’t start the microphone", symbol: "mic.slash") }
                 return
             }
-            if mine != turn { if phase == .idle { await microphone.stop() }; return }
-            await follow(mine)
+            if take.isOver, self.take == nil { await microphone.stop() }
         }
+        Task { await Speech.shared.begin(); await Speech.shared.load(); await follow(take) }
     }
 
-    /// Reads all of it again and again while he talks: the whole takes a few hundredths of a second, and what comes after a word
-    /// often tells what the word was.
-    private func follow(_ mine: Int) async {
-        let words = Pref.dictationWords.value
-        var read = 0, wait = 0.25, next = Date.now.addingTimeInterval(0.375)
-        while mine == turn, phase == .held || phase == .locked {
-            pill.model.levels = microphone.levels(9)
-            if Date.now >= next {
-                let samples = microphone.samples
-                if samples.count > read + 3200 {
-                    read = samples.count
-                    let from = Date.now, text = await Speech.shared.read(samples, words: words)
-                    guard mine == turn, phase != .idle else { return }
-                    if let text, !text.isEmpty { pill.model.text = Self.tidy(text) }
-                    // A long one takes longer: never more than a quarter of the time.
-                    wait = max(0.25, Date.now.timeIntervalSince(from) * 4)
-                }
-                next = .now.addingTimeInterval(wait)
+    /// The words as he says them.
+    private func follow(_ take: Take) async {
+        var read = 0
+        while !take.isOver {
+            let samples = await microphone.samples, from = ContinuousClock.now
+            if samples.count > read + Int(Speech.rate / 4) {
+                read = samples.count
+                if let text = await take.reader.look(samples), !take.isOver, !text.isEmpty { pill.model.text = Self.tidy(text) }
             }
-            try? await Task.sleep(for: .milliseconds(32))
+            // At most half of the time, and six times a second.
+            try? await Task.sleep(for: max(.milliseconds(160), ContinuousClock.now - from))
         }
     }
 
-    private func finish() {
-        phase = .writing
-        let mine = turn
+    private func finish(_ take: Take) {
+        guard !take.isOver else { return }
+        take.isOver = true; self.take = nil; DictationState.isOn = false
+        pill.hide()
+        let from = ContinuousClock.now
         Task {
             // The end of the last word is still on its way in.
-            try? await Task.sleep(for: .milliseconds(128))
-            let samples = microphone.samples
-            await microphone.stop()
-            let text = await Speech.shared.read(samples, words: Pref.dictationWords.value) ?? ""
-            await Speech.shared.rest()
-            guard mine == turn, phase == .writing else { return }
-            phase = .idle; DictationState.isOn = false
+            try? await Task.sleep(for: .milliseconds(48))
+            let samples = await microphone.samples
+            if self.take == nil { await microphone.stop() }
+            Speech.shared.hurry()
+            let (text, wasReady) = await take.reader.finish(samples), read = ContinuousClock.now - from
             let tidy = Self.tidy(text)
-            pill.hide()
+            await Speech.shared.rest()
             guard !tidy.isEmpty else { return }
             last = tidy
-            await Typing.insert(Self.fitting(tidy))
+            Typing.insert(await take.space.value + tidy)
+            Self.log.info("\(Double(samples.count) / Speech.rate, format: .fixed(precision: 1)) s, first sound after \(Int(self.microphone.delay)) ms, read \(Int(read / .milliseconds(1))) ms after letting go\(wasReady ? " (it was ready)" : "", privacy: .public)")
         }
     }
+    private nonisolated static let log = Logger(subsystem: "network.aza.spotlight", category: "dictation")
 
     private func drop() {
-        guard phase != .idle else { return }
-        turn += 1; phase = .idle; DictationState.isOn = false
         letGo?.cancel(); letGo = nil
-        pill.hide()
+        guard let take else { return }
+        take.isOver = true; self.take = nil; DictationState.isOn = false
+        pill.hide(); Speech.shared.hurry()
         Task { await microphone.stop(); await Speech.shared.rest() }
     }
 
@@ -181,26 +177,26 @@ final class Dictation: Feature {
         return text.trimmed.first?.isUppercase == true ? out.prefix(1).uppercased() + out.dropFirst() : out
     }
 
-    /// With a space before it where it goes on from a word.
-    @concurrent private nonisolated static func fitting(_ text: String) async -> String {
+    /// A space where it goes on from a word.
+    @concurrent private nonisolated static func spaceBefore() async -> String {
         guard let front = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.processIdentifier }),
-              let field = AXUIElement.application(front).element(kAXFocusedUIElementAttribute), let at: AXValue = field.value(kAXSelectedTextRangeAttribute) else { return text }
+              let field = AXUIElement.application(front).element(kAXFocusedUIElementAttribute), let at: AXValue = field.value(kAXSelectedTextRangeAttribute) else { return "" }
         var range = CFRange()
-        guard AXValueGetValue(at, .cfRange, &range), range.location > 0 else { return text }
+        guard AXValueGetValue(at, .cfRange, &range), range.location > 0 else { return "" }
         var before = CFRange(location: range.location - 1, length: 1), found: CFTypeRef?
         guard let asked = AXValueCreate(.cfRange, &before),
-              AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString, asked, &found) == .success, let c = (found as? String)?.first else { return text }
-        return c.isWhitespace || "([{“‘\"'/@#-—".contains(c) ? text : " " + text
+              AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString, asked, &found) == .success, let c = (found as? String)?.first else { return "" }
+        return c.isWhitespace || "([{“‘\"'/@#-—".contains(c) ? "" : " "
     }
 
     private func again() {
-        guard !last.isEmpty else { return Toast.show("Nothing dictated yet", symbol: "mic") }
+        guard !last.isEmpty else { return Toast.show("No dictation to paste", symbol: "mic") }
         let text = last
         Task { try? await Task.sleep(for: .milliseconds(64)); Typing.insert(text) }
     }
 
     static let commands: [Command] = [
-        Command(id: "dictation.again", title: "Paste the last dictation", group: "Launcher", symbol: "mic.badge.plus", keywords: ["dictation", "voice", "speech"], setting: Pref.dictation,
+        Command(id: "dictation.again", title: "Paste last dictation", group: "Launcher", symbol: "mic.badge.plus", keywords: ["dictation", "voice", "speech"], setting: Pref.dictation,
                 run: { shared.again() }),
     ]
 }
@@ -227,25 +223,25 @@ private enum Globe {
 
 // MARK: What is seen
 
-/// The pill at the bottom of the screen while it listens: how loud he is and the words so far.
+/// The pill at the bottom of the screen while it listens: his voice, and the words so far.
 final class Pill {
     @Observable final class Model {
         var isShown = false
         var isLocked = false
         var text = ""
-        var levels = [Float](repeating: 0, count: 9)
+        @ObservationIgnored var microphone: Microphone?
     }
     let model = Model()
     private var panel: OverlayPanel?
 
-    func show() {
+    func show(_ microphone: Microphone) {
         let panel = self.panel ?? OverlayPanel(level: .popUpMenu) { PillView(model: model) }
         self.panel = panel
-        (model.text, model.isLocked, model.levels) = ("", false, [Float](repeating: 0, count: 9))
-        let room = (NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]).visibleFrame, size = CGSize(width: 640, height: 128)
+        (model.text, model.isLocked, model.microphone) = ("", false, microphone)
+        let room = (NSScreen.containing(NSEvent.mouseLocation) ?? NSScreen.screens[0]).visibleFrame, size = CGSize(width: 768, height: 128)
         panel.ignoresMouseEvents = true
         panel.show(NSRect(x: room.midX - size.width / 2, y: room.minY, width: size.width, height: size.height))
-        move(.quick) { model.isShown = true }
+        move(.touch) { model.isShown = true }
     }
 
     func hide() { move(.quick) { model.isShown = false } then: { [self] in if !model.isShown { panel?.orderOut(nil) } } }
@@ -258,24 +254,55 @@ struct PillView: View {
         VStack {
             Spacer(minLength: 0)
             if model.isShown {
-                HStack(spacing: 12) {
-                    HStack(spacing: 3) {
-                        ForEach(model.levels.indices, id: \.self) { n in
-                            Capsule().fill(Color.bad).frame(width: 3, height: 4 + 20 * CGFloat(model.levels[n]))
-                        }
-                    }
-                    .frame(height: 24).motion(.touch, value: model.levels)
+                HStack(spacing: 14) {
+                    Waveform(microphone: model.microphone).frame(width: 112, height: 32)
                     if !model.text.isEmpty {
-                        // Its end is what he has just said.
-                        Text(model.text).type(.body).lineLimit(1).truncationMode(.head).frame(maxWidth: 448, alignment: .trailing).fixedSize(horizontal: false, vertical: true)
+                        // The newest words stay put at the end; older ones run out under the edge.
+                        Text(model.text).font(.system(size: 15, weight: .medium)).lineLimit(1).fixedSize()  // aza: read at a glance while talking
+                            .frame(maxWidth: 480, alignment: .trailing).clipped()
+                            .mask(LinearGradient(stops: [.init(color: model.text.count > 56 ? .clear : .black, location: 0), .init(color: .black, location: 0.125)], startPoint: .leading, endPoint: .trailing))
                     }
                     if model.isLocked { Image(systemName: "lock.fill").font(.system(.footnote)).foregroundStyle(Color.quiet) }
                 }
-                .foregroundStyle(Color.ink).padding(.horizontal, 20).frame(minHeight: 48).fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(Color.ink).padding(.horizontal, 20).frame(height: 56)
                 .background(Color.raised.opacity(0.875), in: .capsule).glassEffect(.regular, in: .capsule)
-                .motion(.quick, value: model.text.isEmpty).padding(.bottom, Space.x32).transition(.from(.bottom))
+                .motion(.quick, value: model.text.count / 8).motion(.quick, value: model.isLocked)
+                .padding(.bottom, Space.x32).transition(.from(.bottom))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// His voice as it comes in, running from right to left: a bar for each sixty-fourth of a second, drawn with the display, so it
+/// flows and doesn't step.
+struct Waveform: View {
+    var microphone: Microphone?
+    /// A voice to draw for a picture.
+    var sample: [Float]?
+    private static let bar: CGFloat = 2.5, gap: CGFloat = 2
+
+    var body: some View {
+        TimelineView(.animation) { _ in
+            Canvas { context, size in
+                let step = Self.bar + Self.gap, count = Int(size.width / step) + 2, each = 2
+                let (peaks, part) = sample.map { ($0, 0) } ?? microphone?.peaks(count * each + each) ?? ([], 0)
+                // Two peaks a bar, always the same two, or it would flicker as it runs.
+                let total = microphone?.peakCount ?? peaks.count, odd = total % each
+                let whole = Array(peaks.dropLast(odd)), shift = (CGFloat(odd) + CGFloat(part)) / CGFloat(each) * step
+                for n in 0..<count {
+                    let at = whole.count - (n + 1) * each
+                    let peak = at >= 0 ? max(whole[at], whole[at + 1]) : 0
+                    // A whisper is seen and a shout fits: decibels, and the loud end stretched.
+                    let level = pow(min(max((20 * log10(max(CGFloat(peak), 1e-5)) + 50) / 44, 0), 1), 1.6)
+                    let x = size.width - CGFloat(n) * step - shift - Self.bar, height = max(Self.bar, level * size.height)
+                    let fade = min(1, max(0, x / 24)) * min(1, max(0, (size.width - x) / 8))
+                    context.opacity = fade
+                    context.fill(Path(roundedRect: CGRect(x: x, y: (size.height - height) / 2, width: Self.bar, height: height), cornerRadius: Self.bar / 2), with: .style(.primary))
+                }
+            }
+        }
+        .foregroundStyle(Color(light: .black, dark: .white))
+        .accessibilityHidden(true)
     }
 }

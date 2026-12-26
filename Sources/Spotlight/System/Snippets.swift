@@ -156,9 +156,9 @@ final class SnippetsScreen: Screen {
     /// What is wrong with it, or nothing and it is kept.
     func save(name: String) -> String? {
         draft.name = name.trimmed; draft.keyword = draft.keyword.trimmed
-        if draft.text.isEmpty { return "It has no text yet" }
+        if draft.text.isEmpty { return "Add some text" }
         if draft.name.isEmpty { draft.name = String(draft.text.split(separator: "\n").first?.prefix(32) ?? "Snippet") }
-        if !draft.keyword.isEmpty, let other = Snippets.shared.all.first(where: { $0.keyword == draft.keyword && $0.id != draft.id }) { return "“\(draft.keyword)” is “\(other.name)” already" }
+        if !draft.keyword.isEmpty, let other = Snippets.shared.all.first(where: { $0.keyword == draft.keyword && $0.id != draft.id }) { return "“\(draft.keyword)” is already used by “\(other.name)”" }
         Snippets.shared.save(draft)
         return nil
     }
@@ -174,15 +174,14 @@ struct SnippetEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("Short name").type(.note).foregroundStyle(.primary.opacity(0.7))
+                Text("Keyword").type(.note).foregroundStyle(.primary.opacity(0.7))
                 TextField("", text: $screen.draft.keyword, prompt: Text(";addr")).textFieldStyle(.plain).font(.system(size: 13, design: .monospaced)).focused($focus, equals: .keyword)  // aza: what is typed letter for letter
                     .padding(.horizontal, 8).frame(width: 160, height: 28).background(RoundedRectangle(cornerRadius: Corner.small, style: .continuous).fill(.primary.opacity(0.06)))
-                Text("Typed anywhere, it becomes the text").type(.note).foregroundStyle(.primary.opacity(0.55))
             }
             TextEditor(text: $screen.draft.text).type(.body).scrollContentBackground(.hidden).focused($focus, equals: .text)
                 .padding(8).background(RoundedRectangle(cornerRadius: Corner.medium, style: .continuous).fill(.primary.opacity(0.06)))
             HStack {
-                Text(wrong ?? "{date}, {time} and {clipboard} are filled in; {cursor} is where the cursor ends up").type(.note).foregroundStyle(wrong == nil ? Color.primary.opacity(0.55) : .bad)
+                Text(wrong ?? "You can use {date}, {time}, {clipboard} and {cursor}").type(.note).foregroundStyle(wrong == nil ? Color.primary.opacity(0.55) : .bad)
                 Spacer()
                 Button { save() } label: { Text("Save  ⌘↩").type(.note).padding(.horizontal, 10).frame(height: 26).background(Capsule().fill(.primary.opacity(0.12))).contentShape(Capsule()) }
                     .buttonStyle(.plain).keyboardShortcut(.return, modifiers: .command)

@@ -6,7 +6,7 @@ import SwiftUI
 /// What was on screen, by what it said or what it was about.
 final class RewindScreen: Screen {
     let title = "Rewind"
-    let placeholder = "Anything you’ve seen"
+    let placeholder = "Search Rewind"
     let symbol = "arrow.counterclockwise"
     let layout = ScreenLayout.split
     let initialQuery: String
@@ -22,7 +22,7 @@ final class RewindScreen: Screen {
         guard let found, found.query == query.trimmed else { return shown.isEmpty ? [Items.searching] : shown }
         times = Dictionary(found.visits.map { (Self.id($0), $0.end) }) { a, _ in a }
         if found.visits.isEmpty {
-            shown = [ResultSection(title: nil, items: [Items.note(query.trimmed.isEmpty ? "What you look at from now on shows up here" : "Nothing seen that says that", symbol: symbol)])]
+            shown = [ResultSection(title: nil, items: [Items.note(query.trimmed.isEmpty ? "Nothing recorded yet" : "No results", symbol: symbol)])]
         } else if query.trimmed.isEmpty {
             // By day, newest first.
             shown = []
@@ -57,20 +57,20 @@ final class RewindScreen: Screen {
         let details = [visit.app, Items.when(visit.end), stayed >= 60 ? Duration.seconds(stayed).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 1)) : ""].filter { !$0.isEmpty }
         var actions: [LauncherAction] = []
         if let url {
-            actions.append(LauncherAction(url.isFileURL ? "Open the file" : "Open the page", symbol: "arrow.up.forward") { NSWorkspace.shared.open(url); return .close })
+            actions.append(LauncherAction(url.isFileURL ? "Open file" : "Open page", symbol: "arrow.up.forward") { NSWorkspace.shared.open(url); return .close })
             actions.append(LauncherAction(url.isFileURL ? "Copy path" : "Copy link", symbol: "link", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(url.isFileURL ? url.path : url.absoluteString); return .close })
         } else { actions.append(LauncherAction("Open \(visit.app)", symbol: "arrow.up.forward.app") { AppCatalog.open(visit.path); return .close }) }
         actions += [
-            LauncherAction("Copy its text", symbol: "doc.on.doc", key: .command(kVK_Return)) { Task { Paste.copy(await Rewind.shared.lines(visit.frame).map(\.text).joined(separator: "\n")) }; return .close },
-            LauncherAction("Copy the picture", symbol: "photo", key: .command(kVK_Return, .shift)) {
+            LauncherAction("Copy text", symbol: "doc.on.doc", key: .command(kVK_Return)) { Task { Paste.copy(await Rewind.shared.lines(visit.frame).map(\.text).joined(separator: "\n")) }; return .close },
+            LauncherAction("Copy image", symbol: "photo", key: .command(kVK_Return, .shift)) {
                 Task { if let image = await Rewind.shared.picture(visit.frame) { Paste.board.clearContents(); Paste.board.writeObjects([NSImage(cgImage: image, size: .zero)]) } }; return .close
             },
-            LauncherAction("Forget it", symbol: "trash", key: .command(kVK_Delete), destructive: true) { [weak self] in
+            LauncherAction("Delete", symbol: "trash", key: .command(kVK_Delete), destructive: true) { [weak self] in
                 self?.found?.visits.removeAll { $0.id == visit.id }
                 Task { await Rewind.shared.forget([visit.id]) }; return .refresh
             },
-            LauncherAction("Forget the last hour…", symbol: "clock.badge.xmark", destructive: true) {
-                .push(AskScreen(title: "Forget all that was seen in the last hour?", yes: "Forget", symbol: "clock.badge.xmark") { Task { await Rewind.shared.forget(since: .now.addingTimeInterval(-3600)); Launcher.shared.model.search() } })
+            LauncherAction("Delete last hour…", symbol: "clock.badge.xmark", destructive: true) {
+                .push(AskScreen(title: "Delete the last hour of Rewind?", yes: "Delete", symbol: "clock.badge.xmark") { Task { await Rewind.shared.forget(since: .now.addingTimeInterval(-3600)); Launcher.shared.model.search() } })
             },
         ]
         let name = visit.title.trimmed.nonEmpty ?? url?.host() ?? visit.app

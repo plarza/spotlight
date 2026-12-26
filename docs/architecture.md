@@ -110,8 +110,10 @@ first; no line of the second file stands in `emoji-said.txt`, and none may.
 
 Dictation reads with transcribe.cpp, a C++ engine on the graphics chip, which
 `deps.sh` builds once at the commit in `deps.lock`; `Sources/Transcribe` is its
-C interface. `Lab/quiet.sh . --dictate <sound file>` reads a file and says how
-long it took. `Resources/meaning.words`, made by `Scripts/gen-meaning.py`, tells
+C interface. What was said up to a pause is settled, so only
+the last seconds are read again while you talk. `Lab/quiet.sh . --dictate
+<sound files>` plays files as if they were being said and prints how long you
+would wait after the last word. `Resources/meaning.words`, made by `Scripts/gen-meaning.py`, tells
 how near two texts are in meaning; `Resources/menu-said.txt` is written by hand.
 
 Rewind (`Sources/Spotlight/Rewind`) takes the window in front at one pixel a

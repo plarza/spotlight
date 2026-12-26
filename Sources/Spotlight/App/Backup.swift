@@ -82,7 +82,7 @@ enum Backup {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let data = try? Data(contentsOf: url), let archive = try? decoder.decode(Archive.self, from: data) else {
-            let wrong = "That file doesn’t hold Spotlight’s settings"
+            let wrong = "That isn’t a Spotlight settings file"
             return (wrong, wrong)
         }
         // Settings not in the file go back to their defaults.

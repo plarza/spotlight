@@ -15,7 +15,7 @@
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSMicrophoneUsageDescription</key><string>For dictation, while you hold its key. What you say is turned into text on this Mac and isn’t kept.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Spotlight uses the microphone for dictation. Audio is processed on your Mac and never saved.</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

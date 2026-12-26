@@ -32,7 +32,7 @@ final class SelectionScreen: Screen {
             for piece in short ? [text] + Self.parts(text) : Self.parts(text) {
                 guard let result = Calculator.evaluate(piece), !answers.contains(where: { $0.title == result.value }), result.value != piece else { continue }
                 var item = Items.calculation(result)
-                item.actions.insert(LauncherAction("Replace the selection", symbol: "arrow.left.arrow.right", key: .command(kVK_ANSI_R)) {
+                item.actions.insert(LauncherAction("Replace selection", symbol: "arrow.left.arrow.right", key: .command(kVK_ANSI_R)) {
                     Launcher.shared.close(); Task { try? await Task.sleep(for: .milliseconds(64)); Typing.insert(piece == self.text ? result.value : self.text.replacingOccurrences(of: piece, with: result.value)) }; return .stay
                 }, at: min(1, item.actions.count))
                 answers.append(item)
@@ -56,16 +56,16 @@ final class SelectionScreen: Screen {
         doing.append(Item(id: "selection:web", title: "Search \(engine.site.name)", subtitle: "Web", icon: .file(Items.Apps.browser),
                           actions: [LauncherAction("Search", symbol: "globe") { NSWorkspace.shared.open(engine.url(words)); return .close }], learns: false))
         if short, Pref.files.value {
-            doing.append(Item(id: "selection:files", title: "Find in files", subtitle: "Files", icon: .file(Items.Apps.finder), actions: [LauncherAction("Search files", symbol: "doc.text.magnifyingglass") { .push(FilesScreen(query: words)) }], learns: false))
+            doing.append(Item(id: "selection:files", title: "Search files", subtitle: "Files", icon: .file(Items.Apps.finder), actions: [LauncherAction("Search files", symbol: "doc.text.magnifyingglass") { .push(FilesScreen(query: words)) }], learns: false))
         }
         if Pref.snippets.value {
-            doing.append(Item(id: "selection:snippet", title: "Make it a snippet…", icon: .tile("text.quote", .systemPink), actions: [LauncherAction("New snippet…", symbol: "plus") { .push(SnippetScreen(Snippet(text: self.text))) }], learns: false))
+            doing.append(Item(id: "selection:snippet", title: "Save as snippet…", icon: .tile("text.quote", .systemPink), actions: [LauncherAction("New snippet…", symbol: "plus") { .push(SnippetScreen(Snippet(text: self.text))) }], learns: false))
         }
         let count = text.split { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }.count
         if count > 8 {
             doing.append(Items.note("\(count.formatted()) words, \(text.count.formatted()) characters", symbol: "textformat.123"))
         }
-        return [ResultSection(title: nil, items: answers), ResultSection(title: answers.isEmpty ? nil : "Do", items: doing)]
+        return [ResultSection(title: nil, items: answers), ResultSection(title: answers.isEmpty ? nil : "Actions", items: doing)]
     }
 
     func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
@@ -83,7 +83,7 @@ final class SelectionScreen: Screen {
     func isSettled(for query: String, _ results: [ResultSection]) -> Bool { !query.trimmed.isEmpty && RootScreen.shared.isSettled(for: query, results) }
 
     private func replace(with new: String) -> LauncherAction {
-        LauncherAction("Replace the selection", symbol: "arrow.left.arrow.right", key: .command(kVK_ANSI_R)) {
+        LauncherAction("Replace selection", symbol: "arrow.left.arrow.right", key: .command(kVK_ANSI_R)) {
             Launcher.shared.close()
             Task { try? await Task.sleep(for: .milliseconds(64)); Typing.insert(new) }
             return .stay
@@ -122,14 +122,14 @@ final class SelectionScreen: Screen {
             case .address:
                 let place = words.split(whereSeparator: \.isNewline).joined(separator: ", ")
                 guard let asked = place.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed), let url = URL(string: "maps://?q=" + asked) else { continue }
-                add("selection:place:\(place)", "Show on the map", place, .file("/System/Applications/Maps.app"), "map") { NSWorkspace.shared.open(url) }
+                add("selection:place:\(place)", "Show in Maps", place, .file("/System/Applications/Maps.app"), "map") { NSWorkspace.shared.open(url) }
             case .phoneNumber:
                 guard let number = match.phoneNumber, let url = URL(string: "tel:" + number.filter { !$0.isWhitespace }) else { continue }
                 add("selection:call:\(number)", "Call \(number)", "Phone", .file("/System/Applications/FaceTime.app"), "phone") { NSWorkspace.shared.open(url) }
             case .link:
                 guard let url = match.url, words != self.text else { continue }
                 let isMail = url.scheme == "mailto"
-                add("selection:link:\(url.absoluteString)", isMail ? "Write to \(words)" : "Open \(words)", isMail ? "Mail" : "Website", isMail ? .tile("envelope", .systemBlue) : .file(Items.Apps.browser), "arrow.up.forward") { NSWorkspace.shared.open(url) }
+                add("selection:link:\(url.absoluteString)", isMail ? "Email \(words)" : "Open \(words)", isMail ? "Mail" : "Website", isMail ? .tile("envelope", .systemBlue) : .file(Items.Apps.browser), "arrow.up.forward") { NSWorkspace.shared.open(url) }
             default: continue
             }
         }

@@ -44,11 +44,11 @@ import IOKit.pwr_mgt
         assertion = 0
         isOn = false
         until = nil
-        if !quietly { Toast.show("Sleeping normally again", symbol: "moon.zzz") }
+        if !quietly { Toast.show("Keep Awake off", symbol: "moon.zzz") }
     }
 
     static func describe(_ end: Date?) -> String {
-        guard let end else { return "Keeping awake until turned off" }
+        guard let end else { return "Keep Awake on" }
         let seconds = end.timeIntervalSinceNow
         if seconds > 12 * 3600 || !Calendar.current.isDateInToday(end) {
             return "Keeping awake until \(end.formatted(date: .abbreviated, time: .shortened))"
@@ -61,7 +61,7 @@ import IOKit.pwr_mgt
 
     var status: String {
         guard isOn else { return "Off" }
-        guard let until else { return "On until turned off" }
+        guard let until else { return "On" }
         return "On until \(until.formatted(date: .omitted, time: .shortened))"
     }
 }

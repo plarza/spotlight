@@ -37,18 +37,10 @@ enum Main {
             RewindCheck.run(Int(CommandLine.arguments[index + 1]) ?? 64)
             exit(0)
         }
-        // `--dictate <sound file> [words to know, …]`: what is read in it, twice, and how long that takes.
+        // `--dictate <sound files>`: each as if it were being said now, and what is waited for after the last word.
         if let index = CommandLine.arguments.firstIndex(of: "--dictate"), CommandLine.arguments.count > index + 1 {
-            let words = Array(CommandLine.arguments[(index + 2)...])
-            guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: CommandLine.arguments[index + 1]), commonFormat: .pcmFormatFloat32, interleaved: false),
-                  let sound = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)), (try? file.read(into: sound)) != nil, let data = sound.floatChannelData?[0] else { exit(66) }
-            let samples = Array(UnsafeBufferPointer(start: data, count: Int(sound.frameLength)))
-            CLI.wait { await SpeechModel.shared.look() }
-            for turn in ["cold", "warm", "again"] {
-                let from = CACurrentMediaTime(), text = CLI.wait { await Speech.shared.read(samples, words: words) } ?? "nothing"
-                print("\(turn) \(Int((CACurrentMediaTime() - from) * 1000)) ms for \(String(format: "%.1f", Double(samples.count) / Speech.rate)) s: \(text)\n  tidy: \(Dictation.tidy(text))")
-            }
-            CLI.wait { await Speech.shared.free() }
+            DictationCheck.run(Array(CommandLine.arguments[(index + 1)...]))
+            Speech.shared.close()
             exit(0)
         }
         // `--menus <bundle identifier> <words> …`: what is found in the menus of a running app, read and never pressed.

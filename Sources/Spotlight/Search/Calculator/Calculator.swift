@@ -33,7 +33,7 @@ enum Calculator {
             guard Pref.calculatorRates.value else { return nil }
             Rates.shared.refreshIfNeeded()
             if Rates.shared.isUnreachable {
-                return Result(value: "No exchange rates yet", question: "They come by themselves when this Mac is online", plain: "", label: "Currency", isPending: true)
+                return Result(value: "Exchange rates unavailable", question: "Connect to the internet to update them", plain: "", label: "Currency", isPending: true)
             }
             return Result(value: "…", question: original, plain: "", label: "Fetching exchange rates", isPending: true)
         } catch {

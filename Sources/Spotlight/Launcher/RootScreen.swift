@@ -262,12 +262,12 @@ final class RootScreen: Screen {
                 .push(DefinitionScreen(word: query)) }], learns: false), at: hasMatches ? 1 : 0)
         }
         if Pref.files.value {
-            items.append(Item(id: "fallback:files", title: "Search Files for “\(query)”", subtitle: "Files",
+            items.append(Item(id: "fallback:files", title: "Search files for “\(query)”", subtitle: "Files",
                               icon: .file(Items.Apps.finder), actions: [LauncherAction("Search files", symbol: "doc.text.magnifyingglass") {
                 .push(FilesScreen(query: query)) }], learns: false))
         }
         if Pref.rewind.value, query.count > 2 {
-            items.append(Item(id: "fallback:rewind", title: "Rewind to “\(query)”", subtitle: "Seen earlier", icon: .tile("arrow.counterclockwise", .systemIndigo), actions: [LauncherAction("Rewind", symbol: "arrow.counterclockwise") {
+            items.append(Item(id: "fallback:rewind", title: "Search Rewind for “\(query)”", subtitle: "Rewind", icon: .tile("arrow.counterclockwise", .systemIndigo), actions: [LauncherAction("Rewind", symbol: "arrow.counterclockwise") {
                 .push(RewindScreen(query: query)) }], learns: false))
         }
         return items
@@ -313,7 +313,7 @@ enum Intents {
         var rest = String(text.dropFirst(start.count)).trimmed
         let keep = KeepAwake.shared
         if ["off", "stop", "end", "cancel", "no", "disable"].contains(rest) {
-            return Item(id: "intent:awake.off", title: "Stop keeping awake", subtitle: keep.isOn ? keep.status : "Not keeping awake now",
+            return Item(id: "intent:awake.off", title: "Stop keeping awake", subtitle: keep.isOn ? keep.status : "Already off",
                         icon: .tile("moon.zzz.fill", .systemIndigo), actions: [LauncherAction("Stop", symbol: "moon.zzz") {
                 keep.stop()
                 return .close
@@ -343,7 +343,7 @@ enum Intents {
         let title = untilTime ? "Keep awake until \(end!.formatted(date: Calendar.current.isDateInToday(end!) ? .omitted : .abbreviated, time: .shortened))"
             : KeepAwake.describe(end).replacingOccurrences(of: "Keeping", with: "Keep")
         return Item(id: "intent:awake", title: title,
-                    subtitle: keep.isOn ? "Keep Awake · now \(keep.status.lowercased())" : "Keep Awake · stops the Mac from sleeping",
+                    subtitle: keep.isOn ? "Keep Awake · now \(keep.status.lowercased())" : "Keep Awake",
                     icon: .tile("cup.and.saucer.fill", .systemBrown), actions: [LauncherAction("Keep awake", symbol: "cup.and.saucer") {
             keep.start(until: end)
             return .close
@@ -366,7 +366,7 @@ enum Intents {
         let name = String(text.dropFirst(verb.count)).trimmed
         guard !name.isEmpty else {
             if kind == "uninstall", Pref.uninstaller.value {
-                return [Items.note("Type the app to uninstall", symbol: "trash")]
+                return [Items.note("Type an app’s name", symbol: "trash")]
             }
             return []
         }

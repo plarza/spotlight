@@ -216,17 +216,17 @@ final class RewindFeature: Feature {
     func stop() { back?.cancel(); pausedUntil = nil; Task { await Rewind.shared.stop() } }
 
     func pause() {
-        if pausedUntil != nil { back?.cancel(); pausedUntil = nil; start(); return Toast.show("Rewind goes on", symbol: "arrow.counterclockwise") }
+        if pausedUntil != nil { back?.cancel(); pausedUntil = nil; start(); return Toast.show("Rewind resumed", symbol: "arrow.counterclockwise") }
         pausedUntil = .now.addingTimeInterval(3600)
         Task { await Rewind.shared.stop() }
         back = Task { guard (try? await Task.sleep(for: .seconds(3600))) != nil else { return }; pausedUntil = nil; start() }
-        Toast.show("Rewind is paused for an hour", symbol: "pause")
+        Toast.show("Rewind paused for 1 hour", symbol: "pause")
     }
 
     static let commands: [Command] = [
         Command(id: "rewind.open", title: "Rewind", group: "Launcher", symbol: "arrow.counterclockwise", keywords: ["recall", "history", "seen", "timeline", "earlier"], setting: Pref.rewind, needsAccessibility: false,
                 run: { Launcher.shared.open(RewindScreen()) }),
-        Command(id: "rewind.pause", title: "Pause Rewind for an hour", group: "Launcher", symbol: "pause", keywords: ["stop recording", "resume rewind"], setting: Pref.rewind, needsAccessibility: false,
+        Command(id: "rewind.pause", title: "Pause Rewind for 1 hour", group: "Launcher", symbol: "pause", keywords: ["stop recording", "resume rewind"], setting: Pref.rewind, needsAccessibility: false,
                 state: { shared.pausedUntil != nil }, run: { shared.pause() }),
     ]
 }

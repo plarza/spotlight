@@ -166,14 +166,14 @@ import Carbon.HIToolbox
 
 /// The menu commands of the app in front, all of them or those that match.
 final class MenuScreen: Screen {
-    let title = "Menu commands"
+    let title = "App menus"
     let symbol = "filemenu.and.selection"
     var placeholder: String { Menus.shared.app.map { "\($0.name) menus" } ?? title }
 
     func results(for query: String, filter: String?) -> [ResultSection] {
         if query.trimmed.isEmpty {
             let all = Menus.shared.all()
-            return all.isEmpty ? [ResultSection(title: nil, items: [Items.note("The app in front has no menus to read", symbol: symbol)])] : all
+            return all.isEmpty ? [ResultSection(title: nil, items: [Items.note("No menus found", symbol: symbol)])] : all
         }
         return [ResultSection(title: nil, items: Menus.shared.find(query.trimmed, limit: 64))]
     }
