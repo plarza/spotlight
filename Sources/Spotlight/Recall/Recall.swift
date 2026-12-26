@@ -379,15 +379,29 @@ extension FileIndex {
         return await Self.things([(.file, found[0]), (.code, found[1]), (.picture, found[2])])
     }
     @concurrent private nonisolated static func things(_ all: [(Recall.Source, [(path: String, modified: Date)])]) async -> [Recall.Thing] {
-        all.flatMap { source, files in files.sorted { $0.modified > $1.modified }.prefix(1 << 16).map { thing($0.path, source, Int($0.modified.timeIntervalSince1970) / 60) } }
+        let far = far
+        return all.flatMap { source, files in files.filter { file in !far.contains { file.path.hasPrefix($0) } }.sorted { $0.modified > $1.modified }.prefix(1 << 16).map { thing($0.path, source, Int($0.modified.timeIntervalSince1970) / 60) } }
+    }
+
+    /// Where disks are that aren't in this Mac: servers, and the inside of Linux machines, which come and go with thousands of files
+    /// nobody wrote. Found by name all the same.
+    private nonisolated static var far: [String] {
+        var all: UnsafeMutablePointer<statfs>?
+        let count = getmntinfo_r_np(&all, MNT_NOWAIT)
+        defer { free(all) }
+        return (0..<Int(max(0, count))).compactMap { n in
+            guard let one = all?[n], one.f_flags & UInt32(MNT_LOCAL) == 0 else { return nil }
+            return withUnsafeBytes(of: one.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) } + "/"
+        }
     }
 
     /// Files the index says have changed, but pictures only if they have: it tells of all beside one that did.
     @concurrent nonisolated static func changed(_ paths: Set<String>) async -> [Recall.Thing] {
         let known = paths.contains { source($0) == .picture } ? await Recall.shared.known(.picture) : [:]
+        let far = far
         return paths.compactMap { path in
             var info = stat()
-            guard let source = source(path), lstat(path, &info) == 0 else { return nil }
+            guard let source = source(path), !far.contains(where: path.hasPrefix), lstat(path, &info) == 0 else { return nil }
             let made = thing(path, source, info.st_mtimespec.tv_sec / 60)
             // An old one beside it comes with the listing, if it's among those kept.
             return source == .picture && (known[path] == made.stamp || Date.now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 86400) ? nil : made
