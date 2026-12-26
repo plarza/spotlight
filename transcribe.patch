@@ -1,0 +1,595 @@
+diff --git a/src/arch/parakeet/decoder.cpp b/src/arch/parakeet/decoder.cpp
+index 8524d8c..b0333f7 100644
+--- a/src/arch/parakeet/decoder.cpp
++++ b/src/arch/parakeet/decoder.cpp
+@@ -39,12 +39,21 @@
+ #    endif
+ #endif
+ 
++#if TRANSCRIBE_HAS_BLAS && defined(__APPLE__) && defined(__ARM_FEATURE_DOTPROD)
++#    define PARAKEET_QUICK 1
++#    include <arm_neon.h>
++#else
++#    define PARAKEET_QUICK 0
++#endif
++
+ #include <algorithm>
++#include <atomic>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <memory>
++#include <mutex>
+ #include <unordered_map>
+ #include <utility>
+ #include <vector>
+@@ -640,6 +649,377 @@ static int resolve_decode_threads(int n_threads) {
+     return n_threads > 0 ? n_threads : transcribe::default_n_threads();
+ }
+ 
++
++// ---------------------------------------------------------------------------
++// Quick greedy step: Q8 weights, integer dot product, one thread
++// ---------------------------------------------------------------------------
++//
++// A step's matrix products are bound by memory, not arithmetic: as fp32 one
++// predictor step reads 26 MB. Here the int8 weights are used as stored. The input
++// is written as 24-bit fixed point (fp32's own precision) in three int8 limbs, so
++// each product is exact integer arithmetic and the result is as close to the true
++// value as the fp32 one.
++namespace {
++
++#if PARAKEET_QUICK
++constexpr int k_q8_block = 32;
++
++bool read_q8(const ggml_tensor * t, Q8Matrix & m) {
++    if (t == nullptr || t->type != GGML_TYPE_Q8_0 || t->ne[0] % k_q8_block != 0) {
++        return false;
++    }
++    m.cols = static_cast<int>(t->ne[0]);
++    m.rows = static_cast<int>(t->ne[1]);
++    // On disk and in memory a block is an fp16 scale, then 32 int8.
++    constexpr size_t     stride = sizeof(ggml_fp16_t) + k_q8_block;
++    const size_t         blocks = static_cast<size_t>(m.rows) * static_cast<size_t>(m.cols / k_q8_block);
++    std::vector<uint8_t> raw(blocks * stride);
++    if (ggml_nbytes(t) != raw.size()) {
++        return false;
++    }
++    ggml_backend_tensor_get(t, raw.data(), 0, raw.size());
++    m.w.resize(blocks * k_q8_block);
++    m.scale.resize(blocks);
++    for (size_t b = 0; b < blocks; ++b) {
++        ggml_fp16_t s;
++        std::memcpy(&s, raw.data() + b * stride, sizeof(s));
++        m.scale[b] = ggml_fp16_to_fp32(s);
++        std::memcpy(m.w.data() + b * k_q8_block, raw.data() + b * stride + sizeof(s), k_q8_block);
++    }
++    return true;
++}
++
++// One product, y = m @ x, with x already in limbs.
++struct Q8Job {
++    const Q8Matrix *    m = nullptr;
++    std::vector<int8_t> limbs;
++    float               down = 0.0f;
++    float *             y    = nullptr;
++
++    void set(const Q8Matrix & matrix, const float * x, float * out) {
++        m = &matrix;
++        y = out;
++        limbs.resize(static_cast<size_t>(m->cols) * 3);
++        float peak = 0.0f;
++        vDSP_maxmgv(x, 1, &peak, static_cast<vDSP_Length>(m->cols));
++        // All zeros: any scale will do.
++        peak           = peak > 0.0f ? peak : 1.0f;
++        const float up = 127.0f * 65536.0f / peak;
++        down           = peak / (127.0f * 65536.0f);
++        for (int b = 0; b < m->cols / k_q8_block; ++b) {
++            int8_t *      l = limbs.data() + static_cast<size_t>(b) * k_q8_block * 3;
++            const float * v = x + static_cast<size_t>(b) * k_q8_block;
++            for (int i = 0; i < k_q8_block; ++i) {
++                const int    n        = static_cast<int>(std::lrintf(v[i] * up));
++                const int8_t lo       = static_cast<int8_t>(n);
++                const int    n1       = (n - lo) >> 8;
++                const int8_t mid      = static_cast<int8_t>(n1);
++                l[i]                  = static_cast<int8_t>((n1 - mid) >> 8);
++                l[i + k_q8_block]     = mid;
++                l[i + 2 * k_q8_block] = lo;
++            }
++        }
++    }
++};
++
++// Rows [from, to) of a job. `from` is a multiple of 4.
++void q8_rows(const Q8Job & job, int from, int to) {
++    const Q8Matrix &            m      = *job.m;
++    const std::vector<int8_t> & limbs  = job.limbs;
++    const int                   blocks = m.cols / k_q8_block;
++    const int32x4_t zero = vdupq_n_s32(0);
++    for (int r = from; r < to; r += 4) {
++        const int   n      = std::min(4, to - r);
++        float32x4_t sum[4] = { vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0) };
++        for (int b = 0; b < blocks; ++b) {
++            const int8_t *  l  = limbs.data() + static_cast<size_t>(b) * k_q8_block * 3;
++            const int8x16_t h0 = vld1q_s8(l), h1 = vld1q_s8(l + 16);
++            const int8x16_t m0 = vld1q_s8(l + 32), m1 = vld1q_s8(l + 48);
++            const int8x16_t l0 = vld1q_s8(l + 64), l1 = vld1q_s8(l + 80);
++            for (int k = 0; k < n; ++k) {
++                const size_t    block = static_cast<size_t>(r + k) * static_cast<size_t>(blocks) + static_cast<size_t>(b);
++                const int8_t *  p     = m.w.data() + block * k_q8_block;
++                const int8x16_t p0 = vld1q_s8(p), p1 = vld1q_s8(p + 16);
++                const int32x4_t hi  = vdotq_s32(vdotq_s32(zero, p0, h0), p1, h1);
++                const int32x4_t mid = vdotq_s32(vdotq_s32(zero, p0, m0), p1, m1);
++                const int32x4_t lo  = vdotq_s32(vdotq_s32(zero, p0, l0), p1, l1);
++                const float32x4_t all =
++                    vfmaq_n_f32(vcvtq_f32_s32(vaddq_s32(vshlq_n_s32(mid, 8), lo)), vcvtq_f32_s32(hi), 65536.0f);
++                sum[k] = vfmaq_n_f32(sum[k], all, m.scale[block]);
++            }
++        }
++        for (int k = 0; k < n; ++k) {
++            job.y[r + k] = vaddvq_f32(sum[k]) * job.down;
++        }
++    }
++}
++
++// Threads that live for one decode and share its products. A step is microseconds
++// long, so they spin between products. Rows are claimed a few at a time: a thread
++// the system has paused holds up only the rows it had claimed.
++class Q8Team {
++  public:
++    explicit Q8Team(int n_threads) {
++        for (int i = 1; i < n_threads; ++i) {
++            helpers.emplace_back([this] { help(); });
++        }
++    }
++
++    ~Q8Team() {
++        stop.store(true, std::memory_order_relaxed);
++        for (auto & h : helpers) {
++            h.join();
++        }
++    }
++
++    Q8Team(const Q8Team &)             = delete;
++    Q8Team & operator=(const Q8Team &) = delete;
++
++    // One product, or two that don't depend on each other.
++    void run(const Q8Job & a, const Q8Job * b = nullptr) {
++        const int chunks_a = (a.m->rows + k_rows - 1) / k_rows;
++        const int chunks   = chunks_a + (b != nullptr ? (b->m->rows + k_rows - 1) / k_rows : 0);
++        first.store(&a, std::memory_order_relaxed);
++        second.store(b, std::memory_order_relaxed);
++        split.store(chunks_a, std::memory_order_relaxed);
++        done.store(0, std::memory_order_relaxed);
++        ++round;
++        // [round | chunks | next chunk]: a claim succeeds only in the round it read.
++        state.store(round << 32 | static_cast<uint64_t>(chunks) << 16, std::memory_order_release);
++        while (claim()) {
++        }
++        while (done.load(std::memory_order_acquire) != chunks) {
++            __builtin_arm_yield();
++        }
++    }
++
++  private:
++    static constexpr int k_rows = 128;
++
++    bool claim() {
++        uint64_t s = state.load(std::memory_order_acquire);
++        if ((s & 0xffff) >= (s >> 16 & 0xffff)) {
++            return false;
++        }
++        const Q8Job * a  = first.load(std::memory_order_relaxed);
++        const Q8Job * b  = second.load(std::memory_order_relaxed);
++        const int     sp = split.load(std::memory_order_relaxed);
++        if (!state.compare_exchange_strong(s, s + 1, std::memory_order_acq_rel)) {
++            return true;
++        }
++        int           chunk = static_cast<int>(s & 0xffff);
++        const Q8Job * job   = chunk < sp ? a : b;
++        chunk -= chunk < sp ? 0 : sp;
++        q8_rows(*job, chunk * k_rows, std::min(job->m->rows, (chunk + 1) * k_rows));
++        done.fetch_add(1, std::memory_order_release);
++        return true;
++    }
++
++    void help() {
++        while (!stop.load(std::memory_order_relaxed)) {
++            if (!claim()) {
++                __builtin_arm_yield();
++            }
++        }
++    }
++
++    alignas(128) std::atomic<uint64_t> state{ 0 };
++    alignas(128) std::atomic<int> done{ 0 };
++    alignas(128) std::atomic<const Q8Job *> first{ nullptr };
++    std::atomic<const Q8Job *> second{ nullptr };
++    std::atomic<int>           split{ 0 };
++    std::atomic<bool>          stop{ false };
++    uint64_t                   round = 0;
++    std::vector<std::thread>   helpers;
++};
++
++void sigmoid_in_place(float * x, int n) {
++    for (int i = 0; i < n; ++i) {
++        x[i] = -x[i];
++    }
++    vvexpf(x, x, &n);
++    for (int i = 0; i < n; ++i) {
++        x[i] = 1.0f / (1.0f + x[i]);
++    }
++}
++#endif
++
++// Fills `q` from the model's tensors. False, and not ready, when the model or the
++// CPU doesn't allow it. `first_wx` is layer 0's Wx as fp32.
++bool build_quick(const ParakeetWeights & w, const HostPredictor & p, const std::vector<float> & first_wx, QuickWeights & q) {
++#if PARAKEET_QUICK
++    const int H = p.pred_hidden;
++    q.lstm.resize(p.lstm.size());
++    for (size_t l = 0; l < p.lstm.size(); ++l) {
++        if (!read_q8(w.predictor.lstm[l].Wx, q.lstm[l].Wx) || !read_q8(w.predictor.lstm[l].Wh, q.lstm[l].Wh) ||
++            !read_tensor_to_f32(w.predictor.lstm[l].b, q.lstm[l].b)) {
++            return false;
++        }
++    }
++    if (q.lstm.empty() || !read_q8(w.joint.pred_w, q.pred) || !read_q8(w.joint.out_w, q.out) ||
++        !read_tensor_to_f32(w.joint.pred_b, q.pred_b) || !read_tensor_to_f32(w.joint.out_b, q.out_b)) {
++        return false;
++    }
++    const int gates = 4 * H;
++    q.first.resize(static_cast<size_t>(p.pred_vocab) * static_cast<size_t>(gates));
++    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, p.pred_vocab, gates, H, 1.0f, p.embed_w.data(), H,
++                first_wx.data(), H, 0.0f, q.first.data(), gates);
++    for (int t = 0; t < p.pred_vocab; ++t) {
++        float * row = q.first.data() + static_cast<size_t>(t) * gates;
++        vDSP_vadd(row, 1, q.lstm[0].b.data(), 1, row, 1, static_cast<vDSP_Length>(gates));
++    }
++    q.ready = true;
++    return true;
++#else
++    (void) w;
++    (void) p;
++    (void) first_wx;
++    (void) q;
++    return false;
++#endif
++}
++
++// The beam and the vocabulary rescorer still run the fp32 graphs. When the quick
++// weights are ready the fp32 LSTM isn't built at load; the first of them builds it.
++bool ensure_pred_weights(const HostDecoderWeights & w) {
++#if PARAKEET_QUICK
++    if (w.quick.ready) {
++        static std::mutex           lock;
++        std::lock_guard<std::mutex> hold(lock);
++        auto &                      p = const_cast<HostPredictor &>(w.predictor);
++        if (p.lstm_ready) {
++            return true;
++        }
++        auto wide = [](const Q8Matrix & m, std::vector<float> & out) {
++            out.resize(m.w.size());
++            for (size_t i = 0; i < out.size(); ++i) {
++                out[i] = static_cast<float>(m.w[i]) * m.scale[i / k_q8_block];
++            }
++        };
++        for (size_t l = 0; l < p.lstm.size(); ++l) {
++            wide(w.quick.lstm[l].Wx, p.lstm[l].Wx);
++            wide(w.quick.lstm[l].Wh, p.lstm[l].Wh);
++            p.lstm[l].b = w.quick.lstm[l].b;
++        }
++        return build_pred_weights(p);
++    }
++#endif
++    return w.predictor.lstm_ready;
++}
++
++// One decode's use of the quick weights: the predictor step, and the joint for one
++// frame at a time. A frame costs what a matrix product does, so nothing is guessed
++// ahead and thrown away.
++class QuickDecoder {
++  public:
++    QuickDecoder(const HostDecoderWeights & weights, int n_threads) :
++        w(weights),
++        on(PARAKEET_QUICK && weights.quick.ready && !transcribe::debug::enabled()) {
++#if PARAKEET_QUICK
++        if (on) {
++            team = std::make_unique<Q8Team>(std::min(4, n_threads));
++        }
++#else
++        (void) n_threads;
++#endif
++    }
++
++    bool ready() const { return on; }
++
++#if PARAKEET_QUICK
++    void project(const float * enc, int T, std::vector<float> & out) const {
++        const HostJoint & j = w.joint;
++        out.resize(static_cast<size_t>(T) * static_cast<size_t>(j.joint_h));
++        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, j.joint_h, j.d_enc, 1.0f, enc, j.d_enc,
++                    static_cast<const float *>(j.g_enc_w->data), j.d_enc, 0.0f, out.data(), j.joint_h);
++        const float * b = static_cast<const float *>(j.g_enc_b->data);
++        for (int t = 0; t < T; ++t) {
++            float * row = out.data() + static_cast<size_t>(t) * j.joint_h;
++            vDSP_vadd(row, 1, b, 1, row, 1, static_cast<vDSP_Length>(j.joint_h));
++        }
++    }
++
++    void predict(int last_token, const LstmState & prev, LstmState & next) {
++        const QuickWeights & q = w.quick;
++        const int            H = w.predictor.pred_hidden;
++        const int            G = 4 * H;
++        const auto           n = static_cast<vDSP_Length>(G);
++        gates.resize(static_cast<size_t>(G));
++        part.resize(static_cast<size_t>(G));
++        for (size_t l = 0; l < q.lstm.size(); ++l) {
++            const auto & layer = q.lstm[l];
++            a.set(layer.Wh, prev.h[l].data(), gates.data());
++            if (l == 0) {
++                team->run(a);
++                const float * known = last_token < 0 ? layer.b.data() : q.first.data() + static_cast<size_t>(last_token) * G;
++                vDSP_vadd(gates.data(), 1, known, 1, gates.data(), 1, n);
++            } else {
++                b.set(layer.Wx, next.h[l - 1].data(), part.data());
++                team->run(a, &b);
++                vDSP_vadd(gates.data(), 1, part.data(), 1, gates.data(), 1, n);
++                vDSP_vadd(gates.data(), 1, layer.b.data(), 1, gates.data(), 1, n);
++            }
++            // [i, f, g, o]; c' = f*c + i*g; h' = o*tanh(c').
++            float * i = gates.data();
++            float * f = i + H;
++            float * g = f + H;
++            float * o = g + H;
++            sigmoid_in_place(i, 2 * H);
++            vvtanhf(g, g, &H);
++            sigmoid_in_place(o, H);
++            float *       c  = next.c[l].data();
++            float *       h  = next.h[l].data();
++            const float * c0 = prev.c[l].data();
++            for (int k = 0; k < H; ++k) {
++                c[k] = f[k] * c0[k] + i[k] * g[k];
++            }
++            vvtanhf(h, c, &H);
++            vDSP_vmul(h, 1, o, 1, h, 1, static_cast<vDSP_Length>(H));
++        }
++        projected.resize(static_cast<size_t>(w.joint.joint_h));
++        a.set(q.pred, next.h.back().data(), projected.data());
++        team->run(a);
++        vDSP_vadd(projected.data(), 1, q.pred_b.data(), 1, projected.data(), 1, projected.size());
++    }
++
++    const float * joint(const float * enc_row) {
++        const HostJoint & j = w.joint;
++        const int         n = j.joint_h;
++        sum.resize(static_cast<size_t>(n));
++        logits.resize(static_cast<size_t>(j.joint_n));
++        vDSP_vadd(enc_row, 1, projected.data(), 1, sum.data(), 1, static_cast<vDSP_Length>(n));
++        if (j.activation == "relu") {
++            for (float & v : sum) {
++                v = v > 0.0f ? v : 0.0f;
++            }
++        } else if (j.activation == "sigmoid") {
++            sigmoid_in_place(sum.data(), n);
++        } else {
++            vvtanhf(sum.data(), sum.data(), &n);
++        }
++        a.set(w.quick.out, sum.data(), logits.data());
++        team->run(a);
++        vDSP_vadd(logits.data(), 1, w.quick.out_b.data(), 1, logits.data(), 1, logits.size());
++        return logits.data();
++    }
++#else
++    void          project(const float *, int, std::vector<float> &) const {}
++    void          predict(int, const LstmState &, LstmState &) {}
++    const float * joint(const float *) { return nullptr; }
++#endif
++
++  private:
++    const HostDecoderWeights & w;
++    const bool                 on;
++    std::vector<float>         gates, part, projected, sum, logits;
++#if PARAKEET_QUICK
++    Q8Job                   a, b;
++    std::unique_ptr<Q8Team> team;
++#endif
++};
++
++}  // namespace
++
+ transcribe_status build_host_decoder_weights(const ParakeetModel & model, HostDecoderWeights & out) {
+     const ParakeetHParams & hp = model.hparams;
+     const ParakeetWeights & w  = model.weights;
+@@ -744,7 +1124,15 @@ transcribe_status build_host_decoder_weights(const ParakeetModel & model, HostDe
+ 
+     // Make the predictor LSTM weights resident. Fatal: a failure means
+     // the model cannot decode — fail fast at load.
+-    if (!build_pred_weights(out.predictor)) {
++    // An RNN-T model the quick step can run keeps only its int8 weights.
++    if (hp.head_kind == HeadKind::RNNT && hp.pred_n_layers > 0 &&
++        build_quick(w, out.predictor, out.predictor.lstm[0].Wx, out.quick)) {
++        for (auto & lh : out.predictor.lstm) {
++            std::vector<float>().swap(lh.Wx);
++            std::vector<float>().swap(lh.Wh);
++            std::vector<float>().swap(lh.b);
++        }
++    } else if (!build_pred_weights(out.predictor)) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: predictor ggml weight build failed");
+         return TRANSCRIBE_ERR_BACKEND;
+     }
+@@ -1350,11 +1738,14 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
+     JointGraph  jg;
+     GreedyJoint joint(w.joint.joint_n);
+     const bool  cache_pred_proj = joint.batch_size > 1;
+-    build_pred_graph(pg, w.predictor, nt, cache_pred_proj ? &w.joint : nullptr);
++    QuickDecoder quick(w, nt);
++    if (!quick.ready() && ensure_pred_weights(w)) {
++        build_pred_graph(pg, w.predictor, nt, cache_pred_proj ? &w.joint : nullptr);
++    }
+     if (pg.ready) {
+         build_joint_graph(jg, w.joint, pg.backend, joint.batch_size, cache_pred_proj);
+     }
+-    if (!pg.ready || !jg.ready) {
++    if (!quick.ready() && (!pg.ready || !jg.ready)) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: ggml decode graph build failed");
+         return TRANSCRIBE_ERR_BACKEND;
+     }
+@@ -1367,7 +1758,9 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
+     // Precompute encoder projections for all T_enc frames (same as TDT).
+     std::vector<float> enc_proj_all;
+     const int64_t      t_enc_proj_start = ggml_time_us();
+-    if (!precompute_enc_proj_ggml(w.joint, pg.backend, enc_out, T_enc, d_enc, enc_proj_all)) {
++    if (quick.ready()) {
++        quick.project(enc_out, T_enc, enc_proj_all);
++    } else if (!precompute_enc_proj_ggml(w.joint, pg.backend, enc_out, T_enc, d_enc, enc_proj_all)) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: enc_proj graph failed");
+         return TRANSCRIBE_ERR_BACKEND;
+     }
+@@ -1395,7 +1788,12 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
+         const int64_t t0                = ggml_time_us();
+         const bool    predictor_changed = predictor_dirty;
+         const float * decoder_out       = nullptr;
+-        if (predictor_dirty) {
++        if (quick.ready()) {
++            if (predictor_dirty) {
++                quick.predict(last_token, state, next_state);
++                predictor_dirty = false;
++            }
++        } else if (predictor_dirty) {
+             decoder_out = predictor_step_ggml(w.predictor, pg, last_token, state, next_state, scratch_x);
+             if (decoder_out == nullptr) {
+                 return TRANSCRIBE_ERR_BACKEND;
+@@ -1408,7 +1806,9 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
+ 
+         // RNNT joint output is just `n_token_cls` floats (no duration extras).
+         const float * token_logits =
+-            joint.step(w.joint, jg, pg, decoder_out, enc_proj_all, step, T_enc, predictor_changed);
++            quick.ready() ?
++                quick.joint(enc_proj_all.data() + static_cast<size_t>(step) * static_cast<size_t>(w.joint.joint_h)) :
++                joint.step(w.joint, jg, pg, decoder_out, enc_proj_all, step, T_enc, predictor_changed);
+         if (token_logits == nullptr) {
+             return TRANSCRIBE_ERR_BACKEND;
+         }
+@@ -1534,11 +1934,14 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
+     JointGraph  jg;
+     GreedyJoint joint(w.joint.joint_n);
+     const bool  cache_pred_proj = joint.batch_size > 1;
+-    build_pred_graph(pg, w.predictor, nt, cache_pred_proj ? &w.joint : nullptr);
++    QuickDecoder quick(w, nt);
++    if (!quick.ready() && ensure_pred_weights(w)) {
++        build_pred_graph(pg, w.predictor, nt, cache_pred_proj ? &w.joint : nullptr);
++    }
+     if (pg.ready) {
+         build_joint_graph(jg, w.joint, pg.backend, joint.batch_size, cache_pred_proj);
+     }
+-    if (!pg.ready || !jg.ready) {
++    if (!quick.ready() && (!pg.ready || !jg.ready)) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: ggml decode graph build failed");
+         return TRANSCRIBE_ERR_BACKEND;
+     }
+@@ -1559,7 +1962,9 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
+     // Precompute encoder projections for this chunk only.
+     const int          joint_h = w.joint.joint_h;
+     std::vector<float> enc_proj_all;
+-    if (!precompute_enc_proj_ggml(w.joint, pg.backend, enc_out, T_enc_new, d_enc, enc_proj_all)) {
++    if (quick.ready()) {
++        quick.project(enc_out, T_enc_new, enc_proj_all);
++    } else if (!precompute_enc_proj_ggml(w.joint, pg.backend, enc_out, T_enc_new, d_enc, enc_proj_all)) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder (rnnt-stream): enc_proj graph failed");
+         return TRANSCRIBE_ERR_BACKEND;
+     }
+@@ -1588,7 +1993,12 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
+ 
+         const bool    predictor_changed = predictor_dirty;
+         const float * decoder_out       = nullptr;
+-        if (predictor_dirty) {
++        if (quick.ready()) {
++            if (predictor_dirty) {
++                quick.predict(last_token, state, next_state);
++                predictor_dirty = false;
++            }
++        } else if (predictor_dirty) {
+             decoder_out = predictor_step_ggml(w.predictor, pg, last_token, state, next_state, scratch_x);
+             if (decoder_out == nullptr) {
+                 return TRANSCRIBE_ERR_BACKEND;
+@@ -1599,7 +2009,9 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
+         }
+ 
+         const float * token_logits =
+-            joint.step(w.joint, jg, pg, decoder_out, enc_proj_all, step, T_enc_new, predictor_changed);
++            quick.ready() ?
++                quick.joint(enc_proj_all.data() + static_cast<size_t>(step) * static_cast<size_t>(w.joint.joint_h)) :
++                joint.step(w.joint, jg, pg, decoder_out, enc_proj_all, step, T_enc_new, predictor_changed);
+         if (token_logits == nullptr) {
+             return TRANSCRIBE_ERR_BACKEND;
+         }
+@@ -2090,7 +2502,9 @@ transcribe_status rescore_vocabulary(const HostDecoderWeights &    w,
+         needed.erase(std::unique(needed.begin(), needed.end()), needed.end());
+         if (!needed.empty()) {
+             PredGraph pg;
+-            build_pred_graph(pg, w.predictor, resolve_decode_threads(n_threads));
++            if (ensure_pred_weights(w)) {
++                build_pred_graph(pg, w.predictor, resolve_decode_threads(n_threads));
++            }
+             if (!pg.ready) {
+                 return TRANSCRIBE_ERR_BACKEND;
+             }
+@@ -2543,7 +2957,9 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
+     }
+ 
+     PredGraph pg;
+-    build_pred_graph(pg, w.predictor, nt);
++    if (ensure_pred_weights(w)) {
++        build_pred_graph(pg, w.predictor, nt);
++    }
+     if (!pg.ready) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder (tree): ggml decode graph build failed");
+         return TRANSCRIBE_ERR_BACKEND;
+diff --git a/src/arch/parakeet/decoder.h b/src/arch/parakeet/decoder.h
+index 2e93c77..6d09344 100644
+--- a/src/arch/parakeet/decoder.h
++++ b/src/arch/parakeet/decoder.h
+@@ -61,6 +61,33 @@ struct ParakeetHParams;
+ // (hidden-to-hidden) are both stored this way; bias is the combined
+ // W_ih + W_hh bias pre-summed at conversion time.
+ 
++// A Q8_0 matrix unpacked for the CPU's integer dot product: `rows` rows of `cols`
++// int8 weights, and one fp32 scale per 32 of them. A quarter of the fp32 mirror's
++// size, so a step's weights stay in cache.
++struct Q8Matrix {
++    int                 rows = 0;
++    int                 cols = 0;
++    std::vector<int8_t> w;      // [rows, cols]
++    std::vector<float>  scale;  // [rows, cols / 32]
++};
++
++// The greedy decoder's weights as Q8Matrix. Ready only for Q8_0 models on CPUs
++// with the dot product; otherwise the ggml graphs run.
++struct QuickWeights {
++    struct Layer {
++        Q8Matrix           Wx, Wh;
++        std::vector<float> b;
++    };
++
++    std::vector<Layer> lstm;
++    Q8Matrix           pred, out;
++    std::vector<float> pred_b, out_b;
++    // Layer 0 reads only the last token's embedding, so Wx @ embedding + b is known
++    // per token: [pred_vocab, 4*pred_hidden].
++    std::vector<float> first;
++    bool               ready = false;
++};
++
+ struct HostLstmLayer {
+     // Host fp32 mirrors — LOAD-TIME SCRATCH ONLY: filled at load,
+     // uploaded into the resident ggml tensors below, then freed.
+@@ -169,6 +196,7 @@ struct HostDecoderWeights {
+     HostPredictor        predictor;      // empty for CTC
+     HostJoint            joint;          // empty for CTC
+     HostCtcHead          ctc_head;       // empty for TDT/RNNT
++    QuickWeights         quick;          // RNNT greedy; not ready elsewhere
+     std::vector<int32_t> tdt_durations;  // empty for RNNT/CTC
+     int                  tdt_max_symbols          = 0;
+     // See ParakeetHParams::tdt_global_symbol_budget.
