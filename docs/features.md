@@ -15,7 +15,7 @@ what you type for what it means before matching names:
 | `days until christmas`, `today + 3 weeks`, `friday 5pm`, `1700000000` | dates and timestamps |
 | `100 usd to yen * 10`, `(christmas - today) in weeks`, `3pm london in tokyo + 2h`, `0xff in binary * 2` | any of these chained: every answer is a value the next operation takes, and what follows a conversion works on what it gave |
 | `define serendipity`, `ephemeral meaning`, `define serindipity` | the definition, spelling forgiven |
-| `good morning in finnish`, `translate ich bin müde`, `how do you say thank you in swedish` | the translation, made on the Mac |
+| `good morning in spanish`, `translate ich bin müde`, `how do you say thank you in japanese` | the translation, made on the Mac |
 | `#ff5733`, `rgb(10, 20, 30)` | the color in every notation |
 | `quit safari`, `force quit zoom`, `restart finder`, `uninstall spotify` | the app, acted on |
 | `quit slack, zoom and discord`, `quit all except safari`, `hide others` | several apps at once |

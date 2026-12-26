@@ -249,6 +249,17 @@ enum QueryTool {
         CLI.loadCatalogs()
         CLI.wait { await Translator.learn() }
         let model = LauncherModel()
+        // `--query --typed <searches>`: a key every 80 ms, as people type, and how long the answer takes after the last one.
+        if queries.first == "--typed" {
+            for query in queries.dropFirst() {
+                model.reset(to: [RootScreen.shared])
+                for end in query.indices { model.typed(String(query[...end])); if end != query.index(before: query.endIndex) { RunLoop.main.run(until: Date().addingTimeInterval(0.08)) } }
+                let from = CACurrentMediaTime()
+                CLI.wait(upTo: 10) { model.pending == nil }
+                print("\(Int((CACurrentMediaTime() - from) * 1000)) ms\t\(query)\t\(model.items.first.map { ($0.rich as? any RichRow)?.spoken ?? $0.title } ?? "nothing")")
+            }
+            return
+        }
         for query in queries {
             let from = CACurrentMediaTime()
             defer { if model.items.first?.rich is TranslationRow { print("    \(Int((CACurrentMediaTime() - from) * 1000)) ms") } }

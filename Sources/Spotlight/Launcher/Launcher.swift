@@ -125,6 +125,7 @@ final class Launcher: Feature {
         Menus.shared.opening()
         FileIndex.shared.opening()
         LoginItem.shared.refresh()
+        if Pref.translate.value { Translator.wake() }
         Icons.refresh()
         Rates.shared.refreshIfNeeded()
         model.search(select: .first)

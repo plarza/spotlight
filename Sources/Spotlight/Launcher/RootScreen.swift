@@ -100,13 +100,16 @@ final class RootScreen: Screen {
         let clips = Pref.clipboard.value ? Intents.stripped(query, prefixes: Self.clipPrefixes, suffixes: []) : nil
         let unknown = words.filter { Definitions.known($0) == nil }
         let faces = Pref.emoji.value ? Intents.stripped(query, prefixes: [":", "emoji ", "emojis "], suffixes: [" emoji"]).flatMap(\.nonEmpty) : nil
-        if Pref.translate.value { Translator.wake(for: query) }
         if let wish = Pref.translate.value ? Translator.wish(query) : nil {
-            // Not for every letter of what follows "finnish for".
-            guard (try? await Task.sleep(for: .milliseconds(64))) != nil, let made = await Translator.answer(wish), !Task.isCancelled else { return nil }
+            // What is known shows at once. After "spanish for" each letter would be a sentence of its own.
+            if Translator.known(wish) == nil, !query.lowercased().hasSuffix(Translator.name(wish.to).lowercased()) { try? await Task.sleep(for: .milliseconds(128)) }
+            guard !Task.isCancelled else { return nil }
+            let made = await Translator.answer(wish)
+            guard !Task.isCancelled else { return nil }
             translated = (wish, made)
             return sections(query)
         }
+        if Pref.translate.value { Translator.guess(raw) }
         guard !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
         async let emoji = faces == nil ? nil : EmojiCatalog.search(faces!, limit: 8)
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
@@ -174,6 +177,8 @@ final class RootScreen: Screen {
         if let color = ColorValue.parse(query) { answers.append(Items.color(color)) }
         if Pref.translate.value, let wish = Translator.wish(query) {
             answers.append(Items.translation(wish, Translator.known(wish) ?? (translated?.wish == wish ? translated?.answer : nil)))
+        } else if Pref.translate.value, Translator.lacksLanguage(query) {
+            intents.append(Items.note("Add a language, such as “to Spanish”", symbol: "character.bubble"))
         }
         var definedWord: String?
         if Pref.dictionary.value, let word = Definitions.intent(query) {

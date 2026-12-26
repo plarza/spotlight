@@ -93,7 +93,7 @@ struct CardStageView: View {
         .frame(width: stage.slab.width, height: stage.slab.height, alignment: .top)
         // Cards that came with the slab still growing stay inside it.
         .clipShape(RoundedRectangle(cornerRadius: Corner.large, style: .continuous))
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Corner.large, style: .continuous))
+        .modifier(PanelGlass(radius: Corner.large))
         .position(x: stage.slab.midX, y: stage.slab.midY)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -1,75 +1,87 @@
-<p align="center"><img src="docs/icon.png" width="112" height="112" alt=""></p>
+<p align="center"><img src="docs/icon.png" width="104" height="104" alt=""></p>
 
 <h1 align="center">Spotlight</h1>
 
-<p align="center">A replacement for Spotlight on the Mac. Press ⌘Space and type.</p>
+<p align="center">Press ⌘Space and type what you want. It replaces the Spotlight that comes with your Mac.</p>
 
-<p align="center"><img src="docs/answers.webp" alt="Four searches: a sentence translated into Finnish, dollars converted to yen, a word defined, and a colour in other notations"></p>
+<p align="center"><img src="docs/translate.webp" width="620" alt="A search for “where is the train station in spanish”, answered with the translation"></p>
 
-It opens apps, finds files and changes settings. It also answers questions as you type them:
+It also does the jobs of several other small apps: clipboard manager, window switcher, dictation and screenshots. It's written in Swift and runs on macOS 27.
 
-| Type | Get |
-| --- | --- |
-| `this is a dog in finnish` | tämä on koira |
-| `100 usd in yen * 10` | ¥161,894, at today's rate |
-| `3pm london in tokyo` | the time there |
-| `define serendipity` | the dictionary entry |
-| `days until christmas` | the number of days |
-| `quit slack, zoom and discord` | quits all three |
-| `awake 2h` | stops the Mac sleeping for two hours |
+## Type a question
 
-Right-click any result to see what else you can do with it, such as copying a file's path or opening it in another app.
+You can do sums, convert units and money, look up a word, or check the time in another city. Translation covers 25 languages and works offline once macOS has downloaded the language.
 
-## Files
+<p align="center"><img src="docs/answers.webp" width="560" alt="Dollars converted to yen, a dictionary entry, and a colour shown as RGB and HSL"></p>
 
-Spotlight keeps its own index of your files. It searches names and the text inside documents and PDFs, and shows you the line that matched. The index updates when a file changes.
+A few more to try:
 
-## Clipboard history
+- `15% of 240`
+- `5 ft 11 in in cm`
+- `time in tokyo`
+- `friday + 3 weeks`
+- `quit slack and zoom`
+- `awake until 5pm`
 
-⌃⌘V shows everything you've copied: text, links, images, files and colours. You can search it, including the words inside images. Copies marked as passwords are skipped.
+## Find a file
 
-<p align="center"><img src="docs/clipboard.webp" width="640" alt="Clipboard history, with a pinned address and the clips from today and yesterday"></p>
+Search by name or by something written inside the file. Results show the matching line, and new files turn up as soon as they're saved.
 
-## Dictation
+<p align="center"><img src="docs/files.webp" width="560" alt="Files found for “lease”, by name and by a line inside them"></p>
 
-Hold 🌐, talk, and let go. The text appears where your cursor is. Speech is turned into text on your Mac, so it works offline.
+Right-click a result to copy its path, open it in a different app or show it in Finder. You can also drag it straight into another window.
 
-<p align="center"><img src="docs/dictation.webp" width="640" alt="The dictation panel, showing the words as they are said above a waveform"></p>
+## Get back something you copied
 
-It starts with NVIDIA's Parakeet, for English. You can download other models, including Whisper, Cohere Transcribe, Qwen and Voxtral, and some of them handle around a hundred languages. Past dictations are kept in a list you can search. You choose how many to keep.
+⌃⌘V opens your clipboard history. Text inside copied images is searchable too. Pin the things you paste often.
 
-<p align="center"><img src="docs/models.webp" alt="The list of speech models, and the transcription history"></p>
+<p align="center"><img src="docs/clipboard.webp" width="560" alt="Clipboard history"></p>
 
-## Emoji
+## Switch windows
 
-⌃⌘Space opens the emoji search. You can type what you mean instead of the emoji's name, so `huh` works.
+⌘Tab shows every open window, including the ones on other Spaces.
 
-<p align="center"><img src="docs/emoji.webp" width="640" alt="Emoji found for the word huh"></p>
+<p align="center"><img src="docs/switcher.webp" width="640" alt="Six windows to switch between, each with a preview"></p>
 
-## Windows
+You can also snap windows to halves, quarters and thirds from the keyboard, preview an app's windows by pointing at its Dock icon, and change Spaces without the sliding animation.
 
-- ⌘Tab switches between windows instead of apps, across every Space.
-- ⌃⌥ with the arrow keys moves a window to half the screen. There are shortcuts for quarters, thirds and other displays too.
-- Pointing at a Dock icon shows that app's windows.
-- Switching Spaces skips the animation.
+<p align="center"><img src="docs/layouts.webp" width="560" alt="Window layouts and their keyboard shortcuts"></p>
 
-## Also included
+## Talk instead of typing
 
-- **Look up selection:** select text in any app and press ⇧⌘Space to translate, convert or search it.
-- **Rewind:** search what was on your screen earlier. It's off until you turn it on, and you set how much disk space it can use.
-- **Snippets:** type a short keyword and it's replaced with longer text.
-- **Screen capture:** take a screenshot of an area, copy text from the screen, or pick a colour.
-- **Menu search:** find and run any menu command in the current app.
+Hold 🌐 while you speak. When you let go, the text is typed wherever your cursor is.
 
-You can turn each of these off in Settings, and give any command a keyboard shortcut. [docs/features.md](docs/features.md) has the full list.
+<p align="center"><img src="docs/pill.webp" width="480" alt="Words appearing during dictation, above a waveform"></p>
 
-## Privacy
+The speech model runs on your Mac. Parakeet is the default and only understands English, but there are 84 others to choose from, and many of them are multilingual. Everything you dictate is saved in a searchable list, which you can shorten or turn off.
 
-Your files, clipboard, dictation and Rewind history stay on your Mac. Spotlight goes online to fetch exchange rates and to download a speech model when you ask for one. Web searches open in your browser.
+<p align="center"><img src="docs/models.webp" width="560" alt="Speech models to download, with their size, accuracy and speed"></p>
+
+## Find something you saw earlier
+
+Rewind remembers what was in your active window, so you can search for a page or note you've since closed. It's off by default. It ignores private browsing windows and password managers, and you can add other apps to that list.
+
+<p align="center"><img src="docs/rewind.webp" width="560" alt="A search in Rewind, with the matching words highlighted in a picture of the window"></p>
+
+## Pick an emoji
+
+⌃⌘Space. Describe what you mean, even loosely.
+
+<p align="center"><img src="docs/emoji.webp" width="560" alt="Emoji for “huh”"></p>
+
+## And the rest
+
+Snippets, area screenshots, copying text off the screen, a colour picker, searching the current app's menus, an uninstaller, and separate scroll directions for mouse and trackpad. Each one has a switch in Settings, so you can keep only the parts you use. They're all listed in [docs/features.md](docs/features.md).
+
+<p align="center"><img src="docs/settings.webp" width="560" alt="Settings"></p>
+
+## What leaves your Mac
+
+Nothing you search, copy, dictate or record with Rewind is uploaded. Spotlight connects to the internet to get exchange rates and to download a speech model if you pick one. If you choose to search the web, that opens in your browser.
 
 ## Install
 
-There's no download yet, so you'll need to build it. That takes macOS 27, Xcode 27.2 and CMake.
+You'll have to build it yourself for now. You need macOS 27, Xcode 27.2 and CMake.
 
 ```sh
 git clone https://github.com/plarza/spotlight.git
@@ -77,18 +89,8 @@ cd spotlight
 ./build.sh install
 ```
 
-This builds the app, copies it to `/Applications` and opens it. The first build takes a few minutes because it also builds the speech engine.
+The first build takes a few minutes. When it's done, the app opens and takes over ⌘Space. Quit it and Apple's Spotlight comes back.
 
-Spotlight takes over ⌘Space while it's running and gives it back when you quit. It needs a few permissions, which you'll find in its settings under Permissions: Accessibility, Screen Recording, Full Disk Access and, for dictation, the microphone. Dictation also needs a speech model, which you download from Settings ▸ Dictation (731 MB for the default one).
+Some features need permission from macOS: Accessibility for windows and pasting, Screen Recording for previews and screenshots, Full Disk Access for file search, and the microphone for dictation. The Permissions page in Settings shows what's missing. To use dictation, download a speech model from its settings page first. The default is 731 MB.
 
-## Development
-
-[docs/architecture.md](docs/architecture.md) explains how the code is organised. To build a test copy and run the checks:
-
-```sh
-./build.sh
-Lab/quiet.sh . --check
-Lab/quiet.sh . --query "5 mi in km"
-```
-
-The checks also need a copy of [AzaUI](https://github.com/plarza/ui) in `~/aza/ui`. A test copy keeps its own data and clipboard, so it can't touch yours.
+If you want to change the code, start with [docs/architecture.md](docs/architecture.md).

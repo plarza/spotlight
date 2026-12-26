@@ -26,12 +26,15 @@ enum RichRows {
     /// What a row has between the paddings.
     static let width = LauncherView.width - 36
     private static var heights: [AnyHashable: CGFloat] = [:]
+    /// One for all of them: making it takes longer than a frame.
+    private static let ruler = NSHostingController(rootView: AnyView(EmptyView()))
 
     static func height(_ row: any RichRow) -> CGFloat {
         if let height = type(of: row).height { return height }
         let key = AnyHashable(row)
         if let known = heights[key] { return known }
-        let size = NSHostingController(rootView: AnyView(row).frame(width: width, alignment: .leading)).sizeThatFits(in: NSSize(width: width, height: 4096))
+        ruler.rootView = AnyView(AnyView(row).frame(width: width, alignment: .leading))
+        let size = ruler.sizeThatFits(in: NSSize(width: width, height: 4096))
         if heights.count >= 256 { heights.removeAll() }
         heights[key] = size.height.rounded(.up)
         return heights[key]!

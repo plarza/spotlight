@@ -142,7 +142,7 @@ nonisolated enum Definitions {
 
     /// Those that explain words of this Mac's language in it come first, a dictionary before a thesaurus and Apple's own names;
     /// then those that translate, in the order they have in Dictionary's settings. That order alone would explain "hello" in
-    /// Finnish to anyone who has a Finnish dictionary on top.
+    /// another language to anyone who has a dictionary of that on top.
     private static func inOrder(_ dictionaries: [AnyObject]) -> [AnyObject] {
         func code(_ language: String) -> String { Locale(identifier: language).language.languageCode?.identifier ?? language }
         let own = code(Locale.preferredLanguages.first ?? "en")

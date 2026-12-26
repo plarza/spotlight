@@ -133,7 +133,7 @@ nonisolated struct SpeechModel: Codable, Identifiable, Hashable, Sendable {
         guard SpeechModel.chosen == model else { return }
         Task { await Speech.shared.free() }
         // Another that is here takes over.
-        if let next = downloaded.first(where: \.isRecommended) ?? downloaded.first { use(next) }
+        if let next = downloaded.first(where: \.isRecommended) ?? downloaded.first { use(next) } else { Dictation.shared.refresh() }
     }
 
     private func landed(_ model: SpeechModel, _ file: URL?, half: Data?) async {

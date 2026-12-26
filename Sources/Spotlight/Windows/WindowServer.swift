@@ -288,6 +288,9 @@ nonisolated enum AppWindows {
     /// The longest side a preview is kept at: a card's picture at 2×.
     nonisolated static let size = 400
 
+    /// For a picture of the switcher: windows that are only drawn.
+    func pretend(_ made: [CGWindowID: CGImage]) { stop(); images = made }
+
     /// Starts capturing `windows` over and over until `stop()`.
     func start(_ windows: [CGWindowID]) {
         loop?.cancel()

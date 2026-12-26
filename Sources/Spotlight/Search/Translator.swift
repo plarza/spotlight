@@ -7,7 +7,7 @@ import Translation
 
 /// Text put into another language by macOS's own translator, on this Mac.
 nonisolated enum Translator {
-    /// What was asked for: "this is a dog in finnish".
+    /// What was asked for: "good morning in spanish".
     struct Wish: Hashable, Sendable { let text: String, to: String }
     enum Answer: Sendable, Equatable {
         case text(String, from: String)
@@ -41,26 +41,59 @@ nonisolated enum Translator {
         tongues.withLock { $0 = known }
     }
 
-    /// "hello in finnish", "translate hello to finnish", "how do you say hello in finnish", "finnish for hello".
+    /// "good morning in spanish", "translate good morning to spanish", "how do you say good morning in spanish", "spanish for good morning".
     static func wish(_ query: String) -> Wish? {
         let names = tongues.withLock(\.names), query = query.trimmed, lower = query.lowercased()
         guard !names.isEmpty, query.count >= 5 else { return nil }
-        func clean(_ text: Substring) -> String { String(text).trimmingCharacters(in: CharacterSet(charactersIn: " \"“”«»„:")) }
-        for asks in ["translate ", "how do you say ", "how do i say ", "how to say ", "say "] where lower.hasPrefix(asks) {
-            let rest = query.dropFirst(asks.count), isPlain = asks == "translate "
-            if let (text, to) = split(rest, at: isPlain ? [" to ", " into ", " in "] : [" in "], names) { return Wish(text: clean(text), to: to) }
-            // No language said: into this Mac's.
+        for (asks, words) in asking where lower.hasPrefix(asks) {
+            let rest = query.dropFirst(asks.count)
+            if let (text, to) = split(rest, at: words, names) { return Wish(text: clean(text), to: to) }
+            // No language said: into this Mac's, or if it's in that already, into the one last asked for.
+            // "translate good morning to sp" is about to say it.
+            guard asks == "translate " else { continue }
+            if ahead(query) != nil { return nil }
             let text = clean(rest)
-            return isPlain && text.count >= 3 ? Wish(text: text, to: own) : nil
+            return text.count < 3 ? nil : isOwn(text) ? recent.first.map { Wish(text: text, to: $0) } : Wish(text: text, to: own)
         }
         if let (text, to) = split(query[...], at: [" in "], names) { return Wish(text: clean(text), to: to) }
-        // "finnish for dog"
         if let at = lower.range(of: " for "), let to = names[String(lower[..<at.lowerBound])] {
             let text = clean(query.dropFirst(lower.distance(from: lower.startIndex, to: at.upperBound)))
             if !text.isEmpty { return Wish(text: text, to: to) }
         }
         return nil
     }
+
+    /// Something to translate that says no language, before any was ever asked for.
+    static func lacksLanguage(_ query: String) -> Bool {
+        let query = query.trimmed
+        return query.lowercased().hasPrefix("translate ") && query.count >= 13 && isKnown && wish(query) == nil && ahead(query) == nil
+    }
+    private static var isKnown: Bool { tongues.withLock { !$0.names.isEmpty } }
+
+    private static let asking: [(String, [String])] = [("translate ", [" to ", " into ", " in "]), ("how do you say ", [" in "]), ("how do i say ", [" in "]), ("how to say ", [" in "]), ("say ", [" in "]), ("what is ", [" in "]), ("what's ", [" in "]), ("what’s ", [" in "])]
+    private static func clean(_ text: Substring) -> String { String(text).trimmingCharacters(in: CharacterSet(charactersIn: " \"“”«»„:")) }
+
+    /// The languages asked for, the last first.
+    static var recent: [String] { Pref.store.stringArray(forKey: "translate.recent") ?? [] }
+    private static func used(_ to: String) {
+        guard code(to) != code(own), recent.first != to else { return }
+        Pref.store.set(Array(([to] + recent.filter { $0 != to }).prefix(8)), forKey: "translate.recent")
+    }
+
+    /// What will be asked for once the language's name is finished: "good morning in sp". By then it is translated.
+    static func ahead(_ query: String) -> Wish? {
+        let lower = query.lowercased()
+        var words = [" in "], from = query.startIndex
+        if let (asks, its) = asking.first(where: { lower.hasPrefix($0.0) }) { words = its; from = query.index(query.startIndex, offsetBy: asks.count) }
+        guard let at = words.compactMap({ query.range(of: $0, options: [.caseInsensitive, .backwards], range: from..<query.endIndex) }).max(by: { $0.lowerBound < $1.lowerBound }) else { return nil }
+        let text = clean(query[from..<at.lowerBound]), typed = query[at.upperBound...].lowercased(), recent = recent
+        // Someone who never translates pays for this only once it's nearly certain.
+        guard text.count >= 2, typed.count >= (recent.isEmpty ? 3 : 1) else { return nil }
+        let found = Set(tongues.withLock { $0.names.filter { $0.key.hasPrefix(typed) }.values })
+        guard let to = found.count == 1 ? found.first : (recent + common).first(where: found.contains) else { return nil }
+        return Wish(text: text, to: to)
+    }
+    private static let common = ["es", "fr", "de", "it", "pt", "ja", "zh-Hans", "ko"]
 
     /// The text before the last of `words` that a language follows.
     private static func split(_ text: Substring, at words: [String], _ names: [String: String]) -> (Substring, String)? {
@@ -69,16 +102,6 @@ nonisolated enum Translator {
             return (text[..<at.lowerBound], to)
         }
         return nil
-    }
-
-    /// The language being typed after "in" or "to", once no other begins that way: time to wake the translator.
-    static func coming(_ query: String) -> String? {
-        let lower = query.lowercased()
-        guard let at = [" in ", " to ", " into "].compactMap({ lower.range(of: $0, options: .backwards)?.upperBound }).max() else { return nil }
-        let typed = String(lower[at...])
-        guard typed.count >= 3 else { return nil }
-        let found = Set(tongues.withLock { $0.names.filter { $0.key.hasPrefix(typed) }.values })
-        return found.count == 1 ? found.first : nil
     }
 
     /// Without the country: "English", but "Chinese, Traditional".
@@ -91,12 +114,37 @@ nonisolated enum Translator {
 
     static func known(_ wish: Wish) -> Answer? { answers.withLock { $0.all[wish] } }
 
-    @concurrent static func answer(_ wish: Wish) async -> Answer? {
+    @concurrent static func answer(_ wish: Wish) async -> Answer {
+        used(wish.to)
+        return await made(wish)
+    }
+
+    @concurrent private static func made(_ wish: Wish) async -> Answer {
         if let known = known(wish) { return known }
-        guard let from = source(of: wish.text, to: wish.to) else { return keep(.failed, wish) }
-        let made = await Interpreter.shared.translate(String(wish.text.prefix(4096)), from, wish.to)
-        // Something else is being typed: asked again if it comes back to this.
-        return Task.isCancelled && made == .failed ? nil : keep(made, wish)
+        guard let from = source(of: wish.text, to: wish.to) else { return .failed }
+        return keep(await Interpreter.shared.translate(Wish(text: String(wish.text.prefix(4096)), to: wish.to), from), wish)
+    }
+
+    /// Translates what is about to be asked for, one guess at a time: the translator takes them one after another, and a queue of old guesses would hold up the answer.
+    static func guess(_ query: String) {
+        guard let wish = ahead(query), known(wish) == nil, guessing.withLock({ now in if now { return false }; now = true; return true }) else { return }
+        Task(priority: .userInitiated) { _ = await made(wish); guessing.withLock { $0 = false } }
+    }
+    private static let guessing = Mutex(false)
+
+    /// As the launcher opens, for someone who translates: the translator sleeps after a while and takes a second or more to wake.
+    static func wake() {
+        guard let to = recent.first else { return }
+        Task(priority: .utility) { await Interpreter.shared.wake(to) }
+    }
+
+    /// Whether it is in this Mac's language, as far as a few words say.
+    private static func isOwn(_ text: String) -> Bool {
+        let guess = NLLanguageRecognizer(), own = code(own)
+        guess.languageConstraints = tongues.withLock(\.codes).map { NLLanguage($0) }
+        guess.processString(String(text.prefix(1024)))
+        let found = guess.languageHypotheses(withMaximum: 8), mine = found.filter { code($0.key.rawValue) == own }.values.max() ?? 0
+        return mine * 2 >= (found.filter { code($0.key.rawValue) != own }.values.max() ?? 0)
     }
 
     private static func keep(_ answer: Answer, _ wish: Wish) -> Answer {
@@ -123,43 +171,35 @@ nonisolated enum Translator {
     }
 }
 
-/// The sessions, one for each pair: the first takes seconds to wake, the next answers at once.
+/// The sessions, one for each pair of languages, and what they are busy with.
 private actor Interpreter {
     static let shared = Interpreter()
     private var sessions: [String: TranslationSession] = [:]
-    private var woken: Set<String> = []
+    /// Asked for twice, by a guess and then for real, it is translated once.
+    private var running: [Translator.Wish: Task<Translator.Answer, Never>] = [:]
 
-    func translate(_ text: String, _ from: String, _ to: String) async -> Translator.Answer {
-        let source = Locale.Language(identifier: from), target = Locale.Language(identifier: to)
-        guard let found = await session(source, target) else { return .missing }
-        // Asked one thing after another: its own requests wait for each other.
+    func translate(_ wish: Translator.Wish, _ from: String) async -> Translator.Answer {
+        if let task = running[wish] { return await task.value }
+        let task = Task { await self.run(wish.text, from, wish.to) }
+        running[wish] = task
+        defer { running[wish] = nil }
+        return await task.value
+    }
+
+    /// A word it hasn't kept the answer to.
+    func wake(_ to: String) async { _ = await run("hello", Translator.own, to) }
+
+    private func run(_ text: String, _ from: String, _ to: String) async -> Translator.Answer {
+        let source = Locale.Language(identifier: from), target = Locale.Language(identifier: to), key = from + ">" + to
+        if sessions[key] == nil {
+            guard await LanguageAvailability(preferredStrategy: .highFidelity).status(from: source, to: target) == .installed else { return .missing }
+            sessions[key] = TranslationSession(installedSource: source, target: target, preferredStrategy: .highFidelity)
+        }
+        guard let found = sessions[key] else { return .failed }
+        // It takes requests from anywhere, one after another.
         nonisolated(unsafe) let session = found
-        guard let made = try? await session.translate(text) else { sessions[source.minimalIdentifier + ">" + target.minimalIdentifier] = nil; return .failed }
-        woken.insert(from + ">" + to)
+        guard let made = try? await session.translate(text) else { sessions[key] = nil; return .failed }
         return .text(made.targetText, from: from)
-    }
-
-    func wake(_ from: String, _ to: String) async {
-        guard woken.insert(from + ">" + to).inserted, let found = await session(.init(identifier: from), .init(identifier: to)) else { return }
-        nonisolated(unsafe) let session = found
-        _ = try? await session.translate("Hello")
-    }
-
-    private func session(_ from: Locale.Language, _ to: Locale.Language) async -> TranslationSession? {
-        let key = from.minimalIdentifier + ">" + to.minimalIdentifier
-        if let session = sessions[key] { return session }
-        guard await LanguageAvailability(preferredStrategy: .highFidelity).status(from: from, to: to) == .installed else { return nil }
-        let session = TranslationSession(installedSource: from, target: to, preferredStrategy: .highFidelity)
-        sessions[key] = session
-        return session
-    }
-}
-
-nonisolated extension Translator {
-    /// Readies the translator for the language being typed.
-    static func wake(for query: String) {
-        guard let to = coming(query) else { return }
-        Task(priority: .userInitiated) { await Interpreter.shared.wake(Locale.Language(identifier: to).languageCode?.identifier == Locale.Language(identifier: own).languageCode?.identifier ? "es" : own, to) }
     }
 }
 

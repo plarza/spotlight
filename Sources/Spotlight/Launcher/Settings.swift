@@ -222,7 +222,7 @@ enum Settings {
         flag("calculator.rates", "Live exchange rates", "Updated every 6 hours", "dollarsign.arrow.circlepath", .tools, Pref.calculatorRates, "currency", "crypto")
         flag("dictionary", "Dictionary", "Type “define” and a word", "character.book.closed", .tools, Pref.dictionary)
         keys("launcher.define", .tools)
-        flag("translate", "Translation", "Type “good morning in Finnish”", "character.bubble", .tools, Pref.translate, "translate", "language")
+        flag("translate", "Translation", "Type “good morning in Spanish”", "character.bubble", .tools, Pref.translate, "translate", "language")
         keys("launcher.translate", .tools)
 
         flag("emoji", "Emoji and symbols", "", "face.smiling", .emoji, Pref.emoji)
@@ -248,7 +248,7 @@ enum Settings {
         }
         add("dictation.language", .dictation) {
             let known = SpeechModel.chosen?.languages ?? []
-            return .choice("Language", symbol: "globe", Pref.dictationLanguage.binding, [""] + known.sorted { SpeechModel.name(of: $0) < SpeechModel.name(of: $1) }, style: .menu) { $0.isEmpty ? known.count == 1 ? SpeechModel.name(of: known[0]) : "Automatic" : SpeechModel.name(of: $0) }
+            return .choice("Language", symbol: "globe", Pref.dictationLanguage.binding, [""] + (known.count == 1 ? [] : known).sorted { SpeechModel.name(of: $0) < SpeechModel.name(of: $1) }, style: .menu) { $0.isEmpty ? known.count == 1 ? SpeechModel.name(of: known[0]) : "Automatic" : SpeechModel.name(of: $0) }
         }
         add("dictation.microphone", .dictation) {
             let all = Microphone.all

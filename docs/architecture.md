@@ -116,9 +116,9 @@ the last seconds are read again while you talk. `Lab/quiet.sh . --dictate
 would wait after the last word. `Resources/meaning.words`, made by `Scripts/gen-meaning.py`, tells
 how near two texts are in meaning; `Resources/menu-said.txt` is written by hand.
 
-Translation (`Search/Translator.swift`) is macOS's own: into Finnish it did better than the open models tried beside
-it, and it needs no download. The first answer in a language takes seconds, so the translator is woken while the
-language's name is still being typed.
+Translation (`Search/Translator.swift`) is macOS's own: it did better than the open models tried beside
+it, and it needs no download. It takes at least a fifth of a second for a
+sentence, so `Translator.guess` starts on what comes before "in" while the language's name is still being typed.
 
 Rewind (`Sources/Spotlight/Rewind`) takes the window in front at one pixel a
 point, compares it with the last look, and only where something changed reads

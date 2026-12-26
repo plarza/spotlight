@@ -118,11 +118,12 @@ struct LauncherView: View {
     }
 }
 
-/// The panel's glass. Drawn into a picture there is none, and what lies on it would come out black: a plain ground stands in.
-private struct PanelGlass: ViewModifier {
+/// A panel's glass. Drawn into a picture there is none, and what lies on it would come out black: a plain ground stands in.
+struct PanelGlass: ViewModifier {
+    var radius: CGFloat = LauncherView.radius
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: LauncherView.radius, style: .continuous)
-        if LauncherView.isPicture { content.background(Color(white: 0.15), in: shape) } else { content.glassEffect(.regular, in: shape) }  // aza: the README's pictures are dark
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if LauncherView.isPicture { content.background(Color(white: 0.15), in: shape).overlay(shape.strokeBorder(.white.opacity(0.14))) } else { content.glassEffect(.regular, in: shape) }  // aza: the README's pictures are dark
     }
 }
 

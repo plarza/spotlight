@@ -145,10 +145,13 @@ enum Bench {
             times.append(time { model.typed(""); draw(panel) })
             return times
         }
-        var typing: [Double] = []
-        for word in ["safari", "settings", "system settings", "12% of 80", "define serendipity", "finder", "readme"] {
-            typing += type(word)
+        var typing: [Double] = [], slow: [(Double, String)] = []
+        for word in ["safari", "settings", "system settings", "12% of 80", "define serendipity", "good morning in spanish", "finder", "readme"] {
+            let times = type(word)
+            typing += times
+            slow += times.enumerated().map { ($0.element, $0.offset < word.count ? String(word.prefix($0.offset + 1)) : word + ", cleared") }
         }
+        for (time, key) in slow.sorted(by: { $0.0 > $1.0 }).prefix(8) { report("draw.slow[\(key)]_ms", time) }
         report("draw.typing.median_ms", median(typing))
         report("draw.typing.p95_ms", percentile(typing, 0.95))
         report("draw.typing.total_ms", typing.reduce(0, +))
@@ -271,8 +274,8 @@ enum Bench {
         CLI.wait { await Translator.learn() }
         let (model, panel, shot) = offscreen(into: folder)
         // Exchange rates and the translator take a moment the first time.
-        for query in ["1 usd in yen", "hello in finnish"] { model.reset(to: [RootScreen.shared]); model.setQuery(query); CLI.wait(upTo: 8) { model.pending == nil } }
-        for (name, query) in [("translate", "this is a dog in finnish"), ("money", "100 usd in yen * 10"), ("define", "define serendipity"), ("color", "#ff5733")] {
+        for query in ["1 usd in yen", "hello in spanish"] { model.reset(to: [RootScreen.shared]); model.setQuery(query); CLI.wait(upTo: 8) { model.pending == nil } }
+        for (name, query) in [("translate", "where is the train station in spanish"), ("money", "100 usd in yen * 10"), ("define", "define serendipity"), ("color", "#ff5733")] {
             model.reset(to: [RootScreen.shared])
             model.setQuery(query)
             CLI.wait(upTo: 8) { model.pending == nil }
@@ -286,11 +289,17 @@ enum Bench {
         let history = Transcripts.shared
         history.clear(); Pref.dictationKeep.value = 256
         for (text, app) in [("The kettle had boiled twice before anyone noticed.", "Pages"), ("Pick up milk, eggs and the good bread on the way home.", "Reminders"), ("Can you move the meeting to Thursday at 3 and tell Priya that the new build is ready? I also need 12 copies of the lease.", "Mail")] { history.add(text, [Float](repeating: 0, count: 90_000 + text.count * 600), app: app) }
-        for (name, screen) in [("clipboard", SampleClips() as Screen), ("emoji", EmojiScreen(query: "huh")), ("models", ModelsScreen()), ("history", TranscriptsScreen())] {
+        for (name, screen) in [("files", Showcase.files()), ("clipboard", SampleClips() as Screen), ("emoji", EmojiScreen(query: "huh")), ("models", ModelsScreen()), ("history", TranscriptsScreen()), ("settings", SettingsScreen(.windows))] {
             model.reset(to: [RootScreen.shared, screen]); model.search(select: .first); CLI.wait(upTo: 8) { model.pending == nil }; RunLoop.main.run(until: Date().addingTimeInterval(0.75)); shot(name)
         }
         history.clear()
+        model.reset(to: [RootScreen.shared, ActionsScreen()]); model.choose(filter: "Window"); model.showHeld(); RunLoop.main.run(until: Date().addingTimeInterval(0.75)); shot("layouts")
+        Showcase.remember()
+        model.reset(to: [RootScreen.shared, RewindScreen(query: "lisbon")]); model.search(select: .first); CLI.wait(upTo: 8) { model.pending == nil }; RunLoop.main.run(until: Date().addingTimeInterval(1)); shot("rewind")
+        CLI.wait { await Rewind.shared.forgetAll() }
+        Pref.rewind.value = false
         panel.orderOut(nil)
+        try? Showcase.switcher()?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("switcher.png"))
         try? DictationCheck.still("Can you move the meeting to Thursday at 3 and tell Priya that the new build is ready")?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("pill.png"))
     }
 
@@ -411,7 +420,9 @@ let gradient = LinearGradient(colors: dark ? [Color(white: 0.2), Color(white: 0.
         click(right, row); say("Click Actions", asked == 1)
         click(30, row); say("Click Back", model.levels.count == 1, "\(model.levels.count) deep")
         open([RootScreen.shared, SettingsScreen()])
-        click(200, LauncherModel.fieldHeight + 1 + 12 + LauncherModel.rowHeight / 2); say("Click a setting", model.levels.count == 3, "\(model.levels.count) deep")
+        click(200, LauncherModel.fieldHeight + 1 + 12 + LauncherModel.rowHeight / 2)
+        // The first is a switch.
+        say("Click a setting", !Pref.launcher.value); Pref.launcher.value = true
         // The keyboard.
         open([RootScreen.shared, SampleClips()])
         press(kVK_DownArrow); say("Down arrow", model.selection == 1); shot("selected")
