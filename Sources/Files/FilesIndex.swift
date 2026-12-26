@@ -88,6 +88,10 @@ public final class FilesIndex: Sendable {
     private let work: DispatchQueue
     private let file: URL
     public let scope: Scope
+    /// Told of a file whose text is new or has changed, and of each picture in a folder where something did.
+    private let changed: @Sendable (String) -> Void
+    /// Pictures: found by what is in them, though they hold no text.
+    public static let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "webp", "avif", "tiff", "gif"]
     private let quality: QualityOfService
     /// Asked to stop: what is being read is left where it is, so quitting never waits for a whole disk.
     private let stopping = Atomic(false)
@@ -101,8 +105,9 @@ public final class FilesIndex: Sendable {
     /// - Parameters:
     ///   - latency: how long changes are gathered before this wakes. `refresh` asks for them at once.
     ///   - reader: the text of PDFs and documents, one for each path.
-    public init(folder: URL, scope: Scope, quality: QualityOfService = .background, latency: Double = 8,
-                reader: @escaping @Sendable ([String]) -> [String] = { $0.map { _ in "" } }, tell: @escaping @Sendable (State) -> Void = { _ in }) {
+    public init(folder: URL, scope: Scope, quality: QualityOfService = .background, latency: Double = 2,
+                reader: @escaping @Sendable ([String]) -> [String] = { $0.map { _ in "" } }, changed: @escaping @Sendable (String) -> Void = { _ in }, tell: @escaping @Sendable (State) -> Void = { _ in }) {
+        self.changed = changed
         file = folder.appendingPathComponent("names.idx")
         (self.scope, self.quality, self.latency, self.reader, told, self.folder) = (scope, quality, latency, reader, tell, folder)
         // Emptied after each piece of work: what a walk leaves would otherwise stay for as long as the queue does.
@@ -240,7 +245,7 @@ public final class FilesIndex: Sendable {
                 guard let dot = name.lastIndex(of: 46), dot > 0, name.count - dot - 1 <= longest, ending.contains(String(decoding: name[(dot + 1)...], as: UTF8.self).lowercased()) else { return nil }
                 let path = names.path(n), root = roots.first { path.hasPrefix($0 + "/") }?.utf8.count ?? 0
                 guard !path.utf8.dropFirst(root).split(separator: 47).dropLast().contains(where: { TextKinds.made.contains(String(decoding: $0, as: UTF8.self)) }) else { return nil }
-                return (path, Date(timeIntervalSince1970: Double(names.time(n))))
+                return (path, Date(timeIntervalSince1970: Double(names.time(n)) * 60))
             }
         }
     }
@@ -331,9 +336,10 @@ public final class FilesIndex: Sendable {
     }
 
     private func touch(_ file: Walk.File) {
-        guard TextKinds.kind(name: (file.path as NSString).lastPathComponent, size: max(1, file.size)) != nil else { return }
+        guard TextKinds.kind(name: (file.path as NSString).lastPathComponent, size: max(1, file.size)) != nil || Self.pictures.contains((file.path as NSString).pathExtension.lowercased()) else { return }
         let root = scope.folders.first { file.path.hasPrefix($0 + "/") }?.utf8.count ?? 0
-        shared.lock.withLock { _ in shared.text.touch(file, below: root) }
+        if Self.pictures.contains((file.path as NSString).pathExtension.lowercased()) { if !Files.Text.isMade(file.path, below: root) { changed(file.path) }; return }
+        if shared.lock.withLock({ _ in shared.text.touch(file, below: root) }) { changed(file.path) }
     }
 
     private func forget(_ entries: [UInt32]) {

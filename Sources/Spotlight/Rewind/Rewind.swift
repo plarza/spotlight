@@ -201,7 +201,7 @@ actor Rewind {
     /// Stays that ended a while ago, to be read for what they were about.
     func stays() -> [Recall.Thing] {
         guard let (archive, _) = open() else { return [] }
-        return archive.stays(before: .now.addingTimeInterval(-300), limit: 1 << 14).map { one in Recall.Thing(source: .rewind, key: "\(one.id)", stamp: "\(Int(one.stop))", title: one.title) { await Rewind.shared.words(of: one.id) } }
+        return archive.stays(before: .now.addingTimeInterval(-300), limit: 1 << 14).map { one in Recall.Thing(source: .rewind, key: "\(one.id)", stamp: "\(Int(one.stop))", title: one.title) { _ in await Rewind.shared.words(of: one.id) } }
     }
     func words(of visit: Int64) -> String { open()?.0.words(of: visit) ?? "" }
     func lines(_ frame: Int64) -> [Line] { open()?.0.lines(frame) ?? [] }

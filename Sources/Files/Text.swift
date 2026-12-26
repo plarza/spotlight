@@ -27,18 +27,21 @@ struct Text {
     var count: Int { segments.reduce(fresh.count) { $0 + $1.alive } }
 
     /// A file is there, new or changed or as it was.
-    mutating func touch(_ file: Walk.File, below root: Int) {
+    /// Whether it is new or has changed.
+    @discardableResult mutating func touch(_ file: Walk.File, below root: Int) -> Bool {
         guard let document = TextKinds.kind(name: (file.path as NSString).lastPathComponent, size: file.size), !Self.isMade(file.path, below: root) else {
-            return remove(file.path)
+            remove(file.path); return false
         }
-        for segment in segments { if let doc = segment.find(file.path) { if segment.same(doc, file) { fresh[file.path] = nil; return }; break } }
+        for segment in segments { if let doc = segment.find(file.path) { if segment.same(doc, file) { fresh[file.path] = nil; return false }; break } }
+        if fresh[file.path]?.stamp == file.stamp { return false }
         remove(file.path)
         fresh[file.path] = file
         if document { documents.insert(file.path) }
+        return true
     }
 
     /// In a folder of files made by tools.
-    private static func isMade(_ path: String, below root: Int) -> Bool {
+    static func isMade(_ path: String, below root: Int) -> Bool {
         path.utf8.dropFirst(root).split(separator: 47).dropLast().contains { TextKinds.made.contains(String(decoding: $0, as: UTF8.self)) }
     }
 

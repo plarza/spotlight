@@ -78,7 +78,7 @@ enum Showcase {
     /// Search everything as it looks once there are things.
     private final class SampleEverything: Screen {
         let title = "Search everything", placeholder = "Describe what you’re looking for", symbol = "sparkle.magnifyingglass", initialQuery = "wifi at the hotel", layout = ScreenLayout.split
-        let filters = ["All", "Documents", "Clipboard", "Rewind", "Dictation"]
+        let filters = ["All", "Documents", "Images", "Code", "Clipboard", "Rewind", "Dictation"]
         func results(for query: String, filter: String?) -> [ResultSection] {
             func one(_ title: String, _ about: String, _ icon: ItemIcon, _ text: String) -> Item {
                 Item(id: title, title: title, subtitle: about, icon: icon, actions: [LauncherAction("Open", symbol: "arrow.up.forward.square") { .stay }], learns: false, preview: .text(text))

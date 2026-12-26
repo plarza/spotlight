@@ -182,6 +182,7 @@ import UniformTypeIdentifiers
         clips.insert(clip, at: 0)
         log.put(clip)
         prune()
+        RecallFeature.shared.poke()
     }
 
     /// Pictures are written to disk off the main thread and only then

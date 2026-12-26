@@ -31,7 +31,7 @@ Type it the way you'd say it and it goes into Calendar. `remind me to call the b
 
 ## Find a file
 
-Search by name or by something written inside the file. Results show the matching line, and new files turn up as soon as they're saved.
+Search by name or by something written inside the file. Results show the matching line, and new files turn up within seconds of being saved. You can also describe a file: `code that keeps the mac awake`, or `photo of a beach`. Pictures are searchable by what's in them and any text they show.
 
 <p align="center"><img src="docs/files.webp" width="560" alt="Files found for “lease”, by name and by a line inside them"></p>
 
@@ -39,7 +39,7 @@ Right-click a result to copy its path, open it in a different app or show it in 
 
 ## Find something when you've forgotten what it's called
 
-Search everything looks through your documents, clipboard, Rewind and dictation by what they're about. `wifi at the hotel` finds the note with the network name in it, even if the note never says "wifi". It needs a 334 MB download, and reads your files while the Mac is plugged in and idle.
+Search everything looks through your documents, clipboard, Rewind and dictation by what they're about. `wifi at the hotel` finds the note with the network name in it, even if the note never says "wifi". It needs a 334 MB download. The first time, it goes through the start of every file so you can search within minutes, then reads the rest in the background.
 
 <p align="center"><img src="docs/everything.webp" width="560" alt="“wifi at the hotel” finding a travel note with a network name and password"></p>
 

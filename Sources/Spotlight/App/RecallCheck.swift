@@ -1,3 +1,4 @@
+import AppKit
 import Files
 import Foundation
 import QuartzCore
@@ -13,7 +14,13 @@ enum RecallCheck {
         var from = now()
         guard CLI.wait({ await Embedder.shared.load() }) else { return print("no model: put \(Embedder.model.file) in \(Store.folder("Models").path)") }
         print("loaded in \(Int(now() - from)) ms"); from = now()
-        for row in all { let text = row[1]; _ = CLI.wait { await recall.learn(Recall.Thing(source: .clip, key: row[0], stamp: "1", title: nil) { text }, most: 4) } }
+        CLI.wait {
+            var made: [Recall.Made] = []
+            for row in all { let text = row[1]; made.append(await Recall.read(Recall.Thing(source: .clip, key: row[0], stamp: "1", title: nil) { _ in text }, beginning: false)) }
+            let found = await Embedder.reader.things(made.flatMap { $0.parts.map { (title: nil, text: $0) } }, turn: { _ in 2048 }) ?? []
+            var from = 0
+            await recall.keep(made.map { one in defer { from += one.parts.count }; return (one, Array(found[from..<(from + one.parts.count)])) })
+        }
         print(String(format: "%d things read, %.1f ms each", all.count, (now() - from) / Double(all.count)))
         var first = 0, three = 0, times: [Double] = []
         let asked = rows(queries)
@@ -30,6 +37,56 @@ enum RecallCheck {
         print("deleted is gone: \(!CLI.wait { await recall.find("hotel wifi", least: 0) }.contains { $0.key == "h1" })")
         let long = (0..<900).map { "word\($0)" }.joined(separator: " ")
         print("a long text without a full stop: \(Recall.parts(long, most: 16).map { $0.split(separator: " ").count })")
+    }
+
+    /// Real files, read from nothing: how soon they can be found, how long a search takes meanwhile, and how soon a new one is.
+    static func scale(_ folders: [String]) {
+        let files = FileManager.default, place = Store.folder("check-files"), index = Store.folder("check-index")
+        for old in [place, index] { for one in (try? files.contentsOfDirectory(at: old, includingPropertiesForKeys: nil)) ?? [] { try? files.removeItem(at: one) } }
+        CLI.wait { await Recall.shared.forgetAll() }
+        (Pref.files.value, Pref.recall.value, Pref.clipboard.value, Pref.rewind.value) = (true, true, false, false)
+        FileIndex.shared.open(Scope(folders: [place.path] + folders, ignored: Pref.filesIgnored.value), in: index)
+        CLI.wait(upTo: 20) { FileIndex.shared.isSearchable }
+        let all = CLI.wait { await FileIndex.shared.documents() }
+        print("\(all.count) files: " + Recall.Source.allCases.map { one in "\(one) \(all.count { $0.source == one })" }.joined(separator: ", "))
+        let from = CACurrentMediaTime()
+        func since(_ at: Double) -> String { String(format: "%.1f s", CACurrentMediaTime() - at) }
+        RecallFeature.shared.start()
+        var times: [Double] = []
+        CLI.wait(upTo: 24) {
+            CLI.wait(upTo: 3) { false }
+            let at = CACurrentMediaTime(); _ = CLI.wait { await Recall.shared.find("how the \(["waveform", "calendar", "keyboard", "password"].randomElement()!) \(times.count) works") }; times.append((CACurrentMediaTime() - at) * 1000)
+            return CLI.wait { await Recall.shared.count } >= all.count
+        }
+        print("\(CLI.wait { await Recall.shared.count }) can be found after \(since(from)); a search meanwhile: \(times.sorted().map { "\(Int($0))" }.joined(separator: " ")) ms")
+        print("spent: \(RecallFeature.shared.spent)")
+        func soon(_ name: String, _ query: String, _ make: (URL) -> Void) {
+            let file = place.appendingPathComponent(name)
+            make(file); CLI.wait(upTo: 0.25) { false }; FileIndex.shared.opening()
+            let at = CACurrentMediaTime()
+            var heard: String?
+            CLI.wait(upTo: 12) { heard = CLI.wait { await FileIndex.shared.find(name, limit: 1) }.first?.path.hasSuffix(name) == true ? since(at) : nil; return heard != nil }
+            print("  in the file index after \(heard ?? "never")")
+            CLI.wait(upTo: 20) { CLI.wait(upTo: 0.2) { false }; return CLI.wait { await Recall.shared.find(query) }.first?.key.hasSuffix(name) == true }
+            let found = CLI.wait { await Recall.shared.find(query) }.first
+            print("\(found?.key.hasSuffix(name) == true ? "ok  " : "FAIL") new \(name), “\(query)”: \(since(at)), \(String(format: "%.2f", found?.near ?? 0)) \(found?.part.prefix(120).replacingOccurrences(of: "\n", with: " / ") ?? "")")
+        }
+        soon("Kiln.md", "what temperature to fire the pottery") { try? "The bisque goes to 1000 degrees, the glaze to 1240. Leave the lid shut until morning.".write(to: $0, atomically: true, encoding: .utf8) }
+        for (name, query) in [("Tahoe Day", "photo of a lake with mountains")] {
+            let folder = "/System/Library/Desktop Pictures", one = (try? files.contentsOfDirectory(atPath: folder))?.filter { $0.hasSuffix(".heic") }.sorted() ?? []
+            print("pictures there: \(one.joined(separator: ", ")) \(name) \(query)")
+            for pic in one.prefix(3) { print("  \(pic): \(CLI.wait { await Seeing.shared.words(folder + "/" + pic) }?.prefix(160) ?? "nothing")") }
+        }
+        soon("IMG_4021.png", "screenshot of a budget with oven and fridge prices") { file in if let made = Showcase.Made.budget.picture { try? NSBitmapImageRep(cgImage: made).representation(using: .png, properties: [:])?.write(to: file) } }
+        let screen = FilesScreen(query: "")
+        for query in ["how dictation decides when a sentence is settled", "code that draws the waveform", "keeping the mac awake"] {
+            let at = CACurrentMediaTime(), out = CLI.wait { await screen.later(for: query, filter: nil) { _ in } } ?? []
+            print("files, \(query) [\(Int((CACurrentMediaTime() - at) * 1000)) ms]: " + out.map { ($0.title ?? "-") + " " + $0.items.prefix(4).map { ($0.id as NSString).lastPathComponent }.joined(separator: ", ") }.joined(separator: " | "))
+        }
+        print("after \(since(from)), \(RecallFeature.shared.left) still to be read whole")
+        RecallFeature.shared.stop(); FileIndex.shared.stop()
+        CLI.wait { await Recall.shared.forgetAll() }
+        Pref.files.value = false
     }
 
     /// All of it together: files on a disk, dictations and pages, read in the background as in the app, then found and deleted.

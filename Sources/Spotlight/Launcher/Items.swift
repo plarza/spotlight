@@ -466,6 +466,13 @@ enum Items {
         return item
     }
 
+    /// A file found by what it's about, with the part of it that is.
+    static func related(_ found: Recall.Found, typed: String) -> Item {
+        var item = file(found.key)
+        item.rich = FoundRow(path: found.key, line: found.part.split(whereSeparator: \.isNewline).joined(separator: " "), typed: typed)
+        return item
+    }
+
     /// "10:41", "Yesterday, 10:41", "Tuesday, 10:41", "3 March", "3 March 2024".
     static func when(_ date: Date) -> String {
         let calendar = Calendar.current, time = date.formatted(date: .omitted, time: .shortened)

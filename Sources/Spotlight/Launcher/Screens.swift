@@ -162,9 +162,6 @@ final class FilesScreen: Screen {
         if case .building(let count) = FileIndex.shared.state {
             return Items.note(count > 0 ? "Indexing… \(count.formatted()) files" : "Indexing files…", symbol: "hourglass")
         }
-        if case .reading(let done, let total) = FileIndex.shared.contents {
-            return Items.note("Indexing file contents… \(done.formatted()) of \(total.formatted())", symbol: "hourglass")
-        }
         return nil
     }
 
@@ -172,6 +169,7 @@ final class FilesScreen: Screen {
         guard !query.trimmed.isEmpty, FileIndex.shared.state.count != nil else { return nil }
         // By name and by what they say, at once. The names show first if reading the files takes longer.
         let reading = Task { filter == "Folders" ? [] : await FileIndex.shared.findText(query, limit: filter == nil ? 40 : 200) }
+        let nearby = Task { filter == "Folders" || !Pref.recall.value ? [] : await Recall.shared.find(query, in: [.file, .code, .picture], limit: 64, least: Everything.sure - 0.02) }
         let named = await FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
         let sooner = Task {
             guard (try? await Task.sleep(for: .milliseconds(16))) != nil, !Task.isCancelled else { return }
@@ -179,30 +177,34 @@ final class FilesScreen: Screen {
             let names = sections(named, [], query, filter)
             if names.contains(where: { $0.title == "Names" }) { partly(names) }
         }
-        let said = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
+        let (said, near) = await withTaskCancellationHandler { (await reading.value, await nearby.value) } onCancel: { reading.cancel(); nearby.cancel() }
         sooner.cancel()
         guard !Task.isCancelled else { return nil }
-        shown = sections(named, said, query, filter)
+        shown = sections(named, said, query, filter, near)
         return shown
     }
 
-    private func sections(_ named: [FileIndex.Hit], _ said: [FileIndex.Line], _ query: String, _ filter: String?) -> [ResultSection] {
-        var hits = named, text = said
+    private func sections(_ named: [FileIndex.Hit], _ said: [FileIndex.Line], _ query: String, _ filter: String?, _ near: [Recall.Found] = []) -> [ResultSection] {
+        var hits = named, text = said, near = near
         if filter == "Folders" {
             hits = hits.filter(\.isDirectory)
         } else if let filter, let kinds = Self.kinds[filter] {
             hits = hits.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
             text = text.filter { kinds.contains(($0.path as NSString).pathExtension.lowercased()) }
+            near = near.filter { kinds.contains(($0.key as NSString).pathExtension.lowercased()) }
         }
         let names = Set(hits.map(\.path))
         text = text.filter { !names.contains($0.path) }
         let status = status.map { [ResultSection(title: nil, items: [$0])] } ?? []
-        guard !hits.isEmpty || !text.isEmpty else {
+        let had = names.union(text.prefix(40).map(\.path))
+        near = near.filter { !had.contains($0.key) && FileManager.default.fileExists(atPath: $0.key) }
+        guard !hits.isEmpty || !text.isEmpty || !near.isEmpty else {
             return status + [ResultSection(title: nil, items: [Items.note("No results", symbol: "doc.text.magnifyingglass")])]
         }
         // Always with their titles: one that came with the text would push the names down.
         return status + [ResultSection(title: "Names", items: hits.prefix(60).map { Items.file($0.path, modified: $0.modified) }),
-                         ResultSection(title: "Text", items: text.prefix(40).map { Items.line($0, typed: query.trimmed) })].filter { !$0.items.isEmpty }
+                         ResultSection(title: "Text", items: text.prefix(40).map { Items.line($0, typed: query.trimmed) }),
+                         ResultSection(title: "Related", items: near.prefix(24).map { Items.related($0, typed: query.trimmed) })].filter { !$0.items.isEmpty }
     }
 }
 

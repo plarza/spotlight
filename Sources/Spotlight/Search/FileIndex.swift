@@ -65,7 +65,7 @@ import PDFKit
     func open(_ scope: Scope, in folder: URL) {
         self.scope = scope
         state = .building(0)
-        let index = FilesIndex(folder: folder, scope: scope, reader: Documents.read) { state in
+        let index = FilesIndex(folder: folder, scope: scope, reader: Documents.read, changed: { path in Task { @MainActor in RecallFeature.shared.changed(path) } }) { state in
             Task { @MainActor in FileIndex.shared.told(state, of: scope) }
         }
         self.index = index

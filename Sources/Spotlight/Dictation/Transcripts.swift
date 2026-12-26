@@ -37,6 +37,7 @@ import Carbon.HIToolbox
         if entry.hasSound { let entry = entry; Task { await Self.write(samples, to: entry.sound) } }
         all.insert(entry, at: 0)
         trim()
+        RecallFeature.shared.poke()
     }
 
     /// Down to what is kept. Pinned ones stay.

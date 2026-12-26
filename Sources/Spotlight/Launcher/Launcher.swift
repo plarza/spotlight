@@ -127,6 +127,7 @@ final class Launcher: Feature {
         RootScreen.shared.prepare()
         Menus.shared.opening()
         FileIndex.shared.opening()
+        RecallFeature.shared.opening()
         LoginItem.shared.refresh()
         if Pref.translate.value { Translator.wake() }
         Upcoming.shared.look()
