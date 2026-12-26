@@ -74,6 +74,13 @@ enum Main {
             exit(0)
         }
         if CommandLine.arguments.contains("--field-host") { FieldCheck.host() }
+        // `--field-in <process>`: the same in a browser with that text in a text area (`Scripts/field-web.sh`).
+        if let index = CommandLine.arguments.firstIndex(of: "--field-in"), !Store.isInstalled {
+            _ = NSApplication.shared
+            let code = FieldCheck.run(nil, in: pid_t(CommandLine.arguments[index + 1]))
+            Judge.shared.close()
+            exit(code)
+        }
         // `--field [folder]`: a text view in another process read, marked and put right.
         if let index = CommandLine.arguments.firstIndex(of: "--field"), !Store.isInstalled {
             _ = NSApplication.shared

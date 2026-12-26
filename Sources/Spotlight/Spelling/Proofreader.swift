@@ -12,7 +12,7 @@ final class Proofreader: Feature {
 
     struct Mark { let mistake: Mistake; /** In the whole field. */ let range: NSRange; var place: CGRect? }
 
-    private var observer: AXObserver?, watched: AXUIElement?, pid: pid_t = 0
+    private var observer: AXObserver?, watched: AXUIElement?, pid: pid_t = 0, isBrowser = false
     private var activation: NSObjectProtocol?
     private var checking: Task<Void, Never>?, placing: Task<Void, Never>?, watching: Timer?
     private var monitors: [Any] = []
@@ -38,7 +38,7 @@ final class Proofreader: Feature {
     func stop() {
         if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
         activation = nil; leave(); known.removeAll()
-        Task { await Judge.shared.free() }
+        Task { await Field.shared.close(); await Judge.shared.free() }
     }
 
     func refresh() { known.removeAll(); follow() }
@@ -71,14 +71,20 @@ final class Proofreader: Feature {
         AXObserverAddNotification(made, element, kAXFocusedUIElementChangedNotification as CFString, me)
         for name in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXFocusedWindowChangedNotification] { AXObserverAddNotification(made, element, name as CFString, me) }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .commonModes)
-        let pid = pid, isWeb = app.bundleURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
-        Task { if isWeb { await Field.shared.open(pid) }; await enter() }
+        let pid = pid, web = app.bundleURL.flatMap(Field.web)
+        isBrowser = web == .browser
+        Task {
+            if let web { await Field.shared.open(pid, web) }
+            await enter()
+            // A page takes a while to say what is in it, and doesn't call when it's ready.
+            for _ in 0..<(web == nil ? 0 : 32) where watched == nil && pid == self.pid { try? await Task.sleep(for: .milliseconds(256)); if watched == nil, pid == self.pid { await enter() } }
+        }
     }
 
     /// The field that has the keyboard now.
     private func enter() async {
         let pid = pid
-        let field = await Field.shared.focused(pid)
+        let field = await Field.shared.focused(pid, inPage: isBrowser)
         guard pid == self.pid, let observer else { return }
         if let field, let watched, CFEqual(field, watched) { return }
         let me = Unmanaged.passUnretained(self).toOpaque()
@@ -142,7 +148,9 @@ final class Proofreader: Feature {
         guard !marks.isEmpty, let field = watched else { return hide() }
         placing = Task {
             if wait > 0 { guard (try? await Task.sleep(for: .milliseconds(wait))) != nil else { return } }
-            let places = await Field.shared.places(field, marks.map(\.range))
+            var places = await Field.shared.places(field, marks.map(\.range))
+            // A page that has only just been asked knows its words before it knows where they are.
+            for _ in 0..<16 where places.allSatisfy({ $0 == nil }) { guard (try? await Task.sleep(for: .milliseconds(256))) != nil else { return }; places = await Field.shared.places(field, marks.map(\.range)) }
             guard !Task.isCancelled, places.count == marks.count else { return }
             for n in marks.indices { marks[n].place = places[n] }
             lines.show(marks.compactMap(\.place))
@@ -216,7 +224,10 @@ final class Proofreader: Feature {
             for (mark, word) in all.sorted(by: { $0.0.range.location > $1.0.range.location }) {
                 switch await Field.shared.replace(field, mark.range, mark.mistake.word, word) {
                 case .done: break
-                case .typed: Typing.insert(word); try? await Task.sleep(for: .milliseconds(64))
+                case .typed:
+                    Typing.insert(word)
+                    // Not on to the next before this one stands: what is typed goes wherever the caret is by then.
+                    guard await Field.shared.stands(field, word, at: mark.range.location) else { marks = []; return check(after: 256) }
                 case .gone: continue
                 }
                 if mark.range.location < caret { moved += word.utf16.count - mark.range.length }

@@ -132,7 +132,8 @@ word is called wrong only when another is much likelier. `Field` reads and chang
 accessibility; `Proofreader` watches it and draws the lines. `Lab/quiet.sh . --spelling $PWD/Tests/spelling-new.tsv
 $PWD/Tests/spelling-new-fine.txt` says how many mistakes are put right and how many good lines are touched; those two files
 were written after the lists and nothing may be tuned on them. `--field` tries it on a text view in another process, and
-needs the screen unlocked: macOS shows no app's windows to another while it is locked.
+needs the screen unlocked: macOS shows no app's windows to another while it is locked. `Scripts/field-web.sh` tries it on a
+page in Chrome, whose engine says nothing of its pages until `AXEnhancedUserInterface` is set, and takes only typed text.
 
 Translation (`Search/Translator.swift`) is macOS's own: it did better than the open models tried beside
 it, and it needs no download. It takes at least a fifth of a second for a

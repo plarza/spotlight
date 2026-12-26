@@ -21,9 +21,16 @@ actor Field {
     private static let most = 4096
 
     /// The field with the keyboard, if text is written in it and it isn't a password.
-    func focused(_ pid: pid_t) -> AXUIElement? {
-        guard let field = AXUIElement.application(pid).element(kAXFocusedUIElementAttribute), Self.isText(field) else { return nil }
+    /// `inPage`: only one in a web page, not the address bar.
+    func focused(_ pid: pid_t, inPage: Bool = false) -> AXUIElement? {
+        guard let field = AXUIElement.application(pid).element(kAXFocusedUIElementAttribute), Self.isText(field), !inPage || Self.isInPage(field) else { return nil }
         return field
+    }
+
+    static func isInPage(_ field: AXUIElement) -> Bool {
+        var at: AXUIElement? = field
+        for _ in 0..<256 { guard let one = at else { return false }; if one.role == "AXWebArea" { return true }; at = one.element(kAXParentAttribute) }
+        return false
     }
 
     static func isText(_ field: AXUIElement) -> Bool {
@@ -62,11 +69,23 @@ actor Field {
     /// Puts `word` in place of what stands at `range`, if that is still there. `.typed`: it is selected, and has to be typed over.
     func replace(_ field: AXUIElement, _ range: NSRange, _ was: String, _ word: String) -> Outcome {
         let place = CFRange(location: range.location, length: range.length)
-        guard Self.string(field, place) == was, Self.select(field, place) else { return .gone }
-        if field.set(kAXSelectedTextAttribute, word as CFString), Self.string(field, CFRange(location: range.location, length: word.utf16.count)) == word { return .done }
-        // A web page says yes and does nothing: then it's typed, as he would.
-        guard let now = Self.range(field), now.location == range.location, now.length == range.length else { return .gone }
-        return .typed
+        func isSelected() -> Bool { Self.range(field).map { $0.location == place.location && $0.length == place.length } ?? false }
+        // A web page does as it's told a moment after it says it has.
+        guard Self.string(field, place) == was, Self.select(field, place), Self.soon(32, isSelected) else { return .gone }
+        // Chromium says yes and does nothing: then it's typed, as he would.
+        if webs.contains(field.pid) { return .typed }
+        if field.set(kAXSelectedTextAttribute, word as CFString), Self.soon(32, { Self.string(field, CFRange(location: range.location, length: word.utf16.count)) == word && !isSelected() }) { return .done }
+        // As others may.
+        return isSelected() && Self.string(field, place) == was ? .typed : .gone
+    }
+    /// Whether what was typed has arrived.
+    func stands(_ field: AXUIElement, _ word: String, at location: Int) -> Bool {
+        let end = location + word.utf16.count
+        return Self.soon(128) { Self.string(field, CFRange(location: location, length: word.utf16.count)) == word && Self.range(field).map { $0.location == end && $0.length == 0 } ?? false }
+    }
+    private static func soon(_ times: Int = 32, _ isSo: () -> Bool) -> Bool {
+        for _ in 0..<times { if isSo() { return true }; usleep(8192) }
+        return false
     }
 
     func select(_ field: AXUIElement, _ location: Int) { _ = Self.select(field, CFRange(location: location, length: 0)) }
@@ -85,6 +104,23 @@ actor Field {
         return (all as NSString).substring(with: NSRange(location: range.location, length: range.length))
     }
 
-    /// An app made with web technology says nothing of its fields until it's asked to.
-    func open(_ pid: pid_t) { AXUIElement.application(pid).set("AXManualAccessibility", kCFBooleanTrue) }
+    /// Browsers and apps on Chromium's engine say nothing of what is in a page until they're asked to.
+    enum Web { case electron, browser }
+    nonisolated static func web(_ app: URL) -> Web? {
+        let folder = app.appendingPathComponent("Contents/Frameworks"), files = FileManager.default
+        guard let engine = (try? files.contentsOfDirectory(atPath: folder.path))?.first(where: { files.fileExists(atPath: folder.appendingPathComponent("\($0)/Versions/Current/Helpers/chrome_crashpad_handler").path) }) else { return nil }
+        return engine.hasPrefix("Electron ") ? .electron : .browser
+    }
+    /// Browsers asked by us and not by VoiceOver: they are let go of when he turns this off.
+    private var asked: Set<pid_t> = [], webs: Set<pid_t> = []
+    func open(_ pid: pid_t, _ web: Web) {
+        let app = AXUIElement.application(pid); webs.insert(pid)
+        guard web == .browser else { app.set("AXManualAccessibility", kCFBooleanTrue); return }
+        guard app.value("AXEnhancedUserInterface") as Bool? != true else { return }
+        app.set("AXEnhancedUserInterface", kCFBooleanTrue); asked.insert(pid)
+    }
+    func close() {
+        for pid in asked { AXUIElement.application(pid).set("AXEnhancedUserInterface", kCFBooleanFalse) }
+        asked = []
+    }
 }
