@@ -22,7 +22,7 @@ struct Names {
 
     static let none = UInt32.max
     /// An entry's flags.
-    static let folder: UInt8 = 1, package: UInt8 = 2, gone: UInt8 = 4, foreign: UInt8 = 8, generated: UInt8 = 16
+    static let folder: UInt8 = 1, package: UInt8 = 2, gone: UInt8 = 4, foreign: UInt8 = 8, opened: UInt8 = 16
 
     /// The saved part: a file mapped privately, and where its columns are.
     private var map: Map?
@@ -71,6 +71,22 @@ struct Names {
         if Int(i) < n { map!.flags[Int(i)] |= flag } else { flags[Int(i) - n] |= flag }
     }
 
+    /// Notes that a file has been opened, for a search to look up when; not kept in the file.
+    mutating func note(opened i: UInt32) { set(i, flag: Self.opened) }
+
+    /// The entry at a path, if it is there.
+    func entry(_ path: String) -> UInt32? {
+        for top in roots() where path.hasPrefix(top.path + "/") {
+            var folder = top.folder, parts = path.utf8.dropFirst(top.path.utf8.count).split(separator: 47)[...]
+            while let part = parts.popFirst(), let entry = find(Array(part), in: folder) {
+                if parts.isEmpty { return entry }
+                guard let next = number(of: entry) else { break }
+                folder = next
+            }
+        }
+        return nil
+    }
+
     /// The name as it is written on the disk.
     func name(_ i: UInt32) -> [UInt8] {
         let n = saved
@@ -86,21 +102,21 @@ struct Names {
 
     /// What stands after the last dot of a name, in small letters, in one number; 0 if there is nothing or more than eight.
     func ending(_ i: UInt32) -> UInt64 {
-        func pack(_ name: UnsafeBufferPointer<UInt8>) -> UInt64 {
-            var out: UInt64 = 0, n = name.count - 1, shift: UInt64 = 0
-            while n > 0, shift <= 64 {
-                let c = name[n]
-                if c == 46 { return out }
-                if shift == 64 { return 0 }
-                out |= UInt64(c >= 65 && c <= 90 ? c + 32 : c) << shift; shift += 8; n -= 1
-            }
-            return 0
-        }
         let n = saved
-        guard Int(i) < n else { return name(i).withUnsafeBufferPointer(pack) }
+        guard Int(i) < n else { return name(i).withUnsafeBufferPointer(Self.ending) }
         let map = map!
-        if map.flags[Int(i)] & Self.foreign != 0, let own = map.foreign(i) { return pack(own) }
-        return pack(UnsafeBufferPointer(start: map.text + Int(map.starts[Int(i)]), count: Int(map.starts[Int(i) + 1] - map.starts[Int(i)]) - 1))
+        if map.flags[Int(i)] & Self.foreign != 0, let own = map.foreign(i) { return Self.ending(own) }
+        return Self.ending(UnsafeBufferPointer(start: map.text + Int(map.starts[Int(i)]), count: Int(map.starts[Int(i) + 1] - map.starts[Int(i)]) - 1))
+    }
+    static func ending(_ name: UnsafeBufferPointer<UInt8>) -> UInt64 {
+        var out: UInt64 = 0, n = name.count - 1, shift: UInt64 = 0
+        while n > 0, shift <= 64 {
+            let c = name[n]
+            if c == 46 { return out }
+            if shift == 64 { return 0 }
+            out |= UInt64(c >= 65 && c <= 90 ? c + 32 : c) << shift; shift += 8; n -= 1
+        }
+        return 0
     }
     static func ending(_ text: String) -> UInt64 { text.utf8.count > 8 ? 0 : text.utf8.reduce(0) { $0 << 8 | UInt64($1) } }
 
@@ -445,13 +461,13 @@ extension Names {
         private mutating func put(_ name: some Collection<UInt8>, to folder: UInt32, flags own: UInt8, time: UInt32) {
             if name.allSatisfy({ $0 < 128 }) {
                 text.append(contentsOf: name)
-                flags.append(own & ~Names.foreign)
+                flags.append(own & ~(Names.foreign | Names.opened))
             } else {
                 foreignEntries.append(UInt32(count))
                 foreignText.append(contentsOf: name)
                 foreignStarts.append(UInt32(foreignText.count))
                 text.append(contentsOf: String(decoding: name, as: UTF8.self).folded.utf8)
-                flags.append(own | Names.foreign)
+                flags.append(own & ~Names.opened | Names.foreign)
             }
             text.append(0)
             starts.append(UInt32(text.count))
@@ -500,4 +516,4 @@ extension Names {
     }
 }
 
-extension Names.Map.Header { static let good: UInt32 = 0x5350_4E34 }  // SPN4
+extension Names.Map.Header { static let good: UInt32 = 0x5350_4E35 }  // SPN5

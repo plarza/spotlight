@@ -59,6 +59,27 @@ translations and examples. An entry without those marks is a title and text.
 file, a folder's together and sorted, mapped into memory. A search looks at every name, 64 bytes at a time, on several
 cores. Names that came since are kept after the file's, and all is written as a new file when enough has changed.
 
+`Rank` scores the match, filename length, folder depth, modification time and local opening history. We fitted the
+weights on searches generated from filenames on one Mac. `Habits` reads the last-opened timestamp macOS stores in
+`com.apple.lastuseddate#PS`. It learns which files, extensions and projects you use. Recent activity fades over a day,
+and familiarity fades over 64 days. The index keeps this history on the Mac in `opened.json`.
+
+A query can mix words from the filename and its folders in either order. At least one word must match the name.
+When no word starts with the query, `files_near` looks for a one-letter insertion, deletion, substitution or adjacent
+swap. The launcher ranks files alongside apps, commands and settings. Content and related results follow name matches.
+If the index is busy or contains over 524,288 entries, the launcher runs the name search in the background.
+
+`Opener` checks Finder's per-file choice and Launch Services preferences for the extension and type. It uses the
+system handler when available. For unclaimed text, a cached app, or source code mistaken for a video stream, it can
+fall back to the plain-text editor. If opening fails, Spotlight reveals the file in Finder.
+`Spotlight --opens <files>` prints the selected app and the system suggestion without launching either.
+
+`files-lab own <folder> <ignored>` builds a separate index for benchmarking. `files-lab replay <folder>` generates
+queries from opened files, including prefixes, folder names and transposed letters. Each target gets a share of the
+weight of its filename family. The first pass hides the target's opening history. The second simulates an open one day
+earlier. These are replay measurements on the fitting machine. They do not measure actual typed queries.
+`python3 Tests/search.py` checks the first row of the built launcher using an isolated catalog.
+
 What the system tells of changes (FSEvents) is a hint of where to look: each path is looked up again. A folder is watched
 before it is read, and a watch is never replaced, only added to, so nothing falls in between. The system's record of past
 events has holes, so it isn't used: at launch the saved index is searched at once and checked against the disk behind it.

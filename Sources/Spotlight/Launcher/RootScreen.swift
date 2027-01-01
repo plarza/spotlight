@@ -96,7 +96,7 @@ final class RootScreen: Screen {
     func later(for raw: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
         let query = raw.trimmed
         let words = Pref.dictionary.value ? [Definitions.intent(query) ?? (Self.isWord(query) ? query : nil)].compactMap { $0 } : []
-        let files = filesWanted(query)
+        let files = filesWanted(Self.name(query))
         let clips = Pref.clipboard.value ? Intents.stripped(query, prefixes: Self.clipPrefixes, suffixes: []) : nil
         let unknown = words.filter { Definitions.known($0) == nil }
         let faces = Pref.emoji.value ? Intents.stripped(query, prefixes: [":", "emoji ", "emojis "], suffixes: [" emoji"]).flatMap(\.nonEmpty) : nil
@@ -115,49 +115,53 @@ final class RootScreen: Screen {
             guard !Task.isCancelled else { return nil }
             clashes = (plan, titles)
         }
-        // Two words or more may be a thing half remembered: what it's about is looked for, after what goes by name.
-        // One word that names nothing here may be what a picture shows.
-        let isWord = !query.contains(" ") && query.count > 2 && query.allSatisfy(\.isLetter) && rank(query).isEmpty
-        let isIdea = Pref.recall.value && (isWord || words.isEmpty && query.count > 5 && query.contains(" ")) && !query.hasPrefix("/") && !query.hasPrefix("~") && clips == nil && faces == nil && SpeechModels.shared[Embedder.model] == .there
+        // Two words or more may be a thing half remembered: what it's about is looked for, after what goes by name. One word may
+        // be what a picture shows, if it is a word: the beginning of one says nothing to the model.
+        let isOne = !query.contains(" ") && Self.isWord(query)
+        let isIdea = Pref.recall.value && (isOne || words.isEmpty && query.count > 5 && query.contains(" ")) && !query.hasPrefix("/") && !query.hasPrefix("~") && clips == nil && faces == nil && SpeechModels.shared[Embedder.model] == .there
         guard isIdea || clashes?.titles.isEmpty == false || !unknown.isEmpty || files != nil || clips != nil || faces != nil else { return nil }
         async let emoji = faces == nil ? nil : EmojiCatalog.search(faces!, limit: 8)
         async let defined: Void = Definitions.look(up: unknown, suggesting: Definitions.intent(query))
         async let found = clips == nil ? nil : ClipboardHistory.shared.search(clips!)
-        var hits: [Item]?
-        if let files {
-            // In the launcher only strong matches, and no apps: they are above.
-            // Asked for files ("file baby driver"): those that say it too.
-            async let said = files.first ? FileIndex.shared.findText(files.text, limit: 8) : []
-            // Those inside Linux machines and on servers after those of this Mac.
-            let far = FileIndex.far, all = await FileIndex.shared.find(files.text, limit: 64, strong: !files.first).filter { files.first || !$0.path.hasSuffix(".app") }
-            func isFar(_ hit: FileIndex.Hit) -> Bool { far.contains { hit.path.hasPrefix($0) } }
-            let named = (all.filter { !isFar($0) } + all.filter(isFar)).prefix(files.limit)
-            let paths = Set(named.map(\.path))
-            hits = named.map { Items.file($0.path, modified: $0.modified) }
-                + (await said).filter { !paths.contains($0.path) }.prefix(max(4, files.limit - named.count)).map { Items.line($0, typed: files.text) }
-        }
+        // Names again only where there was no time for them at once, or to have those on servers and inside Linux machines too.
+        async let named = files == nil ? [] : FileIndex.shared.find(files!.text, limit: files!.isFolder ? Self.most * 16 : Self.most)
+        // What files say, by the very words: of what was asked for, or beside the names where three letters say enough.
+        async let said = files == nil || query.count < 4 ? [] : FileIndex.shared.findText(files!.text, limit: 8)
         _ = await defined
-        let clipped = await found, smiles = await emoji
+        let clipped = await found, smiles = await emoji, hits = await named
         guard !Task.isCancelled else { return nil }
-        func whole(_ related: [Item]) -> [ResultSection] { sections(query, related: related, files: hits.flatMap { $0.isEmpty ? nil : (files!, $0) }, clips: clipped.map { (clips!, $0) }, emoji: smiles.map { (faces!, $0) }) }
-        guard isIdea else { return whole([]) }
-        let first = whole([])
+        func whole(_ lines: [FileIndex.Line], _ related: [Item]) -> [ResultSection] {
+            let paths = Set(hits.map(\.path)), some = lines.filter { !paths.contains($0.path) }.prefix(files?.first == true ? 8 : 3)
+            return sections(query, related: related, files: files == nil ? nil : hits, lines: some.map { Items.line($0, typed: files!.text) }, clips: clipped.map { (clips!, $0) }, emoji: smiles.map { (faces!, $0) })
+        }
+        let first = whole([], [])
         // A sum or an event is an answer already.
-        if first.first?.items.first?.rich != nil { return first }
+        if files?.first != true, first.first?.items.first?.rich != nil { return first }
         partly(first)
+        let lines = await said
+        guard !Task.isCancelled else { return nil }
+        guard isIdea, !isOne || !Pref.dictionary.value || Definitions.known(query).flatMap(\.self) != nil else { return whole(lines, []) }
+        if !lines.isEmpty { partly(whole(lines, [])) }
         guard (try? await Task.sleep(for: .milliseconds(64))) != nil else { return nil }
-        let related = await Everything.find(query, in: isWord ? [.picture, .shot] : Set(Recall.Source.allCases), limit: 4, sure: true, but: Set((hits ?? []).map { String($0.id.dropFirst(5)) }))
-        return Task.isCancelled ? nil : whole(related)
+        let shown = Set(hits.map(\.path) + lines.map(\.path))
+        let related = await Everything.find(query, in: isOne ? [.picture, .shot] : Set(Recall.Source.allCases), limit: 4, sure: true, but: shown)
+        return Task.isCancelled ? nil : whole(lines, related)
     }
+
+    /// How many files are looked at for the first screen, and how many are shown there.
+    private static let most = 16, few = 8
 
     /// Files asked for and definitions go first, and anything found goes before the ways to search elsewhere.
     func isSettled(for raw: String, _ results: [ResultSection]) -> Bool {
         let query = raw.trimmed
         if Pref.dictionary.value, let word = Definitions.intent(query), Definitions.known(word) == nil { return false }
         if Pref.translate.value, let wish = Translator.wish(query) { return Translator.known(wish) != nil }
-        if filesWanted(query)?.first == true { return false }
+        if isPartial { return false }
         return results.lazy.flatMap(\.items).first.map { !$0.id.hasPrefix("fallback:") } ?? false
     }
+
+    /// There was no time for the files' names: they come a moment later, and one of them may be first.
+    private var isPartial = false
 
     /// What the last event read would be at the same time as.
     private var clashes: (plan: Appointment, titles: [String])?
@@ -176,16 +180,23 @@ final class RootScreen: Screen {
     /// The files to look for: asked for ("file readme", first), or for a
     /// plain search that is not a path, a few, shown unless there is an
     /// answer.
-    private func filesWanted(_ query: String) -> (text: String, limit: Int, first: Bool)? {
+    private func filesWanted(_ query: String) -> (text: String, first: Bool, isFolder: Bool)? {
         guard Pref.files.value, FileIndex.shared.isSearchable else { return nil }
         if let files = Intents.stripped(query, prefixes: ["file ", "files ", "find ", "folder "], suffixes: []), !files.isEmpty {
-            return (files, 12, true)
+            return (files, true, query.lowercased().hasPrefix("folder "))
         }
-        guard Pref.filesInLauncher.value, query.count >= 3, !query.hasPrefix("/"), !query.hasPrefix("~") else { return nil }
-        return (query, 5, false)
+        guard Pref.filesInLauncher.value, query.count > 1, !query.hasPrefix("/"), !query.hasPrefix("~") else { return nil }
+        return (query, false, false)
     }
 
-    private func sections(_ query: String, related: [Item] = [], files: ((text: String, limit: Int, first: Bool), [Item])? = nil,
+    /// "open x" and "launch x" mean x.
+    private static func name(_ query: String) -> String {
+        let lower = query.lowercased()
+        return ["open ", "launch ", "start ", "run ", "go to "].first { lower.hasPrefix($0) && lower.count > $0.count }.map { String(query.dropFirst($0.count)) } ?? query
+    }
+
+    /// `files`: the names found a moment later; without them they are looked up now.
+    private func sections(_ query: String, related: [Item] = [], files: [FileIndex.Hit]? = nil, lines: [Item] = [],
                           clips: (String, [ClipboardHistory.Clip])? = nil,
                           emoji: (String, [EmojiCatalog.Emoji])? = nil) -> [ResultSection] {
         guard !query.isEmpty else { return empty() }
@@ -234,40 +245,51 @@ final class RootScreen: Screen {
                 Items.more("Search clipboard for “\(words)”", symbol: "doc.on.clipboard") { .push(ClipboardScreen(query: words)) }]))
         }
 
-        // Everything by name. "open x" and "launch x" mean x.
-        var nameQuery = query
-        for verb in ["open ", "launch ", "start ", "run ", "go to "] where lower.hasPrefix(verb) && lower.count > verb.count {
-            nameQuery = String(query.dropFirst(verb.count))
+        // Everything by name. Asked for files, nothing else is meant; else all that goes by a name is in one list, the likeliest first.
+        let nameQuery = Self.name(query), wanted = filesWanted(nameQuery), isAsked = wanted?.first == true
+        var named: [FileIndex.Hit] = []
+        isPartial = false
+        if let wanted, isAsked || answers.isEmpty {
+            let found = files ?? FileIndex.shared.findNow(wanted.text, limit: wanted.isFolder ? Self.most * 16 : Self.most)
+            isPartial = found == nil
+            named = found ?? []
+            if wanted.isFolder { named = named.filter(\.isDirectory) }
         }
-        let matches = rank(nameQuery)
+        let matches = isAsked ? [] : rank(nameQuery, named)
 
         var sections: [ResultSection] = []
+        if let wanted, isAsked {
+            sections.append(ResultSection(title: "Files", items: named.prefix(12).map { Items.file($0.path, modified: $0.modified) } + [
+                Items.more("Search files for “\(wanted.text)”", symbol: "doc.text.magnifyingglass") { .push(FilesScreen(query: wanted.text)) }]))
+        }
         if !answers.isEmpty { sections.append(ResultSection(title: nil, items: answers)) }
         if !intents.isEmpty { sections.append(ResultSection(title: answers.isEmpty ? nil : "Suggestions", items: intents)) }
         sections.append(ResultSection(title: answers.isEmpty && intents.isEmpty ? nil : "Results", items: matches))
         if Pref.menus.value, query.count > 1, let app = Menus.shared.app { sections.append(ResultSection(title: app.name + " menus", items: Menus.shared.find(query, limit: 4))) }
         sections += extra
+        if !lines.isEmpty { sections.append(ResultSection(title: "Inside files", items: lines)) }
         if !related.isEmpty { sections.append(ResultSection(title: "Related", items: related)) }
-        let fallbacks = self.fallbacks(query, definedWord: definedWord, hasMatches: sections.contains { !$0.items.isEmpty })
+        let fallbacks = self.fallbacks(query, definedWord: definedWord, hasMatches: sections.contains { !$0.items.isEmpty }, hasFiles: isAsked)
         // Only a day: more likely a search, but it can be added.
         if let plan, !plan.isPlain { sections.append(ResultSection(title: "Calendar", items: [Items.appointment(plan, clashes: [])])) }
         sections.append(ResultSection(title: "Use “\(query.count > 30 ? query.prefix(30) + "…" : query)” with…", items: fallbacks))
 
-        // Files, from the index: first when asked for, else before the fallbacks.
-        if let (wanted, hits) = files, wanted.first || answers.isEmpty {
-            let section = ResultSection(title: "Files", items: hits + [
-                Items.more("Search files for “\(wanted.text)”", symbol: "doc.text.magnifyingglass") { .push(FilesScreen(query: wanted.text)) }])
-            sections.insert(section, at: wanted.first ? 0 : sections.count - 1)
-        }
         return sections
     }
 
-    /// Matches by name, best first, at most a screenful and a half.
-    private func rank(_ text: String) -> [Item] {
+    /// Apps, settings, commands and files by name, best first, at most a screenful and a half.
+    private func rank(_ text: String, _ files: [FileIndex.Hit]) -> [Item] {
         let query = Fuzzy.Query(text)
         let memory = LauncherMemory.shared
         let typed = text.trimmed.folded
-        var scored: [(Entry, Double)] = []
+        // What you pick decides between close matches; it never lifts a poor match over an exact one. Below an exact name
+        // the lift closes part of the gap to it, more the more it was picked, so two well-learned matches still keep their
+        // order instead of meeting at the same ceiling.
+        func lifted(_ score: Double, _ id: String) -> Double {
+            let lift = memory.boost(id, typed: typed)
+            return score >= 1 ? score + lift * 0.2 : score + (0.99 - score) * lift / (lift + 0.3)
+        }
+        var scored: [(make: () -> Item, score: Double)] = []
         for entry in all {
             var score = 0.0
             for name in entry.names {
@@ -282,20 +304,28 @@ final class RootScreen: Screen {
                 if alias == typed { score = max(score, 2) } else if alias.hasPrefix(typed) { score = max(score, 1.1) }
             }
             guard score > 0 else { continue }
-            // What you pick decides between close matches; it never lifts a
-            // poor match over an exact one. Below an exact name the lift
-            // closes part of the gap to it, more the more it was picked,
-            // so two well-learned matches still keep their order instead
-            // of meeting at the same ceiling.
-            let lift = memory.boost(entry.id, typed: typed)
-            score = score >= 1 ? score + lift * 0.2 : score + (0.99 - score) * lift / (lift + 0.3)
-            scored.append((entry, score))
+            scored.append((entry.make, lifted(score, entry.id)))
         }
-        scored.sort { $0.1 > $1.1 }
-        return scored.prefix(14).map { $0.0.make() }
+        // Files on the same scale; those picked for this before, too, if they are still there.
+        var paths: [String: (score: Double, modified: Date?)] = [:]
+        for hit in files where !hit.path.hasSuffix(".app") { paths[hit.path] = (Self.score(hit), hit.modified) }
+        if !typed.isEmpty, filesWanted(text) != nil {
+            for path in memory.picked(typed, kind: "file:") where paths[path] == nil && FileManager.default.fileExists(atPath: path) { paths[path] = (0.5, nil) }
+        }
+        let best = paths.map { (path: $0.key, modified: $0.value.modified, score: lifted($0.value.score, "file:" + $0.key)) }.sorted { ($0.score, $1.path) > ($1.score, $0.path) }.prefix(Self.few)
+        for file in best { scored.append(({ Items.file(file.path, modified: file.modified) }, file.score)) }
+        scored.sort { $0.score > $1.score }
+        return scored.prefix(14).map { $0.make() }
     }
 
-    private func fallbacks(_ query: String, definedWord: String?, hasMatches: Bool) -> [Item] {
+    /// Where a file stands among apps and commands: by how its name was found first, then by how likely it is the one meant.
+    private static func score(_ hit: FileIndex.Hit) -> Double {
+        let (least, room) = switch hit.match { case .whole: (0.92, 0.07); case .start: (0.76, 0.14); case .word: (0.64, 0.14); case .within: (0.42, 0.14); case .slip: (0.3, 0.14) }
+        // A file opened now and then is at 0; most are far below.
+        return least + room / (1 + exp(-hit.score / 2))
+    }
+
+    private func fallbacks(_ query: String, definedWord: String?, hasMatches: Bool, hasFiles: Bool) -> [Item] {
         var items: [Item] = []
         let engine = SearchEngine.current
         items.append(Item(id: "fallback:web", title: "Search \(engine.site.name) for “\(query)”", subtitle: "Web",
@@ -308,7 +338,7 @@ final class RootScreen: Screen {
                               actions: [LauncherAction("Show definition", symbol: "character.book.closed") {
                 .push(DefinitionScreen(word: query)) }], learns: false), at: hasMatches ? 1 : 0)
         }
-        if Pref.files.value {
+        if Pref.files.value, !hasFiles {
             items.append(Item(id: "fallback:files", title: "Search files for “\(query)”", subtitle: "Files",
                               icon: .file(Items.Apps.finder), actions: [LauncherAction("Search files", symbol: "doc.text.magnifyingglass") {
                 .push(FilesScreen(query: query)) }], learns: false))
@@ -337,7 +367,7 @@ final class RootScreen: Screen {
         var sections = [ResultSection(title: "Up next", items: Pref.agenda.value ? Upcoming.shared.next.map { [Items.coming($0, isNext: true)] } ?? [] : []), ResultSection(title: "Favourites", items: favorites)]
         if Pref.launcherShowRecent.value {
             let favored = Set(memory.state.favorites)
-            let recent = memory.mostUsed(12).filter { !favored.contains($0) }.compactMap { byID[$0]?.make() }.prefix(6)
+            let recent = memory.mostUsed(.max).lazy.filter { !favored.contains($0) }.compactMap { byID[$0]?.make() }.prefix(6)
             sections.append(ResultSection(title: "Suggestions", items: Array(recent)))
         }
         return sections
@@ -511,7 +541,7 @@ enum Intents {
             var isDirectory: ObjCBool = false
             if fm.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue, !NSWorkspace.shared.isFilePackage(atPath: path) {
                 let typed = path.abbreviatingTilde + "/"
-                item.actions.insert(LauncherAction("Open folder", symbol: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: path)); return .close }, at: 0)
+                item.actions.insert(LauncherAction("Open folder", symbol: "folder") { Opener.open(URL(fileURLWithPath: path)); return .close }, at: 0)
                 item.actions.append(LauncherAction("Go into", symbol: "arrow.right", key: Shortcut(key: UInt16(kVK_Tab), [])) { .query(typed) })
                 item.accessory = "⇥"
             }

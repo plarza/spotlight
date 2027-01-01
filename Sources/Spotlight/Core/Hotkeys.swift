@@ -95,7 +95,8 @@ final class Hotkeys {
     }
 
     private func register(_ name: String) {
-        guard var registration = registrations[name], registration.reference == nil else { return }
+        // A test copy never takes a key from the app in use.
+        guard Store.isInstalled, var registration = registrations[name], registration.reference == nil else { return }
         RegisterEventHotKey(
             UInt32(registration.shortcut.keyCode), registration.shortcut.carbonModifiers,
             EventHotKeyID(signature: signature, id: registration.number),
@@ -150,6 +151,7 @@ enum SystemShortcuts {
 
     /// Hands back anything a previous run was still holding when it died.
     static func recover() {
+        guard Store.isInstalled else { return }
         for id in Pref.store.array(forKey: key) as? [Int] ?? [] {
             _ = CGSSetSymbolicHotKeyEnabled(Int32(id), true)
         }
@@ -169,6 +171,7 @@ enum SystemShortcuts {
     /// Makes the set of switched-off system shortcuts exactly those matching
     /// `shortcuts`.
     static func hold(_ shortcuts: [Shortcut]) {
+        guard Store.isInstalled else { return }
         let wanted = Set(shortcuts)
         var matching: Set<Int32> = []
         if !wanted.isEmpty {

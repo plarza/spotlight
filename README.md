@@ -31,7 +31,7 @@ Type it the way you'd say it and it goes into Calendar. `remind me to call the b
 
 ## Find a file
 
-Search by name or by something written inside the file. Results show the matching line, and new files turn up within seconds of being saved. You can also describe a file: `code that keeps the mac awake`, or `photo of a beach`. Pictures are searchable by what's in them and any text they show.
+Type part of a filename and its folder in either order. Both `lisbon ticket` and `ticket lisbon` find `Lisbon/Ticket.pdf`. Spotlight learns from files you open on this Mac, handles typos, and puts name matches ahead of related pictures. You can also search inside files. Results show the matching line, and new files turn up within seconds of being saved. You can also describe a file: `code that keeps the mac awake`, or `photo of a beach`. Pictures are searchable by what's in them and any text they show.
 
 <p align="center"><img src="docs/files.webp" width="560" alt="Files found for “lease”, by name and by a line inside them"></p>
 

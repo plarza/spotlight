@@ -18,7 +18,8 @@ public final class FilesIndex: Sendable {
     public struct Hit: Sendable {
         public let path: String
         public let isDirectory: Bool
-        public let score: Double
+        /// How likely it is the one meant, beside the others: a logarithm. And how its name was found.
+        public let score: Double, match: Match
         public let modified: Date
     }
 
@@ -34,14 +35,16 @@ public final class FilesIndex: Sendable {
     public struct State: Sendable, Equatable { public var names = Names.off, text = Text.none }
 
     /// Changed on `work` alone, and there under the lock. So `work` may read without it, and all else reads with it.
-    private final class Shared: @unchecked Sendable {
+    final class Shared: @unchecked Sendable {
         let lock = Mutex(())
         var names = Files.Names()
         var text = Files.Text()
+        var habits = Habits()
         var offline: Set<UInt32> = []
 
         func change<T>(_ body: (inout Files.Names) -> T) -> T { lock.withLock { _ in body(&names) } }
-        func read<T>(_ body: (Files.Names, Set<UInt32>) -> T) -> T { lock.withLock { _ in body(names, offline) } }
+        func read<T>(_ body: (Files.Names, Habits, Set<UInt32>) -> T) -> T { lock.withLock { _ in body(names, habits, offline) } }
+        func readNow<T>(_ body: (Files.Names, Habits, Set<UInt32>) -> T) -> T? { lock.withLockIfAvailable { _ in body(names, habits, offline) } }
     }
 
     /// Only touched on `work`.
@@ -66,6 +69,8 @@ public final class FilesIndex: Sendable {
         var hurry = 0.0
         /// The folders searched, as they are for the batch at hand.
         var roots: [(entry: UInt32, folder: UInt32, path: String)] = []
+        /// Files touched since they were last asked when they were opened, and when that was; whether what was learned from it is out of date.
+        var touched: [String] = [], isNew = true, learned = 0
     }
 
     /// How often a folder changes, and what changed in it that wasn't looked at yet. One under a path and "/" is for
@@ -84,7 +89,8 @@ public final class FilesIndex: Sendable {
     private static let share = 1.0 / 128
     private static var now: Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 
-    private let shared = Shared(), watch = Watch()
+    let shared = Shared()
+    private let watch = Watch()
     private let work: DispatchQueue
     private let file: URL
     public let scope: Scope
@@ -97,6 +103,8 @@ public final class FilesIndex: Sendable {
     private let stopping = Atomic(false)
     private let latency: Double
     private let told: @Sendable (State) -> Void
+    /// Folders that aren't on this Mac's disks: what is in them comes last.
+    private let far: @Sendable () -> [String]
     private let reader: Files.Text.Reader
     private let folder: URL
     /// Events told of, and folders read, since the start: for tests.
@@ -106,8 +114,8 @@ public final class FilesIndex: Sendable {
     ///   - latency: how long changes are gathered before this wakes. `refresh` asks for them at once.
     ///   - reader: the text of PDFs and documents, one for each path.
     public init(folder: URL, scope: Scope, quality: QualityOfService = .background, latency: Double = 2,
-                reader: @escaping @Sendable ([String]) -> [String] = { $0.map { _ in "" } }, changed: @escaping @Sendable (String) -> Void = { _ in }, tell: @escaping @Sendable (State) -> Void = { _ in }) {
-        self.changed = changed
+                reader: @escaping @Sendable ([String]) -> [String] = { $0.map { _ in "" } }, changed: @escaping @Sendable (String) -> Void = { _ in }, far: @escaping @Sendable () -> [String] = { [] }, tell: @escaping @Sendable (State) -> Void = { _ in }) {
+        self.changed = changed; self.far = far
         file = folder.appendingPathComponent("names.idx")
         (self.scope, self.quality, self.latency, self.reader, told, self.folder) = (scope, quality, latency, reader, tell, folder)
         // Emptied after each piece of work: what a walk leaves would otherwise stay for as long as the queue does.
@@ -135,14 +143,16 @@ public final class FilesIndex: Sendable {
             guard !watch.running else { return }
             watch.running = true
             unlink(file.path + ".part")
+            let habits = Habits(opens)
+            shared.lock.withLock { _ in shared.habits = habits }
+            // What was read stays read, also when the names have to be listed anew.
+            if let text = Files.Text.open(folder, signature: scope.signature) { shared.lock.withLock { _ in shared.text = text } }
             if let names = Files.Names(file), names.signature == scope.signature {
                 let count = names.count
                 shared.change { $0 = names }
+                learn()
                 tell(Names.ready(count))
-                if let text = Files.Text.open(folder, signature: scope.signature) {
-                    shared.lock.withLock { _ in shared.text = text }
-                    tell(Text.ready(text.count))
-                }
+                if shared.text.count > 0 { tell(Text.ready(shared.text.count)) }
                 listen()
                 // Behind what the folders tell first: a search needn't wait for it.
                 work.async { [self] in if watch.running { check(); settled() } }
@@ -166,6 +176,7 @@ public final class FilesIndex: Sendable {
             deafen()
             if shared.names.changes > 0 { save() }
             saveText()
+            shared.lock.withLock { _ in shared.habits.save(opens); shared.habits = Habits() }
             shared.change { $0 = Files.Names() }
             shared.lock.withLock { _ in shared.text = Files.Text() }
             tell(Names.off)
@@ -199,23 +210,43 @@ public final class FilesIndex: Sendable {
     public var isReading: Bool { work.sync { watch.reading > 0 || shared.text.isDue } }
     public var texts: Int { shared.lock.withLock { _ in shared.text.count } }
 
-    public var count: Int { shared.read { names, _ in names.count } }
+    public var count: Int { shared.read { names, _, _ in names.count } }
+
+    /// Opens what is saved, to be searched and nothing else: for measuring on a copy.
+    public func openSaved() -> Bool {
+        guard let names = Files.Names(file) else { return false }
+        shared.change { $0 = names }
+        shared.lock.withLock { _ in shared.habits = Habits(opens) }
+        learn()
+        return true
+    }
 
     // MARK: Searching
 
-    public func search(_ typed: String, limit: Int = 50, strong: Bool = false, cancelled: @Sendable () -> Bool = { false }) -> [Hit] {
+    public func search(_ typed: String, limit: Int = 50, strong: Bool = false, slips: Bool = false, cancelled: @Sendable () -> Bool = { false }) -> [Hit] {
         // A few more, in case some have gone since the system last told.
-        let found = shared.read { names, offline in
-            names.search(typed, limit: limit + 8, strong: strong, offline: offline, cancelled: cancelled).map { hit in
-                Hit(path: names.path(hit.entry), isDirectory: names.flag(hit.entry) & Files.Names.folder != 0, score: hit.score,
-                    modified: Date(timeIntervalSince1970: Double(names.time(hit.entry)) * 60))
-            }
+        Self.there(shared.read { find(typed, limit + 8, strong, slips, cancelled, $0, $1, $2) }, limit)
+    }
+
+    /// The same without waiting, for the key just pressed; nil where it could take longer than one may: while the index is
+    /// being changed, and for a Mac with very many files. Only what is on this Mac's own disks, as a server may not answer.
+    public func searchNow(_ typed: String, limit: Int = 50, slips: Bool = true) -> [Hit]? {
+        let found = shared.readNow { names, habits, offline in
+            names.total > 1 << 19 ? nil : find(typed, limit + 8, false, slips, { false }, names, habits, offline).filter { $0.score > Double(Rank.far) / 2 }
         }
-        var hits: [Hit] = []
-        for hit in found where hits.count < limit && !cancelled() {
-            var info = stat()
-            if lstat(hit.path, &info) == 0 { hits.append(hit) }
+        return found?.map { Self.there($0, limit) }
+    }
+
+    private func find(_ typed: String, _ limit: Int, _ strong: Bool, _ slips: Bool, _ cancelled: @Sendable () -> Bool, _ names: Files.Names, _ habits: Habits, _ offline: Set<UInt32>) -> [Hit] {
+        names.search(typed, limit: limit, strong: strong, slips: slips, habits: habits, offline: offline, cancelled: cancelled).map { hit in
+            Hit(path: names.path(hit.entry), isDirectory: names.flag(hit.entry) & Files.Names.folder != 0, score: Double(hit.score), match: hit.match,
+                modified: Date(timeIntervalSince1970: Double(names.time(hit.entry)) * 60))
         }
+    }
+
+    private static func there(_ found: [Hit], _ limit: Int) -> [Hit] {
+        var hits: [Hit] = [], info = stat()
+        for hit in found where hits.count < limit && lstat(hit.path, &info) == 0 { hits.append(hit) }
         return hits
     }
 
@@ -232,13 +263,13 @@ public final class FilesIndex: Sendable {
 
     /// Every path in it: for tests, which compare it with the disk.
     public func paths() -> [String] {
-        shared.read { names, _ in (0..<UInt32(names.total)).filter { names.flag($0) & Files.Names.gone == 0 }.map { names.path($0) } }
+        shared.read { names, _, _ in (0..<UInt32(names.total)).filter { names.flag($0) & Files.Names.gone == 0 }.map { names.path($0) } }
     }
 
     /// The files whose names end in one of these, for each lot of endings, with when they changed; not those in folders
     /// made by tools. Goes through all the names, but on a copy, so no search waits for it, and works a folder's path out once.
     public func files(ending lots: [Set<String>]) -> [[(path: String, modified: Date)]] {
-        let roots = scope.folders.map { ($0 as NSString).expandingTildeInPath }, names = shared.read { names, _ in names }
+        let roots = scope.folders.map { ($0 as NSString).expandingTildeInPath }, names = shared.read { names, _, _ in names }
         var wanted: [UInt64: Int] = [:], folders: [UInt32: String?] = [:], out = [[(path: String, modified: Date)]](repeating: [], count: lots.count)
         for (n, lot) in lots.enumerated() { for ending in lot { wanted[Files.Names.ending(ending)] = n } }
         wanted[0] = nil
@@ -260,11 +291,12 @@ public final class FilesIndex: Sendable {
 
     private func walk() {
         tell(Names.building(0))
-        let seen = Mutex<[Walk.File]>([]), roots = scope.folders
+        let seen = Mutex<[Walk.File]>([]), touched = Mutex<[String]>([]), roots = scope.folders, since = shared.habits.since
         // With nothing to search meanwhile, someone may be waiting for it.
         let columns = onThread(shared.names.count == 0 ? .userInitiated : nil) { [self] in
             Walk.all(scope, threads: 4, progress: { count in self.work.async { if case .building = self.watch.state.names { self.tell(Names.building(count)) } } },
-                     cancelled: { self.stopping.load(ordering: .relaxed) }, see: { file in if Files.Text.wants(file, below: roots) { seen.withLock { $0.append(file) } } })
+                     cancelled: { self.stopping.load(ordering: .relaxed) }, touched: { all in touched.withLock { $0 += all } }, since: since,
+                     see: { file in if Files.Text.wants(file, below: roots) { seen.withLock { $0.append(file) } } })
         }
         guard !stopping.load(ordering: .relaxed) else { return }
         do {
@@ -281,6 +313,8 @@ public final class FilesIndex: Sendable {
         }
         let files = seen.withLock { $0 }
         shared.lock.withLock { _ in shared.offline = []; shared.text.reconcile(files) }
+        watch.touched += touched.withLock { $0 }
+        learn()
         tell(Names.ready(shared.names.count))
     }
 
@@ -334,6 +368,8 @@ public final class FilesIndex: Sendable {
                 return (under, gone)
             }
             forget(gone)
+            let since = shared.habits.since
+            for entry in listing.entries where entry.flags & Files.Names.folder == 0 && entry.touched >= since { watch.touched.append(path + "/" + String(decoding: entry.name, as: UTF8.self)) }
             for entry in listing.entries where entry.flags == 0 && entry.size > 0 {
                 touch(Walk.File(path: path + "/" + String(decoding: entry.name, as: UTF8.self), size: Int(entry.size), modified: Int(entry.seconds), stamp: entry.stamp))
             }
@@ -484,6 +520,7 @@ public final class FilesIndex: Sendable {
             return names.add(real, to: folder, flags: flags, time: time)
         }
         if flags == 0 { touch(Walk.File(path: above + "/" + String(decoding: real, as: UTF8.self), size: Int(found.size), modified: Int(found.modified), stamp: Walk.stamp(found))) }
+        if flags & Files.Names.folder == 0, shared.lock.withLock({ _ in shared.habits.opened(path, files_opened(path)) }) { watch.isNew = true }
         // One that was there is read whole only if another may have taken its place.
         if known == nil || whole, let number = shared.names.number(of: entry) { reread(number, above + "/" + String(decoding: real, as: UTF8.self), deep: true) }
     }
@@ -491,6 +528,8 @@ public final class FilesIndex: Sendable {
     /// Saves when enough differs from the file that starting again would take a while.
     private func settled() {
         if watch.unsaved || shared.names.changes > max(1 << 12, shared.names.saved / 16) { save() }
+        ask()
+        if watch.isNew || shared.names.folders.count > watch.learned + watch.learned / 16 { learn() }
         tell(Names.ready(shared.names.count))
         if watch.reading == 0, shared.text.isDue {
             watch.reading = shared.text.fresh.count
@@ -499,6 +538,35 @@ public final class FilesIndex: Sendable {
         } else if watch.reading == 0 {
             tell(Text.ready(shared.text.count))
         }
+    }
+
+    private var opens: URL { folder.appendingPathComponent("opened.json") }
+
+    /// Asks of each file touched since the last time when it was opened.
+    private func ask() {
+        let all = watch.touched, from = Int64(Date().timeIntervalSince1970)
+        guard !all.isEmpty else { return }
+        watch.touched = []
+        let found = Mutex<[(String, Int64)]>([]), stretch = 1 << 9
+        DispatchQueue.concurrentPerform(iterations: (all.count + stretch - 1) / stretch) { n in
+            guard !stopping.load(ordering: .relaxed) else { return }
+            let some = all[n * stretch..<min(all.count, (n + 1) * stretch)].compactMap { path -> (String, Int64)? in let at = files_opened(path); return at > 0 ? (path, at) : nil }
+            if !some.isEmpty { found.withLock { $0 += some } }
+        }
+        guard !stopping.load(ordering: .relaxed) else { return }
+        shared.lock.withLock { _ in
+            for (path, at) in found.withLock({ $0 }) where shared.habits.opened(path, at) { watch.isNew = true }
+            // A minute over, for what was touched while it was asked.
+            shared.habits.asked(until: from - 64)
+            shared.habits.save(opens)
+        }
+    }
+
+    /// Works out anew what the files opened say of the others.
+    private func learn() {
+        let away = far()
+        shared.lock.withLock { _ in shared.habits.learn(&shared.names, far: away) }
+        (watch.isNew, watch.learned) = (false, shared.names.folders.count)
     }
 
     /// Reads some of the files whose text isn't in a segment yet, then lets changes through before the next.
@@ -554,6 +622,7 @@ public final class FilesIndex: Sendable {
             guard let fresh = Files.Names(file) else { throw CocoaError(.fileReadCorruptFile) }
             let offline = Set(shared.names.roots().filter { shared.offline.contains($0.entry) }.map(\.path))
             shared.change { $0 = fresh }
+            learn()
             let away = Set(shared.names.roots().filter { offline.contains($0.path) }.map(\.entry))
             shared.lock.withLock { _ in shared.offline = away }
             watch.unsaved = false

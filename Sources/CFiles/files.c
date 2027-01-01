@@ -6,6 +6,8 @@
 #include <sys/attr.h>
 #include <sys/stat.h>
 #include <sys/vnode.h>
+#include <sys/xattr.h>
+#include <time.h>
 #include <unistd.h>
 
 static const char *take(const char *at, const attribute_set_t *has, files_entry *e, uint32_t *error) {
@@ -17,6 +19,7 @@ static const char *take(const char *at, const attribute_set_t *has, files_entry 
     }
     if (has->commonattr & ATTR_CMN_OBJTYPE) { uint32_t t; memcpy(&t, at, 4); e->type = (uint8_t)t; at += 4; }
     if (has->commonattr & ATTR_CMN_MODTIME) { struct timespec t; memcpy(&t, at, sizeof t); e->modified = t.tv_sec; e->nanoseconds = t.tv_nsec; at += sizeof t; }
+    if (has->commonattr & ATTR_CMN_CHGTIME) { struct timespec t; memcpy(&t, at, sizeof t); e->touched = t.tv_sec; at += sizeof t; }
     if (has->dirattr & ATTR_DIR_MOUNTSTATUS) { uint32_t m; memcpy(&m, at, 4); e->mount = (m & DIR_MNTSTATUS_MNTPOINT) != 0; at += 4; }
     if (has->fileattr & ATTR_FILE_DATALENGTH) { off_t s; memcpy(&s, at, sizeof s); e->size = s; at += sizeof s; }
     return at;
@@ -24,7 +27,7 @@ static const char *take(const char *at, const attribute_set_t *has, files_entry 
 
 static struct attrlist wanted(void) {
     return (struct attrlist){.bitmapcount = ATTR_BIT_MAP_COUNT,
-        .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME,
+        .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME | ATTR_CMN_CHGTIME,
         .dirattr = ATTR_DIR_MOUNTSTATUS, .fileattr = ATTR_FILE_DATALENGTH};
 }
 
@@ -59,6 +62,70 @@ int files_look(const char *path, files_entry *out, char *name) {
     memcpy(name, e.name, e.length); name[e.length] = 0;
     e.name = name; *out = e;
     return 0;
+}
+
+int64_t files_opened(const char *path) {
+    struct timespec t;
+    return getxattr(path, "com.apple.lastuseddate#PS", &t, sizeof t, 0, XATTR_NOFOLLOW) == sizeof t ? t.tv_sec : 0;
+}
+
+static inline bool is_lower(uint8_t c) { return c >= 'a' && c <= 'z'; }
+static inline bool is_upper(uint8_t c) { return c >= 'A' && c <= 'Z'; }
+static inline bool is_digit(uint8_t c) { return c >= '0' && c <= '9'; }
+static inline bool is_plain(uint8_t c) { return is_lower(c) || is_upper(c) || is_digit(c) || c > 127; }
+
+static inline bool starts_here(const uint8_t *name, size_t at) {
+    if (at == 0) return true;
+    uint8_t c = name[at], b = name[at - 1];
+    return is_plain(c) && (!is_plain(b) || (is_upper(c) && is_lower(b)) || (c < 128 && b < 128 && is_digit(c) != is_digit(b)));
+}
+
+bool files_starts(const uint8_t *name, size_t at) { return starts_here(name, at); }
+
+bool files_places(const uint8_t *find, size_t k, uint64_t *has) {
+    memset(has, 0, 256 * sizeof *has);
+    if (k < 2 || k > 62) return false;
+    for (size_t i = 0; i < k; i++) { has[find[i]] |= 1ull << i; if (is_lower(find[i])) has[find[i] - 32] |= 1ull << i; }
+    return true;
+}
+
+int files_near(const uint8_t *name, size_t count, const uint64_t *has, size_t k) {
+    if (count + 1 < k) return -1;
+    uint64_t done = 1ull << (k - 1);
+    // Each word start on its own: what was typed up to bit i is there, without a slip (`none`) and with one (`one`).
+    for (size_t at = 0; at < count; at++) {
+        // One of the first two letters is one of the first two typed, whatever the slip.
+        if (!((has[name[at]] | (at + 1 < count ? has[name[at + 1]] : 0)) & 3) || !starts_here(name, at)) continue;
+        uint64_t none = 0, before = 0, one = 1, begun = 1;  // `one` at the start: the first letter was left out
+        size_t end = at + k + 1 < count ? at + k + 1 : count;
+        for (size_t i = at; i < end; i++) {
+            uint64_t b = has[name[i]], on = ((none << 1) | begun) & b;
+            uint64_t slip = ((one << 1) & b) | (none << 1) | begun | none | (on << 1);
+            if (i > at) slip |= ((before << 2) | (i == at + 1 ? 2 : 0)) & has[name[i - 1]] & (b << 1);
+            if (i == at + 1) slip |= b & 1;  // one too many before the first
+            before = none; none = on; one = slip; begun = 0;
+            if ((none | one) & done) return (int)at;
+        }
+    }
+    return -1;
+}
+
+size_t files_near_find(const uint8_t *text, const uint32_t *starts, size_t from, size_t to, const uint64_t *has, size_t k, uint32_t *out, size_t max, size_t *next) {
+    // One of the first two letters of the word is one of the first two typed: most names have no such place and are passed at a byte each.
+    uint8_t first[256];
+    for (int c = 0; c < 256; c++) first[c] = (has[c] & 3) != 0;
+    size_t found = 0, i = from;
+    for (; i < to && found < max; i++) {
+        size_t start = starts[i], count = starts[i + 1] - start - 1;
+        const uint8_t *name = text + start;
+        if (count + 1 < k) continue;
+        for (size_t at = 0; at < count; at++) {
+            if (!first[name[at]]) continue;
+            if (starts_here(name, at) || (at && starts_here(name, at - 1))) { if (files_near(name, count, has, k) >= 0) out[found++] = (uint32_t)i; break; }
+        }
+    }
+    *next = i;
+    return found;
 }
 
 static inline uint8_t loose(uint8_t c) { return c >= 'a' && c <= 'z' ? 0x20 : 0; }

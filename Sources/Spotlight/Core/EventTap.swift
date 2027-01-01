@@ -59,6 +59,8 @@ nonisolated final class EventTap: @unchecked Sendable {
         _ types: [CGEventType], rawTypes: [UInt32] = [], listenOnly: Bool = false,
         tail: Bool = false, hardware: Bool = false, thread: String? = nil, handler: @escaping Handler
     ) {
+        // Taps get the real keyboard and pointer: never in a test copy.
+        guard Store.isInstalled else { return nil }
         self.handler = handler
         loop = thread.map { RunLoops.named("input: " + $0) } ?? CFRunLoopGetMain()
         var mask: CGEventMask = 0

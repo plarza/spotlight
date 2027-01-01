@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes a test copy of a built Spotlight, with its own bundle ID and data folder, and starts it with the guard that
-# keeps it from ever taking the keyboard or the front: `Lab/quiet.sh <repo> <arguments>`.
+# keeps its windows out of sight and off the keyboard (ends with 76 or 75 if one could be seen or took it): `Lab/quiet.sh <repo> <arguments>`.
 set -e
 repo=$(cd "$1" && pwd); shift
 app=$repo/.build/SpotlightLab.app
@@ -12,7 +12,9 @@ if [ ! -d "$app" ] || [ "$bin" -nt "$app/Contents/MacOS/Spotlight" ]; then
   codesign --force --sign - "$app" 2>/dev/null
   touch "$app/Contents/MacOS/Spotlight"
 fi
-source ~/aza/ui/Gallery/scripts/quiet/quiet.sh
-quiet "$app"
 export SPOTLIGHT_LAB=${SPOTLIGHT_LAB:-~/aza/rebuild/.scratch/spotlight/data}
-DYLD_INSERT_LIBRARIES="$QUIET" exec "$app/Contents/MacOS/Spotlight" "$@"
+. ~/aza/std/Gallery/scripts/quiet/quiet.sh
+# Started through the shared guard and nothing else: no window of it can be seen or take the keyboard.
+trap 'kill "$PID" 2>/dev/null' TERM INT
+quiet_open "$app" -- "$@"
+wait "$PID"

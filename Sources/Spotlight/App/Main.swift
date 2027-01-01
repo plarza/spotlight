@@ -12,6 +12,8 @@ enum Main {
         // search, printed. For checking the search end to end.
         if let index = CommandLine.arguments.firstIndex(of: "--query"), CommandLine.arguments.indices.contains(index + 1) {
             QueryTool.run(Array(CommandLine.arguments[(index + 1)...]))
+            FileIndex.shared.stop()
+            Speech.shared.close(); Embedder.shared.close(); Judge.shared.close()
             exit(0)
         }
         // Reading PDFs and documents, run apart by the app itself.
@@ -100,6 +102,15 @@ enum Main {
             for words in CommandLine.arguments[(index + 2)...] {
                 let at = CACurrentMediaTime(), found = Menus.shared.find(words, limit: 4)
                 print("\(words) [\(String(format: "%.1f", (CACurrentMediaTime() - at) * 1000)) ms]: " + found.map { "\($0.subtitle) ▸ \($0.title) \($0.accessory)" }.joined(separator: " | "))
+            }
+            exit(0)
+        }
+        // `--opens <files>`: the app each opens in, and the one macOS would take.
+        if let index = CommandLine.arguments.firstIndex(of: "--opens") {
+            _ = NSApplication.shared
+            for path in CommandLine.arguments[(index + 1)...] {
+                let url = URL(fileURLWithPath: path)
+                print("\(url.lastPathComponent)\t\(Opener.app(for: url)?.path ?? "none")\t\(NSWorkspace.shared.urlForApplication(toOpen: url)?.path ?? "none")")
             }
             exit(0)
         }
@@ -368,6 +379,8 @@ enum CLI {
         AppCatalog.shared.start()
         wait(upTo: 5) { !AppCatalog.shared.apps.isEmpty }
         if let folder = ProcessInfo.processInfo.environment["SPOTLIGHT_LAB_FILES"], !Store.isInstalled {
+            Pref.store.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            Pref.store.setVolatileDomain(["files.enabled": true, "files.inLauncher": true], forName: UserDefaults.argumentDomain)
             FileIndex.shared.open(Scope(folders: [folder], ignored: Pref.filesIgnored.value), in: Store.folder("Files"))
             wait(upTo: 60) { if case .ready = FileIndex.shared.state, case .ready = FileIndex.shared.contents { true } else { false } }
         }

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spotlight 2.15 · File search replay</title>
+<style>
+body{margin:0 auto;max-width:48rem;font:16px/1.5 var(--font-sans,system-ui);color:var(--foreground,CanvasText);color-scheme:light dark}
+p{margin:8px 0}small,footer{font-size:0.875rem;opacity:.8}
+section{padding:16px 0;border-bottom:1px solid var(--border,GrayText)}
+.row{display:grid;grid-template-columns:6em 1fr 4em;align-items:center;gap:8px;font-size:.875rem;margin:8px 0;font-variant-numeric:tabular-nums}
+.track{background:var(--secondary,#8882);border-radius:4px;overflow:hidden}
+i{display:block;height:16px;background:var(--chart-2,#108976);width:var(--value);border-radius:4px}
+.old i{background:var(--muted-foreground,#888)}
+output{text-align:right;font-weight:600}
+footer{padding-top:16px}
+</style>
+<main>
+<strong>How often the intended file came first</strong>
+<p>Spotlight 2.14.1 and 2.15.0 searched the same local index. Each query had a known target.</p>
+<div id="chart"></div>
+<footer>Queries were generated from filenames and folders on one Mac, with similar filenames grouped for weighting. The repeat search simulates opening the file a day earlier. These figures measure file ranking on the machine used for fitting. They exclude apps, commands and semantic results.</footer>
+</main>
+<script>
+for(const [label,old,now,five] of [
+  ['1,474 searches without a prior open',37.8,61.1,82.5],
+  ['The same searches after a simulated open',37.8,88.4,98.4],
+  ['91 typo searches without a prior open',0,60.4,86.0]
+]){
+  const section=document.createElement('section')
+  section.innerHTML='<b>'+label+'</b>'
+  for(const [name,value] of [['2.14.1',old],['2.15.0',now]]){
+    section.innerHTML+='<div class="row '+(name==='2.14.1'?'old':'')+'"><span>'+name+'</span><div class="track"><i style="--value:'+value+'%"></i></div><output>'+value.toFixed(1)+'%</output></div>'
+  }
+  section.innerHTML+='<small>In the first five results with 2.15.0 · '+five.toFixed(1)+'%</small>'
+  document.querySelector('#chart').append(section)
+}
+</script>
+</html>

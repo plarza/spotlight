@@ -86,6 +86,9 @@ import Observation
         return min(1, log2(1 + Double(usage.count)) / 6) * (0.4 + 0.6 * recency)
     }
 
+    /// What was picked for exactly this search before, of one kind, without the kind.
+    func picked(_ typed: String, kind: String) -> [String] { state.usage.compactMap { $0.value.words[typed] != nil && $0.key.hasPrefix(kind) ? String($0.key.dropFirst(kind.count)) : nil } }
+
     func hasLearned(_ id: String) -> Bool { state.usage[id] != nil }
 
     func forget(_ id: String) {

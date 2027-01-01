@@ -153,7 +153,9 @@ final class FilesScreen: Screen {
                 let what = "\((FileIndex.shared.state.count ?? 0).formatted()) files"
                 return [ResultSection(title: nil, items: [status ?? Items.note(what, symbol: "doc.text.magnifyingglass")])]
             }
-            return shown.isEmpty ? [Items.searching] : shown
+            // The names with the key itself; what the files say, and what they're about, a moment later.
+            let names = FileIndex.shared.findNow(query, limit: filter == nil ? 60 : 400).map { sections($0, [], query, filter) } ?? []
+            return names.contains { $0.title == "Names" } ? names : shown.isEmpty ? [Items.searching] : shown
         }
     }
 
@@ -167,18 +169,13 @@ final class FilesScreen: Screen {
 
     func later(for query: String, filter: String?, partly: @escaping ([ResultSection]) -> Void) async -> [ResultSection]? {
         guard !query.trimmed.isEmpty, FileIndex.shared.state.count != nil else { return nil }
-        // By name and by what they say, at once. The names show first if reading the files takes longer.
         let reading = Task { filter == "Folders" ? [] : await FileIndex.shared.findText(query, limit: filter == nil ? 40 : 200) }
         let nearby = Task { filter == "Folders" || !Pref.recall.value ? [] : await Recall.shared.find(query, in: [.file, .code, .picture], limit: 64, least: Everything.sure - 0.02) }
         let named = await FileIndex.shared.find(query, limit: filter == nil ? 60 : 400)
-        let sooner = Task {
-            guard (try? await Task.sleep(for: .milliseconds(16))) != nil, !Task.isCancelled else { return }
-            // Without a name, what the files say comes first: that is waited for.
-            let names = sections(named, [], query, filter)
-            if names.contains(where: { $0.title == "Names" }) { partly(names) }
-        }
+        // Without a name, what the files say comes first: that is waited for.
+        let names = sections(named, [], query, filter)
+        if names.contains(where: { $0.title == "Names" }) { partly(names) }
         let (said, near) = await withTaskCancellationHandler { (await reading.value, await nearby.value) } onCancel: { reading.cancel(); nearby.cancel() }
-        sooner.cancel()
         guard !Task.isCancelled else { return nil }
         shown = sections(named, said, query, filter, near)
         return shown
@@ -453,7 +450,7 @@ final class AppsScreen: Screen {
         let sorted = apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         guard filter == nil else { return [ResultSection(title: nil, items: sorted.map(Items.app))] }
         let byID = Dictionary(apps.map { ($0.id, $0) }) { first, _ in first }
-        let recent = memory.mostUsed(40).compactMap { byID[$0] }.prefix(7)
+        let recent = memory.mostUsed(.max).lazy.compactMap { byID[$0] }.prefix(7)
         return [ResultSection(title: nil, items: recent.map(Items.app)), ResultSection(title: nil, items: sorted.map(Items.app))]
     }
 }

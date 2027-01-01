@@ -59,7 +59,7 @@ final class RewindScreen: Screen {
         let details = [visit.app, Items.when(visit.end), stayed >= 60 ? Duration.seconds(stayed).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 1)) : ""].filter { !$0.isEmpty }
         var actions: [LauncherAction] = []
         if let url {
-            actions.append(LauncherAction(url.isFileURL ? "Open file" : "Open page", symbol: "arrow.up.forward") { NSWorkspace.shared.open(url); return .close })
+            actions.append(LauncherAction(url.isFileURL ? "Open file" : "Open page", symbol: "arrow.up.forward") { if url.isFileURL { Opener.open(url) } else { NSWorkspace.shared.open(url) }; return .close })
             actions.append(LauncherAction(url.isFileURL ? "Copy path" : "Copy link", symbol: "link", key: .command(kVK_ANSI_C, .shift)) { Paste.copy(url.isFileURL ? url.path : url.absoluteString); return .close })
         } else { actions.append(LauncherAction("Open \(visit.app)", symbol: "arrow.up.forward.app") { AppCatalog.open(visit.path); return .close }) }
         actions += [

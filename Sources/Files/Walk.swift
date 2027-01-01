@@ -53,6 +53,8 @@ public struct Scope: Sendable, Equatable {
     /// folder of one's own scripts, so by name alone it isn't enough: git must leave it out, or its contents tell.
     func isMade(_ name: String, in parent: String) -> Bool {
         if Self.made.contains(name) { return true }
+        // Nix's packages: a million and more files nobody wrote.
+        if name == "store", parent.hasSuffix("/nix") { return true }
         let path = parent + "/" + name
         if Self.marks.contains(where: { access(path + "/" + $0, F_OK) == 0 }) { return true }
         guard ["build", "target", "out", "dist", "coverage"].contains(name.lowercased()) || ["build-", "build_", "build.", "cmake-build", "target-"].contains(where: name.lowercased().hasPrefix) else { return false }
@@ -89,7 +91,7 @@ public struct Scope: Sendable, Equatable {
 
 /// One folder's entries, read from the disk and sorted by name.
 struct Listing {
-    struct Entry { let name: [UInt8]; let flags: UInt8; let time: UInt32; let seconds: Int64; let size: Int64; let stamp: UInt32 }
+    struct Entry { let name: [UInt8]; let flags: UInt8; let time: UInt32; let seconds: Int64; let size: Int64; let stamp: UInt32; let touched: Int64 }
     var entries: [Entry] = []
 
     init() {}
@@ -107,7 +109,7 @@ struct Listing {
                 for entry in found[..<Int(count)] {
                     let name = UnsafeBufferPointer(start: UnsafeRawPointer(entry.name!).assumingMemoryBound(to: UInt8.self), count: Int(entry.length))
                     guard let own = Self.flags(name, entry.type, path, scope) else { continue }
-                    entries.append(Entry(name: Array(name), flags: own, time: UInt32(clamping: max(0, entry.modified / 60)), seconds: entry.modified, size: entry.size, stamp: Walk.stamp(entry)))
+                    entries.append(Entry(name: Array(name), flags: own, time: UInt32(clamping: max(0, entry.modified / 60)), seconds: entry.modified, size: entry.size, stamp: Walk.stamp(entry), touched: entry.touched))
                 }
             }
         }
@@ -142,7 +144,8 @@ enum Walk {
 
     /// `see` is told of every file, by any of the threads.
     static func all(_ scope: Scope, threads: Int, progress: @escaping @Sendable (Int) -> Void,
-                    cancelled: @escaping @Sendable () -> Bool, see: @escaping @Sendable (File) -> Void) -> Names.Columns {
+                    cancelled: @escaping @Sendable () -> Bool, touched: @escaping @Sendable ([String]) -> Void = { _ in }, since: Int64 = 0,
+                    see: @escaping @Sendable (File) -> Void) -> Names.Columns {
         struct State { var columns = Names.Columns(); var queue: [(UInt32, String)] = []; var busy = 0; var told = 0 }
         let state = Mutex(State()), more = Condition()
         state.withLock { state in
@@ -176,6 +179,8 @@ enum Walk {
                     for entry in listing where entry.flags & (Names.folder | Names.package) == 0 && entry.size > 0 {
                         see(File(path: path + "/" + String(decoding: entry.name, as: UTF8.self), size: Int(entry.size), modified: Int(entry.seconds), stamp: entry.stamp))
                     }
+                    let new = listing.filter { $0.flags & Names.folder == 0 && $0.touched >= since }.map { path + "/" + String(decoding: $0.name, as: UTF8.self) }
+                    if !new.isEmpty { touched(new) }
                     let count = state.withLock { state -> Int? in
                         state.columns.open(number)
                         let look = state.columns.look(number)

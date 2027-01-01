@@ -65,7 +65,7 @@ import PDFKit
     func open(_ scope: Scope, in folder: URL) {
         self.scope = scope
         state = .building(0)
-        let index = FilesIndex(folder: folder, scope: scope, reader: Documents.read, changed: { path in Task { @MainActor in RecallFeature.shared.changed(path) } }) { state in
+        let index = FilesIndex(folder: folder, scope: scope, reader: Documents.read, changed: { path in Task { @MainActor in RecallFeature.shared.changed(path) } }, far: { FileIndex.far }) { state in
             Task { @MainActor in FileIndex.shared.told(state, of: scope) }
         }
         self.index = index
@@ -106,11 +106,14 @@ import PDFKit
     /// Changes still being gathered are asked for as the launcher opens, so what was just saved is found.
     func opening() { index?.refresh() }
 
-    /// By name, off the main thread. Several words narrow it down: the last is in the name, the others in the path.
-    /// `strong`: only names that start with the text or have a word that does.
+    /// By name, off the main thread. Several words narrow it down: each is in the name or in its folders'.
+    /// `strong`: only names with a word that starts with the text.
     @concurrent nonisolated func find(_ text: String, limit: Int, strong: Bool = false) async -> [Hit] {
-        await index?.search(text, limit: limit, strong: strong) { Task.isCancelled } ?? []
+        await index?.search(text, limit: limit, strong: strong, slips: !strong) { Task.isCancelled } ?? []
     }
+
+    /// The same for the key just pressed, in less than a frame; nil when it can't be: then `find` has it a moment later.
+    func findNow(_ text: String, limit: Int) -> [Hit]? { index?.searchNow(text, limit: limit) }
 
     @concurrent nonisolated func paths(_ endings: [Set<String>]) async -> [[(path: String, modified: Date)]] { await index?.files(ending: endings) ?? endings.map { _ in [] } }
 

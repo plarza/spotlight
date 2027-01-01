@@ -53,7 +53,7 @@ nonisolated enum Fuzzy {
 
     static func score(_ query: Query, _ name: Name) -> Double {
         let q = query.folded, n = name.folded
-        guard !q.isEmpty, q.count <= n.count else { return 0 }
+        guard !q.isEmpty, q.count <= n.count + 1 else { return 0 }
         if q == n { return 1 }
         if n.starts(with: q) { return 0.92 - 0.1 * Double(n.count - q.count) / Double(n.count) }
         // At the start of a word.
@@ -70,6 +70,7 @@ nonisolated enum Fuzzy {
         }
         // In order, with gaps: only for a query long enough to mean it.
         guard q.count >= 4 else { return 0 }
+        for start in name.wordStarts where isNear(q, n[start...]) { return start == 0 ? 0.58 : 0.5 }
         return scattered(q, name)
     }
 
@@ -102,6 +103,18 @@ nonisolated enum Fuzzy {
             wi += 1
         }
         return qi == q.count
+    }
+
+    /// Whether text starts with what was typed but for one slip: a letter wrong, missing, too many, or two swapped ("sptoify").
+    private static func isNear(_ q: [UInt16], _ n: ArraySlice<UInt16>) -> Bool {
+        let first = n.startIndex
+        var same = 0
+        while same < q.count, same < n.count, q[same] == n[first + same] { same += 1 }
+        // The first letter is rarely the wrong one.
+        guard same > 0, same < q.count else { return same == q.count }
+        func rest(_ i: Int, _ j: Int) -> Bool { q.count - i <= n.count - j && (i..<q.count).allSatisfy { q[$0] == n[first + j + $0 - i] } }
+        return rest(same + 1, same + 1) || rest(same, same + 1) || rest(same + 1, same)
+            || same + 1 < q.count && same + 1 < n.count && q[same] == n[first + same + 1] && q[same + 1] == n[first + same] && rest(same + 2, same + 2)
     }
 
     private static func scattered(_ q: [UInt16], _ name: Name) -> Double {

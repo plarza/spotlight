@@ -22,6 +22,8 @@ enum Check {
         actions()
         returning()
         icons()
+        opening()
+        typos()
         print(failed == 0 ? "PASS" : "FAILED: \(failed)")
         return failed == 0 ? 0 : 1
     }
@@ -100,6 +102,35 @@ enum Check {
         expect("A first row that is certain runs at once", ran == ["soon ab"], "\(ran)")
         ran = pressed(after: 0) { $0.search() }
         expect("Searched again meanwhile: the same", ran == ["late ab"], "\(ran)")
+    }
+
+    // MARK: Opening
+
+    /// Which app a file opens in: the one chosen, for its ending if not for its kind, and for text nobody chose an app for, the text's.
+    private static func opening() {
+        let folder = folder("opening"), edit = "com.apple.TextEdit", look = "com.apple.Preview"
+        func made(_ name: String, _ data: Data) -> URL { let url = folder.appendingPathComponent(name); try! data.write(to: url); return url }
+        func opens(_ url: URL, _ choices: [[String: Any]]) -> String? { Opener.app(for: url, Opener.Choices(choices)).flatMap { Bundle(url: $0)?.bundleIdentifier } }
+        let text: [String: Any] = ["LSHandlerContentType": "public.plain-text", "LSHandlerRoleAll": edit]
+        for name in ["tides.lock", "tides.ts", ".env", "tides", "tides.conf"] {
+            let got = opens(made(name, Data("let tide = 1\n".utf8)), [text])
+            expect("\(name) is text and opens where text does", got == edit, got ?? "nowhere")
+        }
+        let cut = made("cut.lock", Data(repeating: 97, count: 4095) + Data("é and on".utf8))
+        expect("A letter cut in two where reading stops is no matter", opens(cut, [text]) == edit)
+        expect("What is no text and nobody opens, opens nowhere", opens(made("tides.zzqx", Data([0, 1, 2, 3])), [text]) == nil)
+        let image = made("tides.png", Data([0x89, 0x50, 0x4E, 0x47, 0]))
+        expect("A kind with an app chosen", opens(image, [text, ["LSHandlerContentType": "public.png", "LSHandlerRoleAll": edit]]) == edit)
+        expect("An ending with an app chosen", opens(made("tides.zzqy", Data("x".utf8)), [text, ["LSHandlerContentTag": "zzqy", "LSHandlerContentTagClass": "public.filename-extension", "LSHandlerRoleAll": look]]) == look)
+        expect("An app chosen that is gone is no choice", opens(image, [["LSHandlerContentType": "public.png", "LSHandlerRoleAll": "example.gone"]]) != nil)
+        expect("A folder opens in Finder", opens(folder, [text]) == "com.apple.finder")
+    }
+
+    private static func typos() {
+        for (typed, name) in [("sptoify", "Spotify"), ("calcluator", "Calculator"), ("calulator", "Calculator"), ("teh terminal", "The Terminal"), ("finderr", "Finder"), ("studoi", "Visual Studio Code")] {
+            expect("“\(typed)” finds \(name)", Fuzzy.score(typed, name) >= 0.5, "\(Fuzzy.score(typed, name))")
+        }
+        expect("A slip counts for less than the letters themselves", Fuzzy.score("calx", "Calculator") < Fuzzy.score("calc", "Calculator") && Fuzzy.score("obq", "OBS") == 0)
     }
 
     // MARK: Icons

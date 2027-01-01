@@ -73,6 +73,39 @@ case "text":
         emit(["q": query, "ms": ms, "hits": hits.map { [$0.path, $0.line] }])
     }
     index.stop()
+case "own":
+    // own <index> <ignored>: lists this Mac's own files into a folder given, for `replay` and `find`. Only reads, and not what they say.
+    let w = Date(), index = FilesIndex(folder: URL(fileURLWithPath: arguments[1]), scope: Scope(folders: ["~", "/Applications"], ignored: arguments[2].split(separator: ",").map(String.init)), quality: .userInitiated,
+                                       tell: { if case .ready = $0.names, ready.at == nil { ready.at = Date() } })
+    index.start()
+    while index.count == 0 || ready.at == nil { usleep(1 << 14) }
+    print("\(index.count) names in \(String(format: "%.2f", ready.at!.timeIntervalSince(w))) s"); usleep(1 << 23)
+    index.stop()
+case "replay":
+    // replay <index>: how high the files opened on this Mac come when they are searched for, in a copy of its own index
+    // (`names.idx` and `opened.json`, which are only read). Says nothing of which files they are, unless asked with "aloud".
+    let index = FilesIndex(folder: URL(fileURLWithPath: arguments[1]), scope: Scope(folders: [], ignored: []))
+    guard index.openSaved() else { print("no index there"); exit(1) }
+    for again in [false, true] {
+        let all = index.replay(again: again)
+        for slips in [false, true] {
+            let some = all.filter { $0.hasSlip == slips }, weight = some.reduce(0) { $0 + $1.weight }, ms = some.map(\.ms).sorted()
+            guard !some.isEmpty else { continue }
+            func part(_ good: (Int) -> Bool) -> String { String(format: "%.1f%%", 100 * some.reduce(0) { $0 + (good($1.place) ? $1.weight : 0) } / weight) }
+            print("\(again ? "opened before" : "never opened before"), \(slips ? "with a slip" : "as it is written"): \(some.count) searches, first \(part { $0 == 1 }), in five \(part { (1...5).contains($0) }), not in 64 \(part { $0 == 0 }), \(String(format: "%.2f ms, 95th %.2f", ms[ms.count / 2], ms[ms.count * 95 / 100]))")
+        }
+        if arguments.last == "aloud", !again { for one in all where one.place != 1 { print("  ", one.place, one.typed, "→", one.path) } }
+    }
+case "find":
+    // find <index> <words> …: what is found in a copy of an index, and how long it takes.
+    let index = FilesIndex(folder: URL(fileURLWithPath: arguments[1]), scope: Scope(folders: [], ignored: []))
+    guard index.openSaved() else { print("no index there"); exit(1) }
+    for query in arguments.dropFirst(2) {
+        var hits: [FilesIndex.Hit] = [], ms: [Double] = []
+        for _ in 0..<32 { ms.append(time { hits = index.searchNow(query, limit: 8) ?? [] }) }
+        print("» \(query)  \(String(format: "%.2f ms", ms.sorted()[16]))")
+        for hit in hits { print(String(format: "   %6.2f %@ %@", hit.score, "\(hit.match)", hit.path)) }
+    }
 case "serve":
     // Commands on the standard input, for tests: search, count, heard, settle, usage, stop.
     let index = open(arguments[1], arguments[2], latency: arguments.count > 3 ? Double(arguments[3])! : 0.1)
@@ -81,6 +114,7 @@ case "serve":
         let word = line.split(separator: " ", maxSplits: 1).map(String.init)
         switch word[0] {
         case "search": emit(["hits": index.search(word[1], limit: 1000).map(\.path)])
+        case "now": emit(["hits": (index.searchNow(word[1], limit: 16) ?? []).map(\.path)])
         case "dump": try! index.paths().joined(separator: "\0").write(toFile: word[1], atomically: true, encoding: .utf8); emit(["count": index.count])
         case "lines": emit(["lines": index.lines(word[1], limit: 1000).map(\.path)])
         case "count": emit(["count": index.count])

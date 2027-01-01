@@ -64,6 +64,24 @@ u = i.ask('usage')['cpu']; [write(f'{t}/works/drift {n}.o') for n in range(10000
 i.ask('settle'); time.sleep(.3); i.ask('settle'); want = {f'shoal {n}.txt' for n in range(80)} | {'shoal one.txt', 'shoal two.txt', 'shoal last.txt'}
 say('Nothing is missed', i.until('shoal', want), len(i.names('shoal') ^ want)); i.stop()
 
+# What comes first: what was opened, its kind and project before others; words in any order; one slip. Nix's store isn't looked into.
+t = fresh(base + '/first'); NS = 'com.apple.lastuseddate#PS'
+def opened(p, days): sh('xattr', '-wx', NS, int(time.time() - days * 86400).to_bytes(8, 'little').hex() + '00' * 8, p)
+for n in range(40): write(f'{t}/works/engine/src/deep/harbour {n}.c')
+write(t + '/Papers/harbour lease.pdf'); write(t + '/Papers/harbour map.pdf'); write(t + '/works/engine/build/harbour.o'); write(t + '/nix/store/abc-harbour/harbour.nix'); write(t + '/Trips/lisbon/ticket.pdf')
+opened(t + '/Papers/harbour map.pdf', 2)
+i = Index(t, fresh(base + '/first-index')); i.ask('settle'); now = lambda q: [os.path.basename(p) for p in i.ask('now ' + q)['hits']]
+say('The file opened before comes first, the next of its kind second', now('harbour')[:2] == ['harbour map.pdf', 'harbour lease.pdf'], now('harbour'))
+say('Nix\'s store is not looked into', i.names('harbour.nix') == set(), i.names('harbour.nix'))
+opened(t + '/Papers/harbour lease.pdf', 0); at = time.time()
+while now('harbour')[0] != 'harbour lease.pdf' and time.time() - at < 8: i.ask('settle'); time.sleep(.05)
+say('Opened just now: first from then on', now('harbour')[0] == 'harbour lease.pdf', now('harbour'))
+i.stop(); i = Index(t, base + '/first-index'); say('And after starting again', now('harbour')[:2] == ['harbour lease.pdf', 'harbour map.pdf'], now('harbour'))
+say('The folder before or after the name', now('lisbon ticket')[:1] == now('ticket lisbon')[:1] == ['ticket.pdf'], now('ticket lisbon'))
+slips = ['habrour', 'harbuor', 'harbor lease', 'harrbour lease', 'harvour lease']
+say('One slip', all(now(q)[:1] in (['harbour lease.pdf'], ['harbour map.pdf']) for q in slips), [now(q)[:1] for q in slips])
+say('The very letters come before a slip', now('tick') == ['ticket.pdf'], now('tick')); i.stop()
+
 # A disk that is taken away, changed elsewhere, and brought back.
 image, here, away = scratch + '/small.sparseimage', base + '-small', base + '-away'
 for m in (here, away): sh('hdiutil', 'detach', '-force', m)
@@ -111,3 +129,4 @@ u = i.ask('usage'); time.sleep(8); v = i.ask('usage')
 print(f"8 s with nothing changing: {(v['cpu'] - u['cpu']) * 1000:.2f} ms of CPU, {v['wakes'] - u['wakes']} wakes, {v['writtenMB'] - u['writtenMB']:.3f} MB written; {v['footprintMB']:.1f} MB")
 say('No work while idle (asking costs a wake or two)', v['cpu'] - u['cpu'] < .002 and v['wakes'] - u['wakes'] <= 4)
 i.stop(); shutil.rmtree(os.path.dirname(base), ignore_errors=True); print('PASS' if not bad else f'FAILED: {bad}')
+sys.exit(bool(bad))

@@ -402,7 +402,7 @@ enum Items {
         let memory = LauncherMemory.shared
         let id = "file:" + path
         var actions = [
-            LauncherAction("Open", symbol: "arrow.up.forward.square") { NSWorkspace.shared.open(url); return .close },
+            LauncherAction("Open", symbol: "arrow.up.forward.square") { Opener.open(url); return .close },
             LauncherAction("Show in Finder", symbol: "folder", key: .command(kVK_Return)) {
                 NSWorkspace.shared.activateFileViewerSelecting([url]); return .close },
             openWith(url),
@@ -433,7 +433,7 @@ enum Items {
         var details = [url.deletingLastPathComponent().path.abbreviatingTilde]
         if let modified { details.append(when(modified)) }
         var item = Item(id: id, title: url.lastPathComponent, subtitle: details.joined(separator: " · "), icon: picture(path), actions: actions,
-                        learns: false, preview: .file(url))
+                        preview: .file(url))
         item.drag = .files([url])
         return item
     }
@@ -446,11 +446,11 @@ enum Items {
     private static func openWith(_ url: URL) -> LauncherAction {
         var action = LauncherAction("Open with", symbol: "square.grid.2x2") { .stay }
         action.inside = {
-            let space = NSWorkspace.shared, usual = space.urlForApplication(toOpen: url), apps = [usual].compactMap(\.self) + space.urlsForApplications(toOpen: url).filter { $0 != usual }
+            let space = NSWorkspace.shared, usual = Opener.app(for: url), apps = [usual].compactMap(\.self) + space.urlsForApplications(toOpen: url).filter { $0 != usual }
             var seen: Set<String> = []
             return apps.filter { FileManager.default.isExecutableFile(atPath: $0.path) && seen.insert($0.lastPathComponent).inserted }.prefix(16).map { app in
                 var one = LauncherAction(FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: ""), symbol: "app") {
-                    space.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()); return .close
+                    Opener.open(url, in: app); return .close
                 }
                 let icon = space.icon(forFile: app.path)
                 icon.size = NSSize(width: 16, height: 16)
