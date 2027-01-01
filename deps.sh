@@ -1,5 +1,5 @@
 #!/bin/sh
-# Puts what deps.lock names into .deps/ (ignored): the speech engine, built, and AzaUI, from the copy beside this one or from GitHub.
+# Puts what deps.lock names into .deps/ (ignored): the speech engine, built, and AzaUI, from the copy beside this one or from the forge.
 # Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
@@ -40,5 +40,5 @@ rev=$(sed -n 's/^ui //p' deps.lock)
 rm -rf .deps/ui; mkdir -p .deps/ui
 ui=${AZA_UI:-$HOME/aza/std}
 if git -C "$ui" cat-file -e "$rev" 2>/dev/null; then git -C "$ui" archive "$rev" | tar -xm -C .deps/ui
-else curl -fsSL "https://github.com/plarza/std/archive/$rev.tar.gz" | tar -xzm --strip-components 1 -C .deps/ui; fi
+else rm -rf .deps/ui.git; git clone -q --bare https://git.aza.network/aza/std .deps/ui.git; git -C .deps/ui.git archive "$rev" | tar -xm -C .deps/ui; rm -rf .deps/ui.git; fi
 echo "$rev" > .deps/ui/.rev
