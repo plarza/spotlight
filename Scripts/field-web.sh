@@ -9,7 +9,7 @@ Can you sent me the file? Thanks fro the lift yesterday.
 
 Everything here is fine as it is.</textarea>
 P
-set +eu; . ~/aza/ui/Gallery/scripts/quiet/quiet.sh
+set +eu; . ~/aza/std/Gallery/scripts/quiet/quiet.sh
 trap 'kill $CHROME; wait $CHROME; rm -rf "$work"' EXIT 2>/dev/null
 quiet_open "$chrome" -- --user-data-dir="$work/data" --no-first-run --no-default-browser-check --use-mock-keychain --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion "file://$work/page.html" 2>/dev/null
 CHROME=$PID; sleep 3

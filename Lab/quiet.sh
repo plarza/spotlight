@@ -12,7 +12,7 @@ if [ ! -d "$app" ] || [ "$bin" -nt "$app/Contents/MacOS/Spotlight" ]; then
   codesign --force --sign - "$app" 2>/dev/null
   touch "$app/Contents/MacOS/Spotlight"
 fi
-source ~/aza/ui/Gallery/scripts/quiet/quiet.sh
+source ~/aza/std/Gallery/scripts/quiet/quiet.sh
 quiet "$app"
 export SPOTLIGHT_LAB=${SPOTLIGHT_LAB:-~/aza/rebuild/.scratch/spotlight/data}
 DYLD_INSERT_LIBRARIES="$QUIET" exec "$app/Contents/MacOS/Spotlight" "$@"
