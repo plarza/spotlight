@@ -3,7 +3,7 @@
 # Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
-[ "${1:-}" != latest ] || { echo "ui $(git -C ~/aza/ui rev-parse rebuild)"; grep -v '^ui ' deps.lock; } > .deps/lock.new
+[ "${1:-}" != latest ] || { echo "ui $(git -C ~/aza/std rev-parse main)"; grep -v '^ui ' deps.lock; } > .deps/lock.new
 [ "${1:-}" != latest ] || mv .deps/lock.new deps.lock
 # The speech engine, built once at its commit into one library: C++, on the graphics chip.
 speech=$(sed -n 's/^transcribe //p' deps.lock)
@@ -38,7 +38,7 @@ fi
 rev=$(sed -n 's/^ui //p' deps.lock)
 [ "$(cat .deps/ui/.rev 2>/dev/null || true)" != "$rev" ] || exit 0
 rm -rf .deps/ui; mkdir -p .deps/ui
-ui=${AZA_UI:-$HOME/aza/ui}
+ui=${AZA_UI:-$HOME/aza/std}
 if git -C "$ui" cat-file -e "$rev" 2>/dev/null; then git -C "$ui" archive "$rev" | tar -xm -C .deps/ui
-else curl -fsSL "https://github.com/plarza/ui/archive/$rev.tar.gz" | tar -xzm --strip-components 1 -C .deps/ui; fi
+else curl -fsSL "https://github.com/plarza/std/archive/$rev.tar.gz" | tar -xzm --strip-components 1 -C .deps/ui; fi
 echo "$rev" > .deps/ui/.rev
